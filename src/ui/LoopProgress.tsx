@@ -1,0 +1,90 @@
+import type { Loop, LoopStatus } from '../domain/loop.ts';
+
+const statusLabels: Record<LoopStatus, string> = {
+  pending: '대기 중',
+  running: '진행 중',
+  completed: '완료',
+  failed: '실패',
+};
+
+const formatTime = (iso: string): string => new Date(iso).toLocaleTimeString('ko-KR', {
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+});
+
+export function LoopProgress({ loop }: { loop: Loop }) {
+  const completed = loop.steps.filter((step) => step.status === 'completed').length;
+  const activeStep = loop.steps.find((step) => step.status === 'running');
+  const announcement = loop.status === 'completed' ? 'Loop 완료. 최종 결과가 준비되었습니다.'
+    : loop.status === 'failed' ? 'Loop 실패. 오류 내용을 확인해주세요.'
+      : activeStep ? `${activeStep.title} 진행 중` : 'Loop를 준비하고 있습니다.';
+
+  return (
+    <div className="work-grid">
+      <section className="card progress-card" aria-labelledby="progress-title" data-testid="loop" data-status={loop.status}>
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">CURRENT LOOP</p>
+            <h2 id="progress-title">작업 진행</h2>
+          </div>
+          <span className={`status status-${loop.status}`} data-testid="loop-status">{statusLabels[loop.status]}</span>
+        </div>
+        <p className="request-preview" data-testid="loop-request">{loop.userRequest}</p>
+        <div className="progress-meta">
+          <span>{loop.startedAt ? `${formatTime(loop.startedAt)} 시작` : '시작 준비 중'}</span>
+          <span>{completed} / {loop.steps.length} 단계 완료</span>
+        </div>
+        <progress aria-label="Loop 진행률" max={loop.steps.length} value={completed} />
+        <p className="sr-only" role="status">{announcement}</p>
+        <ol className="step-list" aria-label="작업 단계">
+          {loop.steps.map((step, index) => (
+            <li className={`step step-${step.status}`} key={step.id} data-testid="step" data-status={step.status}>
+              <span className="step-number" aria-hidden="true">
+                {step.status === 'completed' ? '✓' : step.status === 'failed' ? '!' : index + 1}
+              </span>
+              <div className="step-content">
+                <div className="step-heading">
+                  <h3>{step.title}</h3>
+                  <span className={`step-state text-${step.status}`}>{statusLabels[step.status]}</span>
+                </div>
+                <p className="provider-name">{step.assignedProvider.displayName}</p>
+                {step.output && (
+                  <details>
+                    <summary>단계 결과 보기</summary>
+                    <p className="step-output">{step.output}</p>
+                  </details>
+                )}
+                {step.error && <p className="step-error">{step.error}</p>}
+              </div>
+            </li>
+          ))}
+        </ol>
+        {loop.status === 'failed' && (
+          <p className="error-message" role="alert">작업을 완료하지 못했습니다. {loop.error} 입력 내용을 확인하고 새 Loop를 시작해주세요.</p>
+        )}
+      </section>
+
+      <section className="card result-card" aria-labelledby="result-title">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">FINAL RESULT</p>
+            <h2 id="result-title">최종 결과</h2>
+          </div>
+          {loop.status === 'completed' && <span className="result-check" aria-label="결과 준비 완료">✓</span>}
+        </div>
+        {loop.status === 'completed' && loop.finalResult ? (
+          <>
+            <span className="demo-tag">Mock AI · 예시 결과</span>
+            <p className="final-output" data-testid="final-result">{loop.finalResult}</p>
+            {loop.completedAt && <p className="result-time">{formatTime(loop.completedAt)} 완료</p>}
+          </>
+        ) : (
+          <div className="result-placeholder">
+            <span className="result-placeholder-icon" aria-hidden="true">{loop.status === 'failed' ? '!' : '…'}</span>
+            <h3>{loop.status === 'failed' ? '결과를 만들지 못했습니다' : '결과가 모이는 곳'}</h3>
+            <p>{loop.status === 'failed' ? '작업 진행 카드에서 실패한 단계를 확인할 수 있습니다.' : '모든 단계가 끝나면 이곳에서\n최종 결과를 확인할 수 있습니다.'}</p>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
