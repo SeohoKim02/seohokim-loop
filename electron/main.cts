@@ -1,10 +1,19 @@
-import { app, BrowserWindow, Menu } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu } from 'electron';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createProviderRegistry } from './provider-runtime.ts';
+import { createProviderGateway } from './provider-gateway.ts';
+import { registerProviderIpc } from './provider-ipc.ts';
 
 const isDevelopment = process.argv.includes('--dev') && !app.isPackaged;
 app.setName('SeohoKim Loop');
 
 async function createWindow(): Promise<void> {
+  const registry = createProviderRegistry(process.env);
+  // Keep the credential in the main adapter, not the environment inherited by renderers.
+  delete process.env.SEOHOKIM_LOOP_OPENAI_API_KEY;
+  const rendererFile = path.join(__dirname, '../../dist/index.html');
+  const rendererUrl = isDevelopment ? 'http://127.0.0.1:5173/' : pathToFileURL(rendererFile).href;
   const window = new BrowserWindow({
     title: 'SeohoKim Loop',
     width: 1180,
@@ -14,12 +23,16 @@ async function createWindow(): Promise<void> {
     backgroundColor: '#f4f6f9',
     show: false,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
     },
   });
+
+  const removeProviderIpc = registerProviderIpc(ipcMain, window.webContents, rendererUrl, createProviderGateway(registry));
+  window.once('closed', removeProviderIpc);
 
   Menu.setApplicationMenu(null);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -37,9 +50,9 @@ async function createWindow(): Promise<void> {
   window.once('ready-to-show', () => window.show());
 
   if (isDevelopment) {
-    await window.loadURL('http://127.0.0.1:5173');
+    await window.loadURL(rendererUrl);
   } else {
-    await window.loadFile(path.join(__dirname, '../dist/index.html'));
+    await window.loadFile(rendererFile);
   }
   console.info('[desktop] SeohoKim Loop is ready.');
 }

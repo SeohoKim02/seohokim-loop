@@ -73,7 +73,8 @@ export function LoopProgress({ loop }: { loop: Loop }) {
         </div>
         {loop.status === 'completed' && loop.finalResult ? (
           <>
-            <span className="demo-tag">Mock AI · 예시 결과</span>
+            <span className="demo-tag">{loop.steps.at(-1)?.assignedProvider.id === 'mock'
+              ? 'Mock AI · 예시 결과' : `${loop.steps.at(-1)?.assignedProvider.displayName} · 생성 결과`}</span>
             <p className="final-output" data-testid="final-result">{loop.finalResult}</p>
             {loop.completedAt && <p className="result-time">{formatTime(loop.completedAt)} 완료</p>}
           </>

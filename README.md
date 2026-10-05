@@ -10,7 +10,9 @@
 - 단계별 담당 AI·결과 확인, 최종 결과 및 실패 상태 표시
 - UI와 분리된 Loop 모델, 실행 서비스, Planner·Provider 계약
 
-**실제 AI Provider는 아직 연결되지 않았습니다.** 모든 결과는 Mock AI의 예시이며 실제 조사·분석을 수행하지 않습니다. 단계당 750ms, 한 Loop는 약 4초입니다. 현재 화면에는 마지막 Loop 하나만 보관하며 앱을 닫거나 새로고침하면 사라집니다. Manual Mode는 타입만 정의했고 UI와 실행은 Auto Mode만 지원합니다.
+**기본값은 계속 Mock AI입니다.** Mock은 실제 조사·분석이나 API 호출 없이 다섯 예시 단계를 실행합니다. 단계당 750ms, 한 Loop는 약 4초입니다. 설정된 개발 환경에서는 작업 Provider 목록에서 OpenAI-compatible을 선택할 수 있습니다. 이 경우 같은 Mock Planner가 `초안 생성` 한 단계만 만들고, 실제 API를 한 번 호출한 output이 최종 결과가 됩니다. 자동 AI 계획·검토는 수행하지 않습니다.
+
+현재 화면에는 마지막 Loop 하나만 보관하며 앱을 닫거나 새로고침하면 사라집니다. Manual Mode는 타입만 정의했고 UI와 실행은 Auto Mode만 지원합니다.
 
 ## 실행
 
@@ -32,6 +34,30 @@ npm.cmd start
 
 `start`는 타입 검사·빌드 후 Electron을 실행하며, Vite 서버 없이 로컬 빌드 파일을 엽니다. 설치형 EXE 패키징은 이번 범위에 포함하지 않았습니다.
 
+## 개발용 Provider 연결
+
+현재 지원 형식은 **텍스트·비스트리밍 `POST {base URL}/chat/completions` 한 가지**입니다. `model`, `messages`(user 텍스트), `stream: false`를 보내고 `choices[0].message.content` 문자열을 읽습니다. 인증은 `Authorization: Bearer ...` 헤더입니다. [공식 Chat Completions 요청 형식](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)을 사용하며 SDK 의존성 없이 main process의 표준 `fetch`로 호출합니다. Responses API, 도구 호출, 이미지, 스트리밍은 지원하지 않습니다. 선택한 서버·모델이 이 형식을 지원해야 합니다.
+
+앱을 시작할 PowerShell 세션에서 다음 **placeholder를 본인 설정으로 바꿉니다**. Base URL은 `/chat/completions` 앞부분(예: `https://api.openai.com/v1`)입니다. 모델은 계정/서버에서 사용 가능한 ID를 명시해야 하며 자동 선택하지 않습니다.
+
+```powershell
+$env:SEOHOKIM_LOOP_OPENAI_BASE_URL = 'https://your-provider.example/v1'
+$env:SEOHOKIM_LOOP_OPENAI_MODEL = 'your-model-id'
+# 키를 명령 기록에 직접 입력하지 않도록 숨김 입력으로 읽습니다.
+$providerCredential = Read-Host 'Provider API key' -AsSecureString
+$env:SEOHOKIM_LOOP_OPENAI_API_KEY = [System.Net.NetworkCredential]::new('', $providerCredential).Password
+npm.cmd run dev
+# 앱 종료 후 현재 셸에서도 키를 지웁니다.
+Remove-Item Env:SEOHOKIM_LOOP_OPENAI_API_KEY
+Remove-Variable providerCredential
+```
+
+세 값은 Electron main이 시작할 때 읽습니다. 설정 변경 후 앱을 재시작하세요. 앱은 `.env`를 자동으로 읽거나 credential 파일을 저장하지 않습니다. API key가 없는 로컬 서버도 현재 어댑터에는 비어 있지 않은 개발용 값이 필요합니다. HTTPS를 사용하며 로컬 테스트용 `localhost`, `127.0.0.1`, `[::1]`만 HTTP를 허용합니다. URL의 사용자 정보, query, fragment는 허용하지 않고 HTTP redirect도 따르지 않습니다. Base URL은 본인이 신뢰하는 서버로 설정하세요.
+
+**실제 key나 credential 파일을 Git에 commit하지 마세요.** 기존 `.gitignore`는 `.env`, `.env.*`를 제외합니다(`.env.example`은 예외이므로 placeholder만 허용). `VITE_` 변수, 코드, README, 테스트에 실제 key를 넣지 마세요. 키는 main 어댑터의 비공개 설정에만 보관하고 renderer 생성 전에 main 환경 변수에서 제거합니다. 실행한 부모 PowerShell 세션의 환경 변수는 위 명령으로 별도 제거해야 합니다. React, renderer bundle, preload bridge, URL, localStorage/sessionStorage에 키를 전달하거나 저장하지 않습니다.
+
+설정 유무를 검사해 선택 목록의 사용 가능 여부를 표시합니다. 이는 인증 성공이나 서버 연결 성공을 뜻하지 않습니다. 설정이 없어도 Mock은 항상 사용할 수 있으며, 실제 Provider를 선택하고 Start Loop를 누를 때만 요청이 서버로 전송됩니다. API 사용 요금이 발생할 수 있습니다.
+
 ## 검증
 
 ```powershell
@@ -39,32 +65,59 @@ npm.cmd run typecheck
 npm.cmd run build
 npm.cmd test
 npm.cmd run test:desktop
+npm.cmd run test:provider
 ```
 
-개발 모드의 동일한 흐름도 검사하려면, 실행 중인 개발 서버를 닫은 후 `node scripts/smoke.mjs --dev`를 실행합니다.
+개발 모드의 동일한 흐름도 검사하려면, 빌드 후 실행 중인 개발 서버를 닫고 `node scripts/smoke.mjs --dev`, `node scripts/provider-smoke.mjs --dev`를 각각 실행합니다.
 
 - `test`: Node 기본 테스트 러너로 빈 요청, 초기 상태, 계획 생성·교체, 순차 상태 전이, 완료 결과, Provider 실패, 중복 실행 방지를 검증합니다. 지연 함수를 주입하므로 실제 타이머를 기다리지 않습니다.
 - `test:desktop`: 빌드 후 `playwright-core`로 **실제 Electron 창**을 열고 입력 → 시작 → 단계 진행 → 완료를 확인합니다. 빈 입력, 새 Loop, 최소 창 크기·긴 텍스트, 렌더러 오류도 검사합니다. 별도 브라우저 다운로드나 E2E 프레임워크 설정은 필요 없습니다. GUI 사용 가능한 Windows 세션이 필요합니다.
+- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 코어 테스트는 유지합니다.
+- `test:provider`: 실제 Electron과 임시 loopback HTTP 서버로 Provider 선택 → preload → main → HTTP → 최종 결과, HTTP/파싱 실패, 실패 후 재실행, Mock 복귀를 검사합니다. 테스트용 가짜 키만 사용합니다. 기본 자동 테스트와 두 desktop 테스트는 외부 AI 서버를 호출하지 않습니다.
 - 실행 캡처와 검증 기록은 Git에서 제외한 `artifacts/`에 저장됩니다.
+
+실제 서버 smoke test는 위 세 환경 변수를 설정한 상태에서 **별도로** 실행합니다.
+
+```powershell
+npm.cmd run smoke:provider
+```
+
+실제 Electron 화면에서 `SEOHOKIM_LOOP_SMOKE_OK` 응답을 요청하는 짧은 작업을 한 번 전송하고 최종 결과와 보안 경계를 검사합니다. 환경 변수 중 하나라도 없으면 `SKIP`으로 종료하며 실패가 아닙니다. 설정은 있지만 인증/서버 호출이 실패하면 검증 실패입니다. 키·endpoint·응답 본문은 콘솔/검증 JSON에 기록하지 않습니다. 성공 화면 캡처에는 생성 결과가 포함됩니다.
 
 ## 구조
 
 ```text
 electron/main.cts              Windows 창과 렌더러 격리 설정
+electron/preload.cts           목록 조회·Provider 실행만 노출하는 contextBridge
+electron/provider-runtime.ts   main 환경 변수 설정과 Registry 구성
+electron/provider-gateway.ts   요청 검증, 단일 실행, 안전한 오류 응답
+electron/provider-ipc.ts       main frame·window·URL 검증과 두 IPC handler
+electron/providers/openai-compatible.ts  main 전용 HTTP 어댑터·비공개 설정
 src/App.tsx, src/ui/           입력·진행·결과 화면, React 상태 연결
 src/domain/loop.ts            Loop·Step 모델과 초기 생성 검증
 src/application/loop-service.ts  Planner 계약, 생성과 순차 실행·실패 처리
 src/application/mock-planner.ts  현재 데모의 예시 계획
 src/providers/ai-provider.ts  AIProvider 실행 계약
 src/providers/mock-provider.ts  지연 주입이 가능한 Mock AI
+src/providers/provider-registry.ts  Provider 등록·조회·공개 연결 상태
+src/providers/provider-ipc.ts   공유 IPC 타입(자격 증명 없음)
+src/providers/ipc-provider.ts   renderer에서 AIProvider를 구현하는 IPC 어댑터
+src/providers/provider-error.ts  안전한 오류 코드와 안내문
 tests/loop.test.ts           실행 코어 테스트
+tests/providers.test.ts, tests/provider-ipc.test.ts  Provider·IPC 테스트
 scripts/                    데스크톱 실행 및 스모크 검증
 ```
 
 실행 서비스는 주입받은 Planner의 단계 목록과 Provider를 사용합니다. 단계 이름·개수는 서비스에 고정되어 있지 않습니다. 이전 단계 결과는 다음 Provider 요청에 전달하며, 마지막 단계의 output을 최종 결과로 사용합니다. 실패 시 나머지 단계는 대기로 남고 실행은 종료됩니다. 자동 재시도는 없으며 `retryCount`는 0입니다.
 
-현재 Mock 코어는 렌더러에서 실행됩니다. 향후 API·공식 CLI·공식 인증·로컬 모델 등 지원되는 방식의 Provider를 추가할 때는 자격 증명과 실제 호출을 Electron 메인 계층에 두고 제한된 preload/IPC 계약으로 연결해야 합니다. 현재 Node integration은 꺼져 있고 context isolation과 sandbox는 켜져 있습니다. 사용하지 않는 IPC와 키 관리 기능은 미리 만들지 않았습니다.
+Loop domain, Loop Service, AIProvider 계약은 기존 구조를 유지합니다. Loop 상태·순차 실행은 renderer에 남고 Mock/실제 Provider 실행은 `IpcProvider → preload → main Registry → AIProvider.execute()`로 연결합니다. Registry는 중복 ID를 거부하고 공개 연결 요약(`id`, `displayName`, `type`, `configured`, `unavailableReason`)만 반환합니다. URL·model·key는 이 요약에 포함하지 않습니다. 다른 종류의 Provider는 같은 계약으로 등록할 수 있으며 Loop Service는 OpenAI 구현을 import하지 않습니다.
+
+`window.seohoKimLoop`는 `listProviders()`와 `executeProvider({ providerId, request })`만 노출합니다. main은 해당 창의 main frame과 정확한 renderer URL을 확인하고, payload의 필드·형식·크기를 검증합니다. 임의 URL·명령·키를 받는 API는 없습니다. IPC channel은 `seohokim-loop:providers:list`, `seohokim-loop:providers:execute`입니다. `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`를 유지합니다. main과 공유 타입을 함께 컴파일하기 위해 Electron 출력 경로만 `dist-electron/electron/main.cjs`로 조정했습니다.
+
+설정 없음, API Key 없음, 잘못된 URL, 네트워크 실패, HTTP 실패, 파싱 실패, 실행 실패를 고정 오류 코드로 구분합니다. 원격 오류 본문·예외 stack을 IPC로 보내지 않습니다. main에서 한 번에 한 요청만 실행하고 최대 60초 기다립니다. IPC 입력은 작업 요청 20,000자, 단계 제목 200자, 이전 결과 최대 20개/합계 200,000자로 제한합니다. 실패 시 기존 Step/Loop의 `failed` 상태로 표시하며 자동 retry나 Mock fallback은 없습니다.
+
+현재 제한: 실제 Provider 연결 하나, 텍스트 단일 호출, 환경 변수 기반 개발 설정, 연결 상태는 설정의 유효성만 의미합니다. 취소, 스트리밍, 다중 AI 협업/검토, 연결 저장소·vault·keychain, 정식 Connections 화면은 아직 없습니다.
 
 ## 다음 단계
 
-Provider 하나를 공식 API로 연결하는 작은 실행 경계부터 구현합니다. 그 이후 필요에 따라 연결 상태, 요청별 Planner, Loop 기록을 확장할 수 있습니다.
+공개 `ProviderConnection` 요약을 사용하는 최소 Connections 화면을 추가해 설정 상태와 실패 사유를 한곳에서 확인하도록 합니다.

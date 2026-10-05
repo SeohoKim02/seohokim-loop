@@ -1,0 +1,61 @@
+import type { ProviderRequest, ProviderResponse } from '../src/providers/ai-provider.ts';
+import type { ProviderBridge, ProviderExecution, ProviderReply } from '../src/providers/provider-ipc.ts';
+import type { ProviderRegistry } from '../src/providers/provider-registry.ts';
+import { ProviderError, toProviderFailure } from '../src/providers/provider-error.ts';
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
+  return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+function text(value: unknown, limit: number): value is string {
+  return typeof value === 'string' && !!value.trim() && value.length <= limit;
+}
+
+export function validateExecution(value: unknown): ProviderExecution {
+  if (!record(value) || !exactKeys(value, ['providerId', 'request']) || !text(value.providerId, 100)
+    || !record(value.request)) throw new ProviderError('INVALID_REQUEST');
+  const request = value.request;
+  if (!exactKeys(request, ['userRequest', 'stepTitle', 'previousOutputs', 'isFinalStep'])
+    || !text(request.userRequest, 20_000) || !text(request.stepTitle, 200)
+    || typeof request.isFinalStep !== 'boolean' || !Array.isArray(request.previousOutputs)
+    || request.previousOutputs.length > 20
+    || !request.previousOutputs.every((output: unknown) => text(output, 100_000))
+    || request.previousOutputs.join('').length > 200_000) throw new ProviderError('INVALID_REQUEST');
+  return {
+    providerId: value.providerId,
+    request: {
+      userRequest: request.userRequest, stepTitle: request.stepTitle,
+      previousOutputs: [...request.previousOutputs] as ProviderRequest['previousOutputs'],
+      isFinalStep: request.isFinalStep,
+    },
+  };
+}
+
+// Transport-independent handler so hostile payloads and error sanitization are testable.
+export function createProviderGateway(registry: ProviderRegistry): ProviderBridge {
+  let busy = false;
+  return {
+    async listProviders() { return { ok: true, value: registry.list() }; },
+    async executeProvider(value: unknown): Promise<ProviderReply<ProviderResponse>> {
+      let acquired = false;
+      try {
+        const { providerId, request } = validateExecution(value);
+        if (busy) throw new ProviderError('BUSY');
+        const provider = registry.get(providerId);
+        busy = true;
+        acquired = true;
+        const response = await provider.execute(request);
+        if (!response || !text(response.output, 200_000)) throw new ProviderError('EXECUTION_FAILED');
+        return { ok: true, value: { output: response.output } };
+      } catch (cause) {
+        return { ok: false, error: toProviderFailure(cause) };
+      } finally {
+        if (acquired) busy = false;
+      }
+    },
+  };
+}

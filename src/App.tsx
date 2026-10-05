@@ -2,10 +2,18 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { LoopProgress } from './ui/LoopProgress.tsx';
 import { useLoop } from './ui/use-loop.ts';
+import type { ProviderErrorCode } from './providers/provider-error.ts';
+
+const setupLabels: Partial<Record<ProviderErrorCode, string>> = {
+  CONFIG_MISSING: '연결 설정 없음',
+  API_KEY_MISSING: 'API Key 없음',
+  INVALID_BASE_URL: '서버 주소 확인 필요',
+};
 
 export function App() {
   const [request, setRequest] = useState('');
-  const { loop, error, isRunning, start } = useLoop();
+  const { loop, error, isRunning, start, providers, providerId, setProviderId } = useLoop();
+  const selectedProvider = providers.find((provider) => provider.id === providerId);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,9 +54,22 @@ export function App() {
             disabled={isRunning}
             rows={4}
           />
+          <div className="provider-choice">
+            <label htmlFor="provider">작업 Provider</label>
+            <select id="provider" value={providerId} onChange={(event) => setProviderId(event.target.value)}
+              disabled={isRunning || providers.length === 0} aria-describedby="request-help">
+              {providers.map((provider) => (
+                <option key={provider.id} value={provider.id} disabled={!provider.configured}>
+                  {provider.displayName}{provider.configured ? '' : ` · ${setupLabels[provider.unavailableReason!] ?? '설정 확인 필요'}`}
+                </option>
+              ))}
+            </select>
+          </div>
           <div className="request-footer">
-            <p id="request-help">현재는 <strong>Mock AI</strong>로 작업 흐름을 체험합니다.<br />실제 AI 서비스는 아직 연결되지 않았습니다.</p>
-            <button className="primary-button" type="submit" disabled={isRunning || !request.trim()}>
+            <p id="request-help">{!selectedProvider ? 'Provider 연결 상태를 확인하고 있습니다.' : selectedProvider.type === 'mock'
+              ? <>기본 <strong>Mock AI</strong>로 5단계 예시를 체험합니다.<br />실제 Provider 연결 방법은 README를 참고하세요.</>
+              : <>선택한 Provider로 초안을 생성합니다.<br />요청을 외부 API에 한 번 전송하며 사용 요금이 발생할 수 있습니다.</>}</p>
+            <button className="primary-button" type="submit" disabled={isRunning || !request.trim() || !selectedProvider?.configured}>
               {isRunning ? 'Loop 진행 중' : 'Start Loop'}
               {isRunning ? <span className="spinner" aria-hidden="true" /> : <span aria-hidden="true">→</span>}
             </button>

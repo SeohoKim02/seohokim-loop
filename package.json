@@ -4,7 +4,7 @@
   "private": true,
   "description": "여러 AI의 협업을 위한 Windows 데스크톱 앱 — v0.1 Mock 실행",
   "type": "module",
-  "main": "dist-electron/main.cjs",
+  "main": "dist-electron/electron/main.cjs",
   "engines": { "node": ">=24.0.0" },
   "scripts": {
     "dev": "tsc -p tsconfig.electron.json && node scripts/desktop.mjs --dev",
@@ -12,7 +12,9 @@
     "build": "npm run typecheck && vite build && tsc -p tsconfig.electron.json",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "node --test tests/*.test.ts",
-    "test:desktop": "npm run build && node scripts/smoke.mjs"
+    "test:desktop": "npm run build && node scripts/smoke.mjs",
+    "test:provider": "npm run build && node scripts/provider-smoke.mjs",
+    "smoke:provider": "npm run build && node scripts/provider-smoke.mjs --live"
   },
   "dependencies": {
     "react": "^19.3.0",

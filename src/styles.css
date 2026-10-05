@@ -11,10 +11,10 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; }
-button, textarea { font: inherit; }
+button, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
-button:focus-visible, summary:focus-visible { outline: 3px solid #819cf9; outline-offset: 4px; }
+button:focus-visible, summary:focus-visible, select:focus-visible { outline: 3px solid #819cf9; outline-offset: 4px; }
 h1, h2, h3, p { margin: 0; }
 .app-shell { max-width: 1200px; margin: 0 auto; padding: 0 44px; }
 .app-header { min-height: 100px; display: flex; align-items: center; justify-content: space-between; gap: 24px; border-bottom: 1px solid #e2e7ef; }
@@ -41,6 +41,8 @@ textarea:disabled { color: #67728a; background: #f7f8fc; }
 .request-footer { margin-top: 18px; display: flex; justify-content: space-between; gap: 20px; align-items: center; }
 .request-footer p { color: #748096; font-size: 13px; }
 .request-footer strong { color: #58667f; font-weight: 600; }
+.provider-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; font-size: 14px; color: #58667f; }
+.provider-choice select { max-width: 100%; padding: 7px 10px; border: 1px solid #d9e0ec; border-radius: 8px; background: #fbfcfe; color: #243047; }
 .primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 24px; min-width: 171px; min-height: 49px; padding: 11px 20px; border: none; border-radius: 10px; background: #4263d6; color: #fff; font-weight: 600; white-space: nowrap; transition: background 150ms; }
 .primary-button:hover:enabled { background: #3352c2; }
 .primary-button:disabled { background: #e3e8f4; color: #71809f; }

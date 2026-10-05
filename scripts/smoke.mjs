@@ -12,6 +12,8 @@ await mkdir(artifacts, { recursive: true });
 const profile = await mkdtemp(path.join(tmpdir(), 'seohokim-loop-smoke-'));
 const environment = { ...process.env };
 delete environment.ELECTRON_RUN_AS_NODE;
+// This default smoke is always offline, even in a configured developer shell.
+for (const key of ['SEOHOKIM_LOOP_OPENAI_API_KEY', 'SEOHOKIM_LOOP_OPENAI_BASE_URL', 'SEOHOKIM_LOOP_OPENAI_MODEL']) delete environment[key];
 const development = process.argv.includes('--dev');
 const mode = development ? 'development' : 'production';
 const server = development ? await (await import('vite')).createServer() : undefined;
@@ -62,6 +64,15 @@ try {
   assert.equal(preferences.nodeIntegration, false);
   assert.equal(preferences.sandbox, true);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
+  assert.equal(await page.evaluate(() => typeof window.process), 'undefined');
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()), ['executeProvider', 'listProviders']);
+  const connections = await page.evaluate(() => window.seohoKimLoop.listProviders());
+  assert.equal(connections.ok, true);
+  assert.equal(connections.value.find((provider) => provider.id === 'openai-compatible').configured, false);
+  const providerChoice = page.getByRole('combobox', { name: '작업 Provider' });
+  await providerChoice.locator('option[value="mock"]').waitFor({ state: 'attached' });
+  assert.equal(await providerChoice.inputValue(), 'mock');
+  assert.equal(await providerChoice.locator('option[value="openai-compatible"]').isDisabled(), true);
 
   const input = page.getByRole('textbox', { name: '새 작업' });
   const start = page.getByRole('button', { name: 'Start Loop', exact: true });
@@ -87,6 +98,7 @@ try {
   await start.click();
   await page.locator('[data-testid="loop"][data-status="running"]').waitFor();
   assert.equal(await input.isDisabled(), true);
+  assert.equal(await providerChoice.isDisabled(), true);
   assert.equal(await page.getByRole('button', { name: 'Loop 진행 중' }).isDisabled(), true);
   await page.screenshot({ path: path.join(artifacts, `${mode}-02-running.png`), fullPage: true });
   await page.locator('[data-testid="loop"][data-status="completed"]').waitFor({ timeout: 15_000 });
@@ -134,7 +146,7 @@ try {
     mode,
     platform: process.platform,
     processId: desktop.process().pid,
-    checks: ['visible Electron window', 'renderer isolation', 'empty input rejection', 'task entry', 'Start Loop', 'five sequential steps', 'final result', 'step output', 'second Loop', 'minimum window and long text'],
+    checks: ['visible Electron window', 'renderer isolation', 'limited preload bridge', 'Mock default and unconfigured provider disabled', 'empty input rejection', 'task entry', 'Start Loop', 'five sequential steps through IPC', 'final result', 'step output', 'second Loop', 'minimum window and long text'],
     transitions,
     layout,
     errors,

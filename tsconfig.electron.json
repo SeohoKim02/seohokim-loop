@@ -7,9 +7,10 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "skipLibCheck": true,
-    "rootDir": "electron",
+    "rootDir": ".",
     "outDir": "dist-electron",
+    "rewriteRelativeImportExtensions": true,
     "types": ["node"]
   },
-  "include": ["electron/**/*.cts"]
+  "include": ["electron/**/*.cts", "electron/**/*.ts"]
 }
