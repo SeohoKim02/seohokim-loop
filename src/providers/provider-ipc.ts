@@ -2,6 +2,7 @@ import type { ProviderRequest, ProviderResponse } from './ai-provider.ts';
 import type { ProviderConnection } from './provider-registry.ts';
 import type { ProviderFailure } from './provider-error.ts';
 import type { ConnectionCheckResult } from './connection-check.ts';
+import type { ConnectionConfiguration, SaveConnectionConfiguration } from './connection-configuration.ts';
 
 export type ProviderReply<T> = { ok: true; value: T } | { ok: false; error: ProviderFailure };
 
@@ -14,6 +15,9 @@ export interface ProviderBridge {
   listProviders(): Promise<ProviderReply<ProviderConnection[]>>;
   executeProvider(input: ProviderExecution): Promise<ProviderReply<ProviderResponse>>;
   testConnection(providerId: string): Promise<ConnectionCheckResult>;
+  getConfiguration(providerId: string): Promise<ProviderReply<ConnectionConfiguration>>;
+  saveConfiguration(input: SaveConnectionConfiguration): Promise<ProviderReply<ConnectionConfiguration>>;
+  removeConfiguration(providerId: string): Promise<ProviderReply<ConnectionConfiguration>>;
 }
 
 declare global {

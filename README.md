@@ -11,7 +11,7 @@
 - UI와 분리된 Loop 모델, 실행 서비스, Planner·Provider 계약
 - Loop / Connections 화면 전환과 AI 연결 상태 카드, 사용자 액션 기반 연결 확인
 
-**기본값은 계속 Mock AI입니다.** Mock은 실제 조사·분석이나 API 호출 없이 다섯 예시 단계를 실행합니다. 단계당 750ms, 한 Loop는 약 4초입니다. 설정된 개발 환경에서는 작업 Provider 목록에서 OpenAI-compatible을 선택할 수 있습니다. 이 경우 같은 Mock Planner가 `초안 생성` 한 단계만 만들고, 실제 API를 한 번 호출한 output이 최종 결과가 됩니다. 자동 AI 계획·검토는 수행하지 않습니다.
+**기본값은 계속 Mock AI입니다.** Mock은 실제 조사·분석이나 API 호출 없이 다섯 예시 단계를 실행합니다. 단계당 750ms, 한 Loop는 약 4초입니다. Connections에 연결을 저장하거나 환경 변수를 설정하면 작업 Provider 목록에서 OpenAI-compatible을 선택할 수 있습니다. 이 경우 같은 Mock Planner가 `초안 생성` 한 단계만 만들고, 실제 API를 한 번 호출한 output이 최종 결과가 됩니다. 자동 AI 계획·검토는 수행하지 않습니다.
 
 현재 화면에는 마지막 Loop 하나만 보관하며 앱을 닫거나 창을 다시 로드하면 사라집니다. Connections의 새로고침은 작업을 유지합니다. Manual Mode는 타입만 정의했고 UI와 실행은 Auto Mode만 지원합니다.
 
@@ -20,15 +20,27 @@
 상단 **Connections**에서 등록된 AI의 종류, 사용 가능 여부와 설정 부족 이유를 확인합니다. **Loop**로 돌아가도 입력과 실행 중인 작업·최종 결과는 유지됩니다. Loop의 AI 선택과 Connections 카드는 같은 공개 연결 목록을 사용하며, 사용할 수 없는 AI는 선택할 수 없습니다.
 
 - **Mock AI:** 개발·테스트용 예시 AI이며 인터넷 없이 사용할 수 있습니다.
-- **OpenAI-compatible:** 환경 변수 설정이 유효하면 **설정 완료**, 부족하면 **설정 필요**와 짧은 이유를 표시합니다. 설정 완료(`configured`)는 실제 인증·서버 연결 성공을 뜻하지 않습니다. 그 밖의 사용 불가 상태는 **사용할 수 없음**으로 표시합니다.
+- **OpenAI-compatible:** 앱에 저장한 설정 또는 환경 변수 설정이 유효하면 **설정 완료**, 부족하면 **설정 필요**와 짧은 이유를 표시합니다. 설정 완료(`configured`)는 실제 인증·서버 연결 성공을 뜻하지 않습니다. 그 밖의 사용 불가 상태는 **사용할 수 없음**으로 표시합니다.
 
 설정된 외부 AI 카드의 **연결 확인** 버튼을 누르면 실제 서버에 작은 요청을 한 번 보냅니다. 설정 상태와 별도로 **확인 전 → 확인 중 → 연결 성공 / 연결 실패**, 마지막 확인 시각을 표시합니다. API 사용 요금이 발생할 수 있으며, 앱 시작·화면 진입·렌더링·새로고침·주기적 검사로 자동 호출하지 않습니다. 확인 중에는 버튼과 main 양쪽에서 같은 AI의 중복 확인을 막습니다. 설정이 부족하면 버튼이 비활성화되고, 직접 IPC를 호출해도 네트워크 요청 전에 거부합니다. 외부 연결이 없는 Mock에는 확인 버튼이 없습니다.
 
 연결 실패는 설정 필요, 인증 실패, 서버 연결 불가, 서버 응답 오류, 지원하지 않는 응답, 그 밖의 연결 오류로 안내합니다. 실패해도 `configured`, AI 선택, 입력, 실행 중인 Loop와 최종 결과는 바뀌지 않습니다. 확인 결과는 앱 메모리에만 보관하고 화면 전환·설정 새로고침에는 유지하며 창을 다시 로드하거나 앱을 재시작하면 **확인 전**으로 돌아갑니다.
 
-화면의 **새로고침**은 실행 중인 앱의 공개 상태만 다시 조회합니다. API 요청이나 환경 변수 재로딩은 하지 않으므로 설정 변경 후에는 앱을 다시 시작해야 합니다. 목록 조회 실패 시 안내문을 표시하고 오래된 목록으로 새 작업을 시작하지 않으며, 새로고침 성공 후 다시 사용할 수 있습니다.
+화면의 **새로고침**은 실행 중인 앱의 공개 상태만 다시 조회합니다. API 요청이나 환경 변수 재로딩은 하지 않습니다. 앱 내 저장·수정·제거는 즉시 반영하고, 환경 변수 변경은 앱을 다시 시작해야 합니다. 목록 조회 실패 시 안내문을 표시하고 오래된 목록으로 새 작업을 시작하지 않으며, 새로고침 성공 후 다시 사용할 수 있습니다.
 
-현재는 아래의 환경 변수 연결 방식만 지원합니다. Connections에는 API Key 입력·저장 기능이 없고 key·credential·model·서버 URL은 renderer/UI에 전달하지 않습니다. 정식 credential 연결·보관 기능은 이후 단계에서 다룰 예정입니다.
+**연결 설정**에서 Base URL, Model, API Key를 입력하고 **저장**합니다. 현재는 OpenAI-compatible 연결 하나만 설정할 수 있습니다. **연결 수정**에서 키를 비워 두면 현재 키를 유지하며 새 키를 입력하면 교체합니다. 저장된 키 원문은 수정 화면으로 보내지 않습니다. 키 입력란은 password이며 저장 요청 직후 비워지고 취소·화면 이탈 시 제거됩니다. **저장과 연결 확인은 별도 동작**이며 저장만으로 외부 API를 호출하지 않습니다.
+
+저장·수정 후 해당 Provider만 교체하므로 앱 재시작 없이 Test Connection과 다음 Loop에 반영됩니다. 이전 연결 확인 결과는 초기화하며 기존 Loop 결과는 유지합니다. 작업·연결 확인 중에는 설정 변경을 막고, 저장·제거 중에는 실행·중복 변경을 차단합니다. **연결 제거**는 저장 설정과 암호화된 키를 함께 삭제하며, 환경 변수 설정이 있으면 그 연결로 돌아갑니다. 카드에 현재 설정 출처를 표시합니다.
+
+### 키 보호와 설정 우선순위
+
+Windows에서는 Electron 공식 [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)의 비동기 암호화 API와 DPAPI 기반 OS 사용자 보호를 사용합니다. 암호화 가능 여부를 확인하고 사용할 수 없으면 저장을 거부하며 평문 fallback은 없습니다. v0.1의 앱 내 키 저장은 Windows만 지원합니다. DPAPI는 다른 OS 사용자로부터 보호하지만 같은 Windows 사용자 권한으로 실행되는 모든 프로그램에 대한 격리를 보장하지는 않습니다.
+
+파일은 Electron `app.getPath('userData')` 아래 `openai-compatible-connection.json`에 저장합니다. Windows 기본 위치는 사용자 AppData/Roaming 아래 앱 전용 폴더이며, 프로젝트 저장소와 별개입니다. Provider ID·서버 주소·모델·파일 버전은 비밀이 아닌 설정으로 저장하고 키는 OS로 암호화한 바이트만 저장합니다. JSON의 base64는 암호문 직렬화용이며 암호화 자체가 아닙니다. 임시 파일에도 암호문만 쓰고 파일 교체가 성공한 뒤 runtime에 반영합니다.
+
+우선순위는 **앱 저장 설정 → 시작 시 읽은 환경 변수 → 미설정**입니다. 저장 파일이 손상되거나 읽기·복호화에 실패하면 환경 변수로 조용히 전환하지 않고 해당 연결을 사용 불가로 표시합니다. 새 키로 다시 저장하거나 연결을 제거할 수 있고 Mock은 계속 동작합니다. 저장·제거 실패 시 기존 runtime 설정을 유지합니다. 환경 변수 키를 사용 중이라면 키를 비운 채 저장해 해당 키를 암호화 저장할 수도 있습니다.
+
+신규 키는 사용자가 입력하는 동안 renderer 메모리에 잠시 존재하고 저장 IPC로 main에 전달됩니다. React state, localStorage/sessionStorage, 로그, analytics에 저장하지 않습니다. main은 저장 키·암호문·Authorization·raw config·stack을 renderer에 반환하지 않습니다. 편집용 공개 정보에는 검증된 Base URL·Model, `hasApiKey`, 설정 출처·저장 여부만 포함합니다. 알려진 키를 포함하는 잘못된 환경 변수 메타데이터는 표시하지 않습니다.
 
 ## 실행
 
@@ -70,9 +82,9 @@ Remove-Item Env:SEOHOKIM_LOOP_OPENAI_API_KEY
 Remove-Variable providerCredential
 ```
 
-세 값은 Electron main이 시작할 때 읽습니다. 설정 변경 후 앱을 재시작하세요. 앱은 `.env`를 자동으로 읽거나 credential 파일을 저장하지 않습니다. API key가 없는 로컬 서버도 현재 어댑터에는 비어 있지 않은 개발용 값이 필요합니다. HTTPS를 사용하며 로컬 테스트용 `localhost`, `127.0.0.1`, `[::1]`만 HTTP를 허용합니다. URL의 사용자 정보, query, fragment는 허용하지 않고 HTTP redirect도 따르지 않습니다. Base URL은 본인이 신뢰하는 서버로 설정하세요.
+세 값은 Electron main이 시작할 때 읽으며 앱 저장 설정이 없을 때 fallback으로 사용합니다. 환경 변수 변경 후 앱을 재시작하세요. 앱은 `.env`를 자동으로 읽거나 생성하지 않습니다. API key가 없는 로컬 서버도 현재 어댑터에는 비어 있지 않은 개발용 값이 필요합니다. HTTPS를 사용하며 로컬 테스트용 `localhost`, `127.0.0.1`, `[::1]`만 HTTP를 허용합니다. URL의 사용자 정보, query, fragment는 허용하지 않고 HTTP redirect도 따르지 않습니다. Base URL은 본인이 신뢰하는 서버로 설정하세요.
 
-**실제 key나 credential 파일을 Git에 commit하지 마세요.** 기존 `.gitignore`는 `.env`, `.env.*`를 제외합니다(`.env.example`은 예외이므로 placeholder만 허용). `VITE_` 변수, 코드, README, 테스트에 실제 key를 넣지 마세요. 키는 main 어댑터의 비공개 설정에만 보관하고 renderer 생성 전에 main 환경 변수에서 제거합니다. 실행한 부모 PowerShell 세션의 환경 변수는 위 명령으로 별도 제거해야 합니다. React, renderer bundle, preload bridge, URL, localStorage/sessionStorage에 키를 전달하거나 저장하지 않습니다.
+**실제 key나 credential 파일을 Git에 commit하지 마세요.** 기존 `.gitignore`는 `.env`, `.env.*`를 제외합니다(`.env.example`은 예외이므로 placeholder만 허용). `VITE_` 변수, 코드, README, 테스트에 실제 key를 넣지 마세요. 환경 변수 키는 main의 비공개 설정에만 보관하고 renderer 생성 전에 main 환경 변수에서 제거합니다. 실행한 부모 PowerShell 세션의 환경 변수는 위 명령으로 별도 제거해야 합니다. 기존 키를 renderer bundle·bridge 응답·URL·localStorage/sessionStorage에 전달하거나 저장하지 않습니다.
 
 설정 유무를 검사해 선택 목록의 사용 가능 여부를 표시합니다. 이는 인증 성공이나 서버 연결 성공을 뜻하지 않습니다. 설정이 없어도 Mock은 항상 사용할 수 있으며, 실제 Provider를 선택하고 Start Loop를 누르거나 Connections에서 연결 확인을 누를 때 요청이 서버로 전송됩니다. API 사용 요금이 발생할 수 있습니다.
 
@@ -84,15 +96,17 @@ npm.cmd run build
 npm.cmd test
 npm.cmd run test:desktop
 npm.cmd run test:provider
+npm.cmd run test:settings
 ```
 
-개발 모드의 동일한 흐름도 검사하려면, 빌드 후 실행 중인 개발 서버를 닫고 `node scripts/smoke.mjs --dev`, `node scripts/provider-smoke.mjs --dev`를 각각 실행합니다.
+개발 모드의 동일한 흐름도 검사하려면, 빌드 후 실행 중인 개발 서버를 닫고 `node scripts/smoke.mjs --dev`, `node scripts/provider-smoke.mjs --dev`, `node scripts/settings-smoke.mjs --dev`를 각각 실행합니다.
 
 - `test`: Node 기본 테스트 러너로 빈 요청, 초기 상태, 계획 생성·교체, 순차 상태 전이, 완료 결과, Provider 실패, 중복 실행 방지를 검증합니다. 지연 함수를 주입하므로 실제 타이머를 기다리지 않습니다.
 - `test:desktop`: 빌드 후 `playwright-core`로 **실제 Electron 창**을 열고 입력 → 시작 → 단계 진행 → 완료를 확인합니다. 빈 입력, 새 Loop, 최소 창 크기·긴 텍스트, 렌더러 오류와 Connections 이동·새로고침·조회 실패 복구도 검사합니다. 별도 브라우저 다운로드나 E2E 프레임워크 설정은 필요 없습니다. GUI 사용 가능한 Windows 세션이 필요합니다.
-- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 연결 확인 성공·실패·중복 차단·capability·공개 응답·Loop 보존·새로고침의 무호출도 검사하며 기존 37개 테스트를 유지합니다.
+- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 연결 확인까지의 52개 테스트를 유지하며 저장·수정·제거·암호화 불가·손상 파일·실시간 반영·동시 변경 차단 테스트를 추가했습니다. 저장 단위 테스트는 주입된 테스트 암호화 구현과 임시 폴더를 사용하며 OS 키 저장소나 실제 credential에 의존하지 않습니다.
 - `test:provider`: 실제 Electron과 임시 loopback HTTP 서버로 설정 완료된 Connections 카드·키 비노출, Provider 선택 → preload → main → HTTP → 최종 결과, HTTP/파싱 실패, 실패 후 재실행, Mock 복귀를 검사합니다. 연결 확인의 성공·401·500·잘못된 JSON/응답 형식·네트워크 실패, 중복 클릭과 IPC 차단, 최소 창 크기, 화면 전환·새로고침·Loop 보존도 검증합니다. 테스트용 가짜 키만 사용합니다. 기본 자동 테스트와 두 desktop 테스트는 외부 AI 서버를 호출하지 않습니다.
 - 실행 캡처와 검증 기록은 Git에서 제외한 `artifacts/`에 저장됩니다.
+- `test:settings`: 임시 사용자 프로필과 가짜 키로 실제 Windows safeStorage 암호화·복호화, 키 공란 수정·교체, 재시작 복원, 환경 변수 우선순위·삭제 fallback, 손상 파일 복구, 최소 창 크기, 저장 Provider의 연결 확인과 Loop 실행을 로컬 HTTP 서버로 검증합니다. 실제 사용자 설정을 수정하거나 외부 AI를 호출하지 않습니다.
 
 실제 서버 smoke test는 위 세 환경 변수를 설정한 상태에서 **별도로** 실행합니다.
 
@@ -114,13 +128,15 @@ npm.cmd run smoke:connection
 
 ```text
 electron/main.cts              Windows 창과 렌더러 격리 설정
-electron/preload.cts           목록 조회·Provider 실행·연결 확인만 노출하는 contextBridge
-electron/provider-runtime.ts   main 환경 변수 설정과 Registry 구성
+electron/preload.cts           고정 Provider/연결 설정 작업만 노출하는 contextBridge
+electron/provider-runtime.ts   저장 설정 우선순위, 안전한 공개 정보, 해당 Provider 교체
+electron/connection-store.ts   main 전용 검증·암호화 저장·읽기·삭제
 electron/provider-gateway.ts   요청 검증, 단일 실행, 안전한 오류 응답
-electron/provider-ipc.ts       main frame·window·URL 검증과 세 IPC handler
+electron/provider-ipc.ts       main frame·window·URL 검증과 여섯 IPC handler
 electron/providers/openai-compatible.ts  main 전용 HTTP 어댑터·비공개 설정
 src/App.tsx, src/ui/           입력·진행·결과 화면, React 상태 연결
 src/ui/Connections.tsx         AI 연결 카드, 설정 새로고침과 명시적 연결 확인
+src/ui/ConnectionEditor.tsx    Base URL·Model·일시적 password 입력
 src/ui/use-connections.ts      두 화면이 공유하는 공개 상태 조회·확인 결과 메모리 상태
 src/ui/connection-status.ts    내부 상태 코드를 사용자용 상태·문구로 변환
 src/domain/loop.ts            Loop·Step 모델과 초기 생성 검증
@@ -128,15 +144,17 @@ src/application/loop-service.ts  Planner 계약, 생성과 순차 실행·실패
 src/application/mock-planner.ts  현재 데모의 예시 계획
 src/providers/ai-provider.ts  AIProvider 실행 계약과 선택적 연결 확인 capability
 src/providers/connection-check.ts  연결 확인 공개 결과와 안전한 실패 안내
+src/providers/connection-configuration.ts  설정 공개 타입·write-only 저장 요청·안내문
 src/providers/mock-provider.ts  지연 주입이 가능한 Mock AI
 src/providers/provider-registry.ts  Provider 등록·조회·공개 연결 상태
-src/providers/provider-ipc.ts   공유 IPC 타입(자격 증명 없음)
+src/providers/provider-ipc.ts   공유 IPC 타입(키는 저장 요청에만 허용)
 src/providers/ipc-provider.ts   renderer에서 AIProvider를 구현하는 IPC 어댑터
 src/providers/provider-error.ts  안전한 오류 코드와 안내문
 tests/loop.test.ts           실행 코어 테스트
 tests/providers.test.ts, tests/provider-ipc.test.ts  Provider·IPC 테스트
 tests/connections.test.ts      연결 표시 상태·공개 데이터 경계·조회 실패 테스트
 tests/connection-check.test.ts  연결 확인·최소 요청·중복 차단·Loop 보존 테스트
+tests/connection-settings.test.ts  저장·암호화·수정·삭제·runtime 통합 테스트
 scripts/                    데스크톱 실행 및 스모크 검증
 ```
 
@@ -144,13 +162,13 @@ scripts/                    데스크톱 실행 및 스모크 검증
 
 Loop domain, Loop Service의 기존 구조를 유지합니다. Loop 상태·순차 실행은 renderer에 남고 Mock/실제 Provider 실행은 `IpcProvider → preload → main Registry → AIProvider.execute()`로 연결합니다. `AIProvider`에는 선택적 `testConnection(): Promise<void>`만 추가했습니다. Registry는 중복 ID를 거부하고 공개 연결 요약(`id`, `displayName`, `type`, `configured`, `unavailableReason`, 메서드 존재 여부에서 얻는 `supportsConnectionCheck`)만 반환합니다. URL·model·key는 이 요약에 포함하지 않습니다. 다른 종류의 Provider는 같은 계약으로 등록할 수 있으며 Loop Service는 OpenAI 구현을 import하지 않습니다.
 
-`window.seohoKimLoop`는 `listProviders()`, `executeProvider({ providerId, request })`, `testConnection(providerId)`만 노출합니다. main은 해당 창의 main frame과 정확한 renderer URL을 확인하고, payload의 필드·형식·크기를 검증합니다. 연결 확인은 ID만 받고 Registry의 등록·설정·capability를 확인합니다. 임의 URL·명령·키를 받는 API는 없습니다. IPC channel은 `seohokim-loop:providers:list`, `seohokim-loop:providers:execute`, `seohokim-loop:providers:test-connection`입니다. `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`를 유지합니다. main과 공유 타입을 함께 컴파일하기 위해 Electron 출력 경로만 `dist-electron/electron/main.cjs`로 조정했습니다.
+`window.seohoKimLoop`는 기존 `listProviders()`, `executeProvider({ providerId, request })`, `testConnection(providerId)`에 `getConfiguration(providerId)`, `saveConfiguration({ providerId, baseUrl, model, apiKey? })`, `removeConfiguration(providerId)`만 추가했습니다. main은 해당 창의 main frame과 정확한 renderer URL을 확인하고 payload의 필드·형식·크기를 검증합니다. 설정 작업은 `openai-compatible` ID만 허용합니다. 파일 경로·shell 명령·임의 요청을 전달하는 API는 없습니다. 서버 URL은 설정 저장 시에만 검증해서 받으며 네트워크 요청은 연결 확인 또는 Loop 실행 때만 발생합니다. 기존 `seohokim-loop:providers:list`, `:execute`, `:test-connection`과 새 `seohokim-loop:connections:get`, `:save`, `:remove` channel을 사용합니다. `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`를 유지합니다.
 
 연결 확인은 `renderer → preload → main gateway → Registry → Provider.testConnection()` 경로이며 API Key는 계속 main의 비공개 설정에만 있습니다. renderer 공개 결과는 성공 시 `{ ok: true, checkedAt }`, 실패 시 `{ ok: false, checkedAt, code, reason }`입니다. `checkedAt`은 ISO 시각이고 `reason`은 앱이 정한 짧은 안내입니다. 원격 본문·Authorization·설정·stack·생성 output은 반환하지 않습니다. 같은 Provider의 확인은 main의 별도 실행 중 목록으로 막으며 Loop 실행 잠금과 상태를 변경하지 않습니다.
 
 설정 없음, API Key 없음, 잘못된 URL, 네트워크 실패, HTTP 실패, 파싱 실패, 실행 실패를 고정 오류 코드로 구분합니다. 원격 오류 본문·예외 stack을 IPC로 보내지 않습니다. main에서 한 번에 한 Loop 작업 요청만 실행하고 최대 60초 기다립니다. IPC 입력은 작업 요청 20,000자, 단계 제목 200자, 이전 결과 최대 20개/합계 200,000자로 제한합니다. 작업 실패 시 기존 Step/Loop의 `failed` 상태로 표시하며 자동 retry나 Mock fallback은 없습니다. 연결 확인의 실패는 Connections에만 표시합니다.
 
-현재 제한: 실제 Provider 연결 하나, 텍스트 단일 호출, 환경 변수 기반 개발 설정입니다. 연결 확인은 마지막 요청 시점의 결과이며 이후 상태를 자동 감시하지 않습니다. `max_completion_tokens` 미지원 서버에는 연결 확인이 실패할 수 있고 자동 호환 fallback은 없습니다. 취소, 스트리밍, 다중 AI 협업/검토, 연결 저장소·vault·keychain은 아직 없습니다.
+현재 제한: OpenAI-compatible 연결 하나, Windows OS 사용자에 묶인 로컬 암호화 저장, 텍스트 단일 호출입니다. 여러 프로필·계정, credential 동기화·공유, OAuth, 다른 OS의 앱 내 키 저장은 지원하지 않습니다. 연결 확인은 마지막 요청 시점의 결과이며 이후 상태를 자동 감시하지 않습니다. `max_completion_tokens` 미지원 서버에는 연결 확인이 실패할 수 있고 자동 호환 fallback은 없습니다. 취소, 스트리밍, 다중 AI 협업/검토는 아직 없습니다.
 
 ## 다음 단계
 

@@ -3,6 +3,8 @@ import type { ProviderConnection } from '../providers/provider-registry.ts';
 import { connectionCheckFailure } from '../providers/connection-check.ts';
 import type { ConnectionCheckResult } from '../providers/connection-check.ts';
 import { ProviderError } from '../providers/provider-error.ts';
+import { configurableProviderId, configurationErrorMessage } from '../providers/connection-configuration.ts';
+import type { ConnectionConfiguration, SaveConnectionConfiguration } from '../providers/connection-configuration.ts';
 
 export interface ConnectionCheckState {
   checking: boolean;
@@ -16,10 +18,16 @@ export function useConnections() {
   const requestVersion = useRef(0);
   const [checks, setChecks] = useState<Record<string, ConnectionCheckState>>({});
   const checking = useRef(new Set<string>());
+  const checkVersion = useRef(0);
+  const [configuration, setConfiguration] = useState<ConnectionConfiguration>();
+  const [configurationError, setConfigurationError] = useState<string>();
+  const [isSaving, setIsSaving] = useState(false);
+  const changing = useRef(false);
 
   // Explicit action only. The ref closes the gap before React renders disabled buttons.
   const testConnection = useCallback(async (providerId: string): Promise<void> => {
-    if (checking.current.has(providerId)) return;
+    if (checking.current.has(providerId) || changing.current) return;
+    const version = checkVersion.current;
     checking.current.add(providerId);
     setChecks((current) => ({ ...current, [providerId]: { checking: true } }));
     let result: ConnectionCheckResult;
@@ -31,7 +39,7 @@ export function useConnections() {
     } finally {
       checking.current.delete(providerId);
     }
-    setChecks((current) => ({ ...current, [providerId]: { checking: false, result } }));
+    if (version === checkVersion.current) setChecks((current) => ({ ...current, [providerId]: { checking: false, result } }));
   }, []);
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -40,7 +48,20 @@ export function useConnections() {
     setError(undefined);
     try {
       if (!window.seohoKimLoop) throw new Error();
-      const reply = await window.seohoKimLoop.listProviders();
+      const [listed, settings] = await Promise.allSettled([
+        window.seohoKimLoop.listProviders(), window.seohoKimLoop.getConfiguration(configurableProviderId),
+      ]);
+      if (version === requestVersion.current) {
+        if (settings.status === 'fulfilled' && settings.value.ok) {
+          setConfiguration(settings.value.value);
+          setConfigurationError(undefined);
+        } else {
+          setConfiguration(undefined);
+          setConfigurationError(configurationErrorMessage());
+        }
+      }
+      if (listed.status !== 'fulfilled') throw new Error();
+      const reply = listed.value;
       if (!reply.ok) throw new Error();
       if (version === requestVersion.current) setProviders(reply.value);
     } catch {
@@ -54,10 +75,36 @@ export function useConnections() {
     }
   }, []);
 
+  async function changeConfiguration(input?: SaveConnectionConfiguration): Promise<boolean> {
+    if (changing.current || checking.current.size) return false;
+    changing.current = true;
+    setIsSaving(true);
+    setConfigurationError(undefined);
+    try {
+      if (!window.seohoKimLoop) throw new Error();
+      const reply = input ? await window.seohoKimLoop.saveConfiguration(input)
+        : await window.seohoKimLoop.removeConfiguration(configurableProviderId);
+      if (!reply.ok) { setConfigurationError(configurationErrorMessage(reply.error.code)); return false; }
+      setConfiguration(reply.value);
+      checkVersion.current += 1;
+      setChecks({});
+      await refresh();
+      return true;
+    } catch {
+      setConfigurationError(configurationErrorMessage());
+      return false;
+    } finally {
+      changing.current = false;
+      setIsSaving(false);
+    }
+  }
+
   useEffect(() => {
     void refresh();
     return () => { requestVersion.current += 1; };
   }, [refresh]);
 
-  return { providers, isLoading, error, refresh, checks, testConnection };
+  return { providers, isLoading, error, refresh, checks, testConnection, configuration, configurationError, isSaving,
+    saveConfiguration: (input: SaveConnectionConfiguration) => changeConfiguration(input),
+    removeConfiguration: () => changeConfiguration() };
 }

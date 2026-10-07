@@ -16,6 +16,7 @@ export function App() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (connections.isSaving) return;
     void start(request);
   }
 
@@ -62,7 +63,7 @@ export function App() {
           <div className="provider-choice">
             <label htmlFor="provider">사용할 AI</label>
             <select id="provider" value={providerId} onChange={(event) => setProviderId(event.target.value)}
-              disabled={isRunning || connections.isLoading || providers.length === 0} aria-describedby="request-help">
+              disabled={isRunning || connections.isLoading || connections.isSaving || providers.length === 0} aria-describedby="request-help">
               {providers.map((provider) => (
                 <option key={provider.id} value={provider.id} disabled={!provider.configured}>
                   {provider.displayName}{provider.type === 'mock' ? ' · 테스트용' : ''}{provider.configured ? '' : ` · ${connectionStatus(provider).detail}`}
@@ -75,7 +76,7 @@ export function App() {
               : !selectedProvider ? 'AI 연결 상태를 확인하고 있습니다.' : selectedProvider.type === 'mock'
                 ? <>기본 <strong>Mock AI</strong>로 5단계 예시를 체험합니다.<br />Connections에서 사용할 AI를 확인하세요.</>
                 : <>선택한 AI로 초안을 생성합니다.<br />요청을 외부 API에 한 번 전송하며 사용 요금이 발생할 수 있습니다.</>}</p>
-            <button className="primary-button" type="submit" disabled={isRunning || connections.isLoading || !request.trim() || !selectedProvider?.configured}>
+            <button className="primary-button" type="submit" disabled={isRunning || connections.isLoading || connections.isSaving || !request.trim() || !selectedProvider?.configured}>
               {isRunning ? 'Loop 진행 중' : 'Start Loop'}
               {isRunning ? <span className="spinner" aria-hidden="true" /> : <span aria-hidden="true">→</span>}
             </button>
@@ -94,7 +95,7 @@ export function App() {
           </section>
         )}
         </div>
-        {page === 'connections' && <Connections {...connections} />}
+        {page === 'connections' && <Connections {...connections} isLoopRunning={isRunning} />}
       </main>
       <footer className="app-footer">하나의 요청, 차근차근 완성되는 결과.</footer>
     </div>

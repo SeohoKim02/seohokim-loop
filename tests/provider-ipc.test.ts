@@ -128,7 +128,8 @@ test('Electron IPC accepts only the owning window main frame with the exact rend
   const contents = { mainFrame: frame, isDestroyed: () => false } as unknown as WebContents;
   const { gateway } = setup();
   const dispose = registerProviderIpc(ipc, contents, frame.url, gateway);
-  assert.deepEqual([...handlers.keys()], ['seohokim-loop:providers:list', 'seohokim-loop:providers:execute', 'seohokim-loop:providers:test-connection']);
+  assert.deepEqual([...handlers.keys()], ['seohokim-loop:providers:list', 'seohokim-loop:providers:execute', 'seohokim-loop:providers:test-connection',
+    'seohokim-loop:connections:get', 'seohokim-loop:connections:save', 'seohokim-loop:connections:remove']);
   const event = { sender: contents, senderFrame: frame } as IpcMainInvokeEvent;
   const call = async (candidate: IpcMainInvokeEvent): Promise<ProviderReply<unknown>> =>
     await handlers.get('seohokim-loop:providers:execute')!(candidate, input) as ProviderReply<unknown>;
@@ -143,6 +144,11 @@ test('Electron IPC accepts only the owning window main frame with the exact rend
     const checkReply = await handlers.get('seohokim-loop:providers:test-connection')!(candidate as IpcMainInvokeEvent, 'stub') as Awaited<ReturnType<ProviderBridge['testConnection']>>;
     assert.equal(checkReply.ok, false);
     if (!checkReply.ok) assert.equal(checkReply.code, 'unavailable');
+    for (const channel of ['get', 'save', 'remove']) {
+      const denied = await handlers.get(`seohokim-loop:connections:${channel}`)!(candidate as IpcMainInvokeEvent, 'openai-compatible') as ProviderReply<unknown>;
+      assert.equal(denied.ok, false);
+      if (!denied.ok) assert.equal(denied.error.code, 'IPC_FORBIDDEN');
+    }
   }
   frame.url = 'https://untrusted.test/';
   assert.equal((await call(event)).ok, false);

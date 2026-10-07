@@ -36,6 +36,12 @@ export class ProviderRegistry {
     return entry.provider;
   }
 
+  replace(provider: AIProvider, state: Omit<ProviderConnection, 'id' | 'displayName' | 'supportsConnectionCheck'>): void {
+    if (!this.entries.has(provider.id)) throw new ProviderError('PROVIDER_NOT_FOUND');
+    this.entries.delete(provider.id);
+    this.register(provider, state);
+  }
+
   list(): ProviderConnection[] {
     return [...this.entries.values()].map(({ connection }) => ({ ...connection }));
   }

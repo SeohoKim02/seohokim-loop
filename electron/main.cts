@@ -1,7 +1,8 @@
-import { app, BrowserWindow, ipcMain, Menu } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, safeStorage } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createProviderRegistry } from './provider-runtime.ts';
+import { ProviderRuntime } from './provider-runtime.ts';
+import { ConnectionStore } from './connection-store.ts';
 import { createProviderGateway } from './provider-gateway.ts';
 import { registerProviderIpc } from './provider-ipc.ts';
 
@@ -9,9 +10,16 @@ const isDevelopment = process.argv.includes('--dev') && !app.isPackaged;
 app.setName('SeohoKim Loop');
 
 async function createWindow(): Promise<void> {
-  const registry = createProviderRegistry(process.env);
+  const store = new ConnectionStore(app.getPath('userData'), {
+    // v0.1 targets Windows. Never permit an unprotected fallback on other platforms.
+    isAvailable: async () => process.platform === 'win32' && await safeStorage.isAsyncEncryptionAvailable(),
+    encrypt: (value) => safeStorage.encryptStringAsync(value),
+    decrypt: async (value) => (await safeStorage.decryptStringAsync(value)).result,
+  });
+  const runtime = new ProviderRuntime(process.env, store);
   // Keep the credential in the main adapter, not the environment inherited by renderers.
   delete process.env.SEOHOKIM_LOOP_OPENAI_API_KEY;
+  await runtime.initialize();
   const rendererFile = path.join(__dirname, '../../dist/index.html');
   const rendererUrl = isDevelopment ? 'http://127.0.0.1:5173/' : pathToFileURL(rendererFile).href;
   const window = new BrowserWindow({
@@ -31,7 +39,7 @@ async function createWindow(): Promise<void> {
     },
   });
 
-  const removeProviderIpc = registerProviderIpc(ipcMain, window.webContents, rendererUrl, createProviderGateway(registry));
+  const removeProviderIpc = registerProviderIpc(ipcMain, window.webContents, rendererUrl, createProviderGateway(runtime.registry, runtime));
   window.once('closed', removeProviderIpc);
 
   Menu.setApplicationMenu(null);

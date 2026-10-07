@@ -18,9 +18,15 @@ export function registerProviderIpc(
   ipc.handle('seohokim-loop:providers:execute', (event, input) => trusted(event) ? gateway.executeProvider(input) : forbidden());
   ipc.handle('seohokim-loop:providers:test-connection', (event, providerId) => trusted(event)
     ? gateway.testConnection(providerId) : connectionCheckFailure(new ProviderError('IPC_FORBIDDEN')));
+  ipc.handle('seohokim-loop:connections:get', (event, providerId) => trusted(event) ? gateway.getConfiguration(providerId) : forbidden());
+  ipc.handle('seohokim-loop:connections:save', (event, input) => trusted(event) ? gateway.saveConfiguration(input) : forbidden());
+  ipc.handle('seohokim-loop:connections:remove', (event, providerId) => trusted(event) ? gateway.removeConfiguration(providerId) : forbidden());
   return () => {
     ipc.removeHandler('seohokim-loop:providers:list');
     ipc.removeHandler('seohokim-loop:providers:execute');
     ipc.removeHandler('seohokim-loop:providers:test-connection');
+    ipc.removeHandler('seohokim-loop:connections:get');
+    ipc.removeHandler('seohokim-loop:connections:save');
+    ipc.removeHandler('seohokim-loop:connections:remove');
   };
 }

@@ -1,6 +1,10 @@
 import type { ProviderConnection } from '../providers/provider-registry.ts';
 import { connectionStatus } from './connection-status.ts';
 import type { ConnectionCheckState } from './use-connections.ts';
+import { useState } from 'react';
+import { ConnectionEditor } from './ConnectionEditor.tsx';
+import { configurableProviderId, configurationErrorMessage } from '../providers/connection-configuration.ts';
+import type { ConnectionConfiguration, SaveConnectionConfiguration } from '../providers/connection-configuration.ts';
 
 interface ConnectionsProps {
   providers: readonly ProviderConnection[];
@@ -9,9 +13,17 @@ interface ConnectionsProps {
   refresh(): Promise<void>;
   checks: Readonly<Record<string, ConnectionCheckState>>;
   testConnection(providerId: string): Promise<void>;
+  configuration?: ConnectionConfiguration;
+  configurationError?: string;
+  isSaving: boolean;
+  isLoopRunning: boolean;
+  saveConfiguration(input: SaveConnectionConfiguration): Promise<boolean>;
+  removeConfiguration(): Promise<boolean>;
 }
 
-export function Connections({ providers, isLoading, error, refresh, checks, testConnection }: ConnectionsProps) {
+export function Connections({ providers, isLoading, error, refresh, checks, testConnection,
+  configuration, configurationError, isSaving, isLoopRunning, saveConfiguration, removeConfiguration }: ConnectionsProps) {
+  const [editing, setEditing] = useState(false);
   return (
     <section aria-labelledby="connections-title">
       <div className="intro">
@@ -21,7 +33,7 @@ export function Connections({ providers, isLoading, error, refresh, checks, test
       </div>
       <div className="connections-toolbar">
         <p>새로고침은 설정 상태만 조회하며 외부 AI를 호출하지 않습니다.</p>
-        <button className="secondary-button" type="button" onClick={() => void refresh()} disabled={isLoading}>
+        <button className="secondary-button" type="button" onClick={() => void refresh()} disabled={isLoading || isSaving}>
           {isLoading ? '확인 중…' : '새로고침'}
         </button>
       </div>
@@ -49,6 +61,26 @@ export function Connections({ providers, isLoading, error, refresh, checks, test
                 : '설정한 AI 서비스로 작업을 보내고 생성된 결과를 받습니다.'}</p>
               <p className="connection-detail">{status.detail}</p>
               {!provider.configured && <p className="connection-unavailable">지금은 Loop에서 선택할 수 없습니다.</p>}
+              {provider.id === configurableProviderId && (
+                <div className="connection-settings">
+                  {configurationError && <p className="error-message" role="alert">{configurationError}</p>}
+                  {configuration?.storageError && <p className="error-message" role="alert">{configurationErrorMessage(configuration.storageError)}</p>}
+                  {configuration?.model && <p className="connection-check-note">Model: {configuration.model}</p>}
+                  <p className="connection-check-note">{configuration?.source === 'saved' ? '앱에 저장한 연결을 사용합니다.'
+                    : configuration?.source === 'environment' ? '개발 환경의 연결을 사용합니다. 앱에 저장하면 저장된 설정이 우선합니다.'
+                      : '연결 설정에서 서버 주소, 모델, API 키를 입력하세요.'}</p>
+                  {editing && configuration ? <ConnectionEditor configuration={configuration}
+                    disabled={isSaving || isLoopRunning || !!check?.checking} save={saveConfiguration} close={() => setEditing(false)} /> : (
+                    <div className="connection-actions">
+                      <button className="secondary-button" type="button" disabled={!configuration || isLoading || isSaving || isLoopRunning || check?.checking}
+                        onClick={() => setEditing(true)}>{provider.configured ? '연결 수정' : '연결 설정'}</button>
+                      {configuration?.hasSavedConfiguration && <button className="secondary-button" type="button"
+                        disabled={isLoading || isSaving || isLoopRunning || check?.checking} onClick={() => void removeConfiguration()}>연결 제거</button>}
+                    </div>
+                  )}
+                  {configuration?.hasSavedConfiguration && <p className="connection-check-note">제거하면 저장된 키도 삭제됩니다. 개발 환경 설정이 있으면 해당 연결로 돌아갑니다.</p>}
+                </div>
+              )}
               {provider.supportsConnectionCheck && (
                 <div className="connection-check" data-check-status={checkStatus}>
                   <div className="connection-check-heading">
@@ -59,8 +91,8 @@ export function Connections({ providers, isLoading, error, refresh, checks, test
                   </div>
                   {result && !result.ok && <p className="connection-check-error" role="alert">{result.reason}</p>}
                   {result && <p className="connection-checked-at">마지막 확인: <time dateTime={result.checkedAt}>{new Date(result.checkedAt).toLocaleString('ko-KR')}</time></p>}
-                  {!provider.configured && <p className="connection-check-note">설정을 완료하고 앱을 다시 시작한 뒤 확인할 수 있습니다.</p>}
-                  <button className="secondary-button" type="button" disabled={isLoading || !provider.configured || check?.checking}
+                  {!provider.configured && <p className="connection-check-note">연결 설정을 저장한 뒤 확인할 수 있습니다.</p>}
+                  <button className="secondary-button" type="button" disabled={isLoading || isSaving || editing || !provider.configured || check?.checking}
                     onClick={() => void testConnection(provider.id)}>
                     {check?.checking ? '확인 중…' : '연결 확인'}
                   </button>
@@ -69,7 +101,7 @@ export function Connections({ providers, isLoading, error, refresh, checks, test
               )}
               {!isMock && (
                 <div className="connection-help">
-                  <p>현재 개발 버전에서는 환경 변수로 연결합니다.</p>
+                  <p>앱에서 저장한 연결은 즉시 반영됩니다. 환경 변수 연결도 계속 지원합니다.</p>
                   <p>설정 방법은 README를 참고하세요. 변경한 환경 변수는 앱을 다시 시작해야 반영됩니다.</p>
                 </div>
               )}

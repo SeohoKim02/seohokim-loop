@@ -3,6 +3,8 @@ import type { ProviderBridge, ProviderExecution, ProviderReply } from '../src/pr
 import type { ProviderRegistry } from '../src/providers/provider-registry.ts';
 import { ProviderError, toProviderFailure } from '../src/providers/provider-error.ts';
 import { connectionCheckFailure } from '../src/providers/connection-check.ts';
+import type { ProviderRuntime } from './provider-runtime.ts';
+import type { ConnectionConfiguration } from '../src/providers/connection-configuration.ts';
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -37,11 +39,29 @@ export function validateExecution(value: unknown): ProviderExecution {
 }
 
 // Transport-independent handler so hostile payloads and error sanitization are testable.
-export function createProviderGateway(registry: ProviderRegistry): ProviderBridge {
+export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick<ProviderRuntime, 'getConfiguration' | 'saveConfiguration' | 'removeConfiguration'>): ProviderBridge {
   let busy = false;
+  let configuring = false;
   // Health checks never acquire or change the Loop execution lock.
   const checking = new Set<string>();
+  async function change(action: () => Promise<ConnectionConfiguration>): Promise<ProviderReply<ConnectionConfiguration>> {
+    if (busy || checking.size || configuring) return { ok: false, error: toProviderFailure(new ProviderError('CONFIG_BUSY')) };
+    configuring = true;
+    try { return { ok: true, value: await action() }; }
+    catch (cause) { return { ok: false, error: toProviderFailure(cause) }; }
+    finally { configuring = false; }
+  }
+  function configurationRuntime() {
+    if (!runtime) throw new ProviderError('IPC_UNAVAILABLE');
+    return runtime;
+  }
   return {
+    async getConfiguration(providerId) {
+      try { return { ok: true, value: configurationRuntime().getConfiguration(providerId) }; }
+      catch (cause) { return { ok: false, error: toProviderFailure(cause) }; }
+    },
+    saveConfiguration: (input) => change(() => configurationRuntime().saveConfiguration(input)),
+    removeConfiguration: (providerId) => change(() => configurationRuntime().removeConfiguration(providerId)),
     async listProviders() {
       try { return { ok: true, value: registry.list() }; }
       catch (cause) { return { ok: false, error: toProviderFailure(cause) }; }
@@ -50,6 +70,7 @@ export function createProviderGateway(registry: ProviderRegistry): ProviderBridg
       let acquired: string | undefined;
       try {
         if (!text(providerId, 100) || providerId !== providerId.trim()) throw new ProviderError('INVALID_REQUEST');
+        if (configuring) throw new ProviderError('BUSY');
         if (checking.has(providerId)) throw new ProviderError('BUSY');
         const provider = registry.get(providerId);
         if (!provider.testConnection) throw new ProviderError('CHECK_UNSUPPORTED');
@@ -67,7 +88,7 @@ export function createProviderGateway(registry: ProviderRegistry): ProviderBridg
       let acquired = false;
       try {
         const { providerId, request } = validateExecution(value);
-        if (busy) throw new ProviderError('BUSY');
+        if (busy || configuring) throw new ProviderError('BUSY');
         const provider = registry.get(providerId);
         busy = true;
         acquired = true;

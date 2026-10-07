@@ -1,10 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ProviderBridge } from '../src/providers/provider-ipc.ts';
 
-// Sandboxed preload has no local runtime imports. Only these three fixed channels exist.
+// Sandboxed preload: fixed operations only; no generic IPC, filesystem or credential read API.
 const bridge: ProviderBridge = {
   listProviders: () => ipcRenderer.invoke('seohokim-loop:providers:list'),
   executeProvider: (input) => ipcRenderer.invoke('seohokim-loop:providers:execute', input),
   testConnection: (providerId) => ipcRenderer.invoke('seohokim-loop:providers:test-connection', providerId),
+  getConfiguration: (providerId) => ipcRenderer.invoke('seohokim-loop:connections:get', providerId),
+  saveConfiguration: (input) => ipcRenderer.invoke('seohokim-loop:connections:save', input),
+  removeConfiguration: (providerId) => ipcRenderer.invoke('seohokim-loop:connections:remove', providerId),
 };
 contextBridge.exposeInMainWorld('seohoKimLoop', Object.freeze(bridge));
