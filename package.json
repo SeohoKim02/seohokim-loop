@@ -16,6 +16,8 @@
     "test:provider": "npm run build && node scripts/provider-smoke.mjs",
     "test:settings": "npm run build && node scripts/settings-smoke.mjs",
     "test:anthropic": "npm run build && node scripts/anthropic-smoke.mjs",
+    "test:collaboration": "npm run build && node scripts/collaboration-smoke.mjs",
+    "smoke:collaboration": "npm run build && node scripts/collaboration-smoke.mjs --live",
     "smoke:anthropic": "npm run build && node scripts/anthropic-smoke.mjs --live",
     "smoke:provider": "npm run build && node scripts/provider-smoke.mjs --live",
     "smoke:connection": "npm run build && node scripts/provider-smoke.mjs --live --check-only"

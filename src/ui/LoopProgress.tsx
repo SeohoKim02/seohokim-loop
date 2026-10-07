@@ -37,7 +37,8 @@ export function LoopProgress({ loop }: { loop: Loop }) {
         <p className="sr-only" role="status">{announcement}</p>
         <ol className="step-list" aria-label="작업 단계">
           {loop.steps.map((step, index) => (
-            <li className={`step step-${step.status}`} key={step.id} data-testid="step" data-status={step.status}>
+            <li className={`step step-${step.status}`} key={step.id} data-testid="step" data-status={step.status}
+              data-provider-id={step.assignedProvider.id} data-role={step.role}>
               <span className="step-number" aria-hidden="true">
                 {step.status === 'completed' ? '✓' : step.status === 'failed' ? '!' : index + 1}
               </span>
@@ -46,7 +47,8 @@ export function LoopProgress({ loop }: { loop: Loop }) {
                   <h3>{step.title}</h3>
                   <span className={`step-state text-${step.status}`}>{statusLabels[step.status]}</span>
                 </div>
-                <p className="provider-name">{step.assignedProvider.displayName}</p>
+                <p className="provider-name">{step.role && `${step.role === 'primary' ? '작업 AI' : '검토 AI'} · `}{step.assignedProvider.displayName}</p>
+                {step.role && step.startedAt && <p className="step-time">{formatTime(step.startedAt)} 시작{step.completedAt && ` · ${formatTime(step.completedAt)} 종료`}</p>}
                 {step.output && (
                   <details>
                     <summary>단계 결과 보기</summary>

@@ -11,8 +11,12 @@ export function App() {
   const [page, setPage] = useState<'loop' | 'connections'>('loop');
   const connections = useConnections();
   const { providers } = connections;
-  const { loop, error, isRunning, start, providerId, setProviderId } = useLoop(providers);
+  const { loop, error, isRunning, start, providerId, setProviderId, reviewerId, setReviewerId, executionMode, setExecutionMode } = useLoop(providers);
   const selectedProvider = providers.find((provider) => provider.id === providerId);
+  const selectedReviewer = providers.find((provider) => provider.id === reviewerId);
+  const collaboration = executionMode === 'collaboration';
+  const selectionDisabled = isRunning || connections.isLoading || connections.isSaving || providers.length === 0;
+  const validSelection = selectedProvider?.configured && (!collaboration || (selectedReviewer?.configured && providerId !== reviewerId));
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -49,7 +53,7 @@ export function App() {
         <form className="card request-card" onSubmit={handleSubmit}>
           <div className="section-heading">
             <label htmlFor="request">새 작업</label>
-            <span className="mode-badge"><span aria-hidden="true" /> Auto Mode</span>
+            <span className="mode-badge"><span aria-hidden="true" /> 직접 선택</span>
           </div>
           <textarea
             id="request"
@@ -61,9 +65,17 @@ export function App() {
             rows={4}
           />
           <div className="provider-choice">
-            <label htmlFor="provider">사용할 AI</label>
+            <label htmlFor="execution-mode">실행 방식</label>
+            <select id="execution-mode" value={executionMode} disabled={selectionDisabled}
+              onChange={(event) => setExecutionMode(event.target.value as 'single' | 'collaboration')}>
+              <option value="single">단일 AI</option>
+              <option value="collaboration">AI 협업</option>
+            </select>
+          </div>
+          <div className="provider-choice">
+            <label htmlFor="provider">{collaboration ? '작업 AI' : '사용할 AI'}</label>
             <select id="provider" value={providerId} onChange={(event) => setProviderId(event.target.value)}
-              disabled={isRunning || connections.isLoading || connections.isSaving || providers.length === 0} aria-describedby="request-help">
+              disabled={selectionDisabled} aria-describedby="request-help">
               {providers.map((provider) => (
                 <option key={provider.id} value={provider.id} disabled={!provider.configured}>
                   {provider.displayName}{provider.type === 'mock' ? ' · 테스트용' : ''}{provider.configured ? '' : ` · ${connectionStatus(provider).detail}`}
@@ -71,12 +83,26 @@ export function App() {
               ))}
             </select>
           </div>
+          {collaboration && <div className="provider-choice">
+            <label htmlFor="reviewer">검토 AI</label>
+            <select id="reviewer" value={reviewerId} onChange={(event) => setReviewerId(event.target.value)}
+              disabled={selectionDisabled} aria-describedby="request-help">
+              <option value="">검토할 AI를 선택하세요</option>
+              {providers.map((provider) => <option key={provider.id} value={provider.id} disabled={!provider.configured || provider.id === providerId}>
+                {provider.displayName}{provider.type === 'mock' ? ' · 테스트용' : ''}
+                {!provider.configured ? ` · ${connectionStatus(provider).detail}` : provider.id === providerId ? ' · 작업 AI와 동일' : ''}
+              </option>)}
+            </select>
+          </div>}
           <div className="request-footer">
             <p id="request-help">{connections.error ? 'Connections에서 AI 연결 상태를 다시 확인해주세요.'
+              : collaboration ? <>작업 AI가 초안을 만들고 검토 AI의 의견을 받아 한 번 개선합니다.<br />
+                서로 다른 AI를 선택하세요. 두 실제 AI를 사용하면 총 3회 요청하며 사용 요금이 발생할 수 있습니다.
+                {(selectedProvider?.type === 'mock' || selectedReviewer?.type === 'mock') && <><br />Mock AI는 테스트용 예시 결과를 만듭니다.</>}</>
               : !selectedProvider ? 'AI 연결 상태를 확인하고 있습니다.' : selectedProvider.type === 'mock'
                 ? <>기본 <strong>Mock AI</strong>로 5단계 예시를 체험합니다.<br />Connections에서 사용할 AI를 확인하세요.</>
                 : <>선택한 AI로 초안을 생성합니다.<br />요청을 외부 API에 한 번 전송하며 사용 요금이 발생할 수 있습니다.</>}</p>
-            <button className="primary-button" type="submit" disabled={isRunning || connections.isLoading || connections.isSaving || !request.trim() || !selectedProvider?.configured}>
+            <button className="primary-button" type="submit" disabled={selectionDisabled || !request.trim() || !validSelection}>
               {isRunning ? 'Loop 진행 중' : 'Start Loop'}
               {isRunning ? <span className="spinner" aria-hidden="true" /> : <span aria-hidden="true">→</span>}
             </button>
