@@ -12,6 +12,8 @@ const checkOnly = process.argv.includes('--check-only');
 const development = process.argv.includes('--dev');
 const environment = { ...process.env };
 delete environment.ELECTRON_RUN_AS_NODE;
+delete environment.SEOHOKIM_LOOP_ANTHROPIC_API_KEY;
+delete environment.SEOHOKIM_LOOP_ANTHROPIC_MODEL;
 const names = ['SEOHOKIM_LOOP_OPENAI_API_KEY', 'SEOHOKIM_LOOP_OPENAI_BASE_URL', 'SEOHOKIM_LOOP_OPENAI_MODEL'];
 if (live && names.some((name) => !environment[name]?.trim())) {
   console.log('SKIP: live Provider smoke requires all three SEOHOKIM_LOOP_OPENAI_* environment variables.');

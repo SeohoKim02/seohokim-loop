@@ -9,5 +9,7 @@ artifacts/
 # User connection files belong in Electron userData, not the repository.
 openai-compatible-connection.json
 openai-compatible-connection.json.tmp
+anthropic-connection.json
+anthropic-connection.json.tmp
 .DS_Store
 Thumbs.db

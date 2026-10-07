@@ -15,7 +15,7 @@ await mkdir(artifacts, { recursive: true });
 const profile = await mkdtemp(path.join(tmpdir(), 'seohokim-settings-smoke-'));
 const environment = { ...process.env };
 delete environment.ELECTRON_RUN_AS_NODE;
-for (const name of ['SEOHOKIM_LOOP_OPENAI_API_KEY', 'SEOHOKIM_LOOP_OPENAI_BASE_URL', 'SEOHOKIM_LOOP_OPENAI_MODEL']) delete environment[name];
+for (const name of ['SEOHOKIM_LOOP_OPENAI_API_KEY', 'SEOHOKIM_LOOP_OPENAI_BASE_URL', 'SEOHOKIM_LOOP_OPENAI_MODEL', 'SEOHOKIM_LOOP_ANTHROPIC_API_KEY', 'SEOHOKIM_LOOP_ANTHROPIC_MODEL']) delete environment[name];
 const secret = 'fake-desktop-settings-key';
 const replacement = 'fake-desktop-replacement-key';
 const fallbackKey = 'fake-desktop-fallback-key';
@@ -61,7 +61,7 @@ async function launch(env = environment) {
   page.on('console', (message) => { if (message.type() === 'error') failures.push('Renderer console error.'); });
   await page.getByRole('heading', { name: '할 일을 적으면, Loop가 이어갑니다.' }).waitFor();
   await page.getByRole('navigation').getByRole('button', { name: 'Connections', exact: true }).click();
-  await page.getByRole('button', { name: '연결 설정', exact: true }).or(page.getByRole('button', { name: '연결 수정', exact: true })).waitFor();
+  await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 설정', exact: true }).or(page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 수정', exact: true })).waitFor();
   return page;
 }
 async function noSecrets(page) {
@@ -85,7 +85,7 @@ try {
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
   const file = await desktop.evaluate(({ app }) => `${app.getPath('userData')}/openai-compatible-connection.json`);
   assert.equal(path.dirname(path.resolve(file)), path.resolve(profile));
-  await page.getByRole('button', { name: '연결 설정', exact: true }).click();
+  await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 설정', exact: true }).click();
   await page.getByLabel('Base URL', { exact: true }).fill(`${base}/v1`);
   await page.getByLabel('Model', { exact: true }).fill('first-model');
   const password = page.getByLabel('API Key', { exact: true });
@@ -114,28 +114,28 @@ try {
     (await safeStorage.decryptStringAsync(Buffer.from(encrypted, 'base64'))).result === expected,
   { encrypted: JSON.parse(disk).encryptedApiKey, expected: secret }), true, 'Actual Windows safeStorage round trip.');
   await noSecrets(page);
-  await page.getByRole('button', { name: '연결 수정', exact: true }).click();
+  await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 수정', exact: true }).click();
   assert.equal(await password.inputValue(), '', 'Never refill the stored key.');
   await page.getByLabel('Base URL', { exact: true }).fill(`${base}/v2`);
   await page.getByLabel('Model', { exact: true }).fill('edited-model');
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await page.getByRole('form', { name: 'AI 연결 설정' }).waitFor({ state: 'detached' });
   assert.equal(calls, 0);
-  await page.getByRole('button', { name: '연결 확인', exact: true }).click();
+  await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 확인', exact: true }).click();
   await card.locator('[data-check-status="success"]').waitFor();
   assert.equal(calls, 1, 'Blank-key edit must keep the key used by the server.');
   responseMode = '401';
-  await page.getByRole('button', { name: '연결 확인', exact: true }).click();
+  await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 확인', exact: true }).click();
   await card.getByRole('alert').filter({ hasText: '인증 정보를 확인해주세요.' }).waitFor();
   await noSecrets(page);
   responseMode = 'success';
-  await page.getByRole('button', { name: '연결 수정', exact: true }).click();
+  await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 수정', exact: true }).click();
   await password.fill(replacement);
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await page.getByRole('form', { name: 'AI 연결 설정' }).waitFor({ state: 'detached' });
   assert.equal(await card.locator('[data-check-status]').getAttribute('data-check-status'), 'not_checked');
   expectedKey = replacement;
-  await page.getByRole('button', { name: '연결 확인', exact: true }).click();
+  await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 확인', exact: true }).click();
   await card.locator('[data-check-status="success"]').waitFor();
   const beforeRefresh = calls;
   await page.getByRole('button', { name: '새로고침', exact: true }).click();
@@ -157,7 +157,7 @@ try {
   assert.equal(await page.getByTestId('step').count(), 1);
   await page.getByRole('navigation').getByRole('button', { name: 'Connections', exact: true }).click();
   await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(860, 640));
-  await page.getByRole('button', { name: '연결 수정', exact: true }).click();
+  await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 수정', exact: true }).click();
   assert.equal(await password.inputValue(), '');
   await page.getByLabel('Model', { exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(artifacts, `${mode}-editor-minimum.png`), fullPage: false });
@@ -170,25 +170,25 @@ try {
   page = await launch({ ...environment, SEOHOKIM_LOOP_OPENAI_API_KEY: fallbackKey, SEOHOKIM_LOOP_OPENAI_BASE_URL: `${base}/fallback`, SEOHOKIM_LOOP_OPENAI_MODEL: 'fallback-model' });
   card = page.getByRole('article', { name: 'OpenAI-compatible', exact: true });
   assert.equal((await page.evaluate(() => window.seohoKimLoop.getConfiguration('openai-compatible'))).value.source, 'saved');
-  await page.getByRole('button', { name: '연결 확인', exact: true }).click();
+  await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 확인', exact: true }).click();
   await card.locator('[data-check-status="success"]').waitFor();
   await noSecrets(page);
-  await page.getByRole('button', { name: '연결 제거', exact: true }).click();
+  await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 제거', exact: true }).click();
   await card.getByText('개발 환경의 연결을 사용합니다.', { exact: false }).waitFor();
   await assert.rejects(readFile(file), { code: 'ENOENT' });
   expectedKey = fallbackKey; expectedModel = 'fallback-model'; expectedPath = '/fallback/chat/completions';
-  await page.getByRole('button', { name: '연결 확인', exact: true }).click();
+  await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 확인', exact: true }).click();
   await card.locator('[data-check-status="success"]').waitFor();
-  assert.equal(await page.getByRole('button', { name: '연결 제거', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 제거', exact: true }).count(), 0);
   await desktop.close(); desktop = undefined;
 
   // Malformed saved files stay visible as recoverable errors, not app crashes.
   await writeFile(file, 'invalid-test-settings');
   page = await launch();
   await page.getByRole('alert').filter({ hasText: '저장된 연결이 손상되었습니다.' }).waitFor();
-  await page.getByRole('button', { name: '연결 제거', exact: true }).click();
-  await page.getByRole('button', { name: '연결 제거', exact: true }).waitFor({ state: 'detached' });
-  assert.equal(await page.getByRole('button', { name: '연결 확인', exact: true }).isDisabled(), true);
+  await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 제거', exact: true }).click();
+  await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 제거', exact: true }).waitFor({ state: 'detached' });
+  assert.equal(await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 확인', exact: true }).isDisabled(), true);
   await assert.rejects(readFile(file), { code: 'ENOENT' });
   await noSecrets(page);
   for (const key of [secret, replacement, fallbackKey]) assert.ok(!logs.join('').includes(key));

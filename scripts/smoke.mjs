@@ -13,7 +13,7 @@ const profile = await mkdtemp(path.join(tmpdir(), 'seohokim-loop-smoke-'));
 const environment = { ...process.env };
 delete environment.ELECTRON_RUN_AS_NODE;
 // This default smoke is always offline, even in a configured developer shell.
-for (const key of ['SEOHOKIM_LOOP_OPENAI_API_KEY', 'SEOHOKIM_LOOP_OPENAI_BASE_URL', 'SEOHOKIM_LOOP_OPENAI_MODEL']) delete environment[key];
+for (const key of ['SEOHOKIM_LOOP_OPENAI_API_KEY', 'SEOHOKIM_LOOP_OPENAI_BASE_URL', 'SEOHOKIM_LOOP_OPENAI_MODEL', 'SEOHOKIM_LOOP_ANTHROPIC_API_KEY', 'SEOHOKIM_LOOP_ANTHROPIC_MODEL']) delete environment[key];
 const development = process.argv.includes('--dev');
 const mode = development ? 'development' : 'production';
 const server = development ? await (await import('vite')).createServer() : undefined;

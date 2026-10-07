@@ -3,7 +3,7 @@ import { connectionStatus } from './connection-status.ts';
 import type { ConnectionCheckState } from './use-connections.ts';
 import { useState } from 'react';
 import { ConnectionEditor } from './ConnectionEditor.tsx';
-import { configurableProviderId, configurationErrorMessage } from '../providers/connection-configuration.ts';
+import { isConfigurableProviderId, configurationErrorMessage } from '../providers/connection-configuration.ts';
 import type { ConnectionConfiguration, SaveConnectionConfiguration } from '../providers/connection-configuration.ts';
 
 interface ConnectionsProps {
@@ -13,17 +13,18 @@ interface ConnectionsProps {
   refresh(): Promise<void>;
   checks: Readonly<Record<string, ConnectionCheckState>>;
   testConnection(providerId: string): Promise<void>;
-  configuration?: ConnectionConfiguration;
-  configurationError?: string;
+  configurations: Readonly<Record<string, ConnectionConfiguration>>;
+  configurationErrors: Readonly<Record<string, string | undefined>>;
   isSaving: boolean;
   isLoopRunning: boolean;
   saveConfiguration(input: SaveConnectionConfiguration): Promise<boolean>;
-  removeConfiguration(): Promise<boolean>;
+  removeConfiguration(providerId: string): Promise<boolean>;
 }
 
 export function Connections({ providers, isLoading, error, refresh, checks, testConnection,
-  configuration, configurationError, isSaving, isLoopRunning, saveConfiguration, removeConfiguration }: ConnectionsProps) {
-  const [editing, setEditing] = useState(false);
+  configurations, configurationErrors, isSaving, isLoopRunning, saveConfiguration, removeConfiguration }: ConnectionsProps) {
+  const [editingId, setEditingId] = useState<string>();
+  const isChecking = Object.values(checks).some((check) => check.checking);
   return (
     <section aria-labelledby="connections-title">
       <div className="intro">
@@ -41,6 +42,9 @@ export function Connections({ providers, isLoading, error, refresh, checks, test
       {isLoading && <p className="connection-loading" role="status">AI 연결 상태를 불러오고 있습니다.</p>}
       <div className="connections-grid" aria-busy={isLoading}>
         {providers.map((provider) => {
+          const configuration = configurations[provider.id];
+          const configurationError = configurationErrors[provider.id];
+          const editing = editingId === provider.id;
           const status = connectionStatus(provider);
           const isMock = provider.type === 'mock';
           const check = checks[provider.id];
@@ -61,21 +65,21 @@ export function Connections({ providers, isLoading, error, refresh, checks, test
                 : '설정한 AI 서비스로 작업을 보내고 생성된 결과를 받습니다.'}</p>
               <p className="connection-detail">{status.detail}</p>
               {!provider.configured && <p className="connection-unavailable">지금은 Loop에서 선택할 수 없습니다.</p>}
-              {provider.id === configurableProviderId && (
+              {isConfigurableProviderId(provider.id) && (
                 <div className="connection-settings">
                   {configurationError && <p className="error-message" role="alert">{configurationError}</p>}
                   {configuration?.storageError && <p className="error-message" role="alert">{configurationErrorMessage(configuration.storageError)}</p>}
                   {configuration?.model && <p className="connection-check-note">Model: {configuration.model}</p>}
                   <p className="connection-check-note">{configuration?.source === 'saved' ? '앱에 저장한 연결을 사용합니다.'
                     : configuration?.source === 'environment' ? '개발 환경의 연결을 사용합니다. 앱에 저장하면 저장된 설정이 우선합니다.'
-                      : '연결 설정에서 서버 주소, 모델, API 키를 입력하세요.'}</p>
+                      : provider.id === 'anthropic' ? '연결 설정에서 모델과 API 키를 입력하세요.' : '연결 설정에서 서버 주소, 모델, API 키를 입력하세요.'}</p>
                   {editing && configuration ? <ConnectionEditor configuration={configuration}
-                    disabled={isSaving || isLoopRunning || !!check?.checking} save={saveConfiguration} close={() => setEditing(false)} /> : (
+                    disabled={isSaving || isLoopRunning || isChecking} save={saveConfiguration} close={() => setEditingId(undefined)} /> : (
                     <div className="connection-actions">
-                      <button className="secondary-button" type="button" disabled={!configuration || isLoading || isSaving || isLoopRunning || check?.checking}
-                        onClick={() => setEditing(true)}>{provider.configured ? '연결 수정' : '연결 설정'}</button>
+                      <button className="secondary-button" type="button" disabled={!configuration || isLoading || isSaving || isLoopRunning || isChecking}
+                        onClick={() => setEditingId(provider.id)}>{provider.configured ? '연결 수정' : '연결 설정'}</button>
                       {configuration?.hasSavedConfiguration && <button className="secondary-button" type="button"
-                        disabled={isLoading || isSaving || isLoopRunning || check?.checking} onClick={() => void removeConfiguration()}>연결 제거</button>}
+                        disabled={isLoading || isSaving || isLoopRunning || isChecking} onClick={() => void removeConfiguration(provider.id)}>연결 제거</button>}
                     </div>
                   )}
                   {configuration?.hasSavedConfiguration && <p className="connection-check-note">제거하면 저장된 키도 삭제됩니다. 개발 환경 설정이 있으면 해당 연결로 돌아갑니다.</p>}

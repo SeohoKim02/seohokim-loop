@@ -1,0 +1,76 @@
+import type { AIProvider, ProviderRequest, ProviderResponse } from '../../src/providers/ai-provider.ts';
+import { ProviderError } from '../../src/providers/provider-error.ts';
+import type { ProviderErrorCode } from '../../src/providers/provider-error.ts';
+
+export interface AnthropicConfig { model?: string; apiKey?: string }
+
+export class AnthropicProvider implements AIProvider {
+  readonly id = 'anthropic';
+  readonly displayName = 'Claude';
+  readonly #config: AnthropicConfig | undefined;
+  readonly #fetch: typeof fetch;
+
+  // Transport injection is main/test-only. The endpoint is never supplied by renderer.
+  constructor(config?: AnthropicConfig, fetcher: typeof fetch = (input, init) => fetch(input, init)) {
+    this.#config = config ? { ...config } : undefined;
+    this.#fetch = fetcher;
+  }
+
+  private settings(): { model: string; apiKey: string } {
+    if (!this.#config) throw new ProviderError('CONFIG_MISSING');
+    if (!this.#config.apiKey?.trim()) throw new ProviderError('API_KEY_MISSING');
+    if (!this.#config.model?.trim()) throw new ProviderError('CONFIG_MISSING');
+    if (/[\x00-\x1f\x7f]/.test(this.#config.apiKey + this.#config.model)) throw new ProviderError('CONFIG_INVALID');
+    return { model: this.#config.model.trim(), apiKey: this.#config.apiKey.trim() };
+  }
+
+  get configurationError(): ProviderErrorCode | undefined {
+    try { this.settings(); return undefined; }
+    catch (cause) { return cause instanceof ProviderError ? cause.code : 'CONFIG_MISSING'; }
+  }
+
+  async execute(request: ProviderRequest): Promise<ProviderResponse> {
+    return this.message([
+      request.userRequest, `현재 작업: ${request.stepTitle}`,
+      ...(request.previousOutputs.length ? [`이전 결과:\n${request.previousOutputs.join('\n\n')}`] : []),
+      request.isFinalStep ? '요청에 대한 최종 결과를 작성해주세요.' : '현재 작업의 결과를 작성해주세요.',
+    ].join('\n\n'));
+  }
+
+  async testConnection(): Promise<void> { await this.message('Reply with OK.', true); }
+
+  private async message(content: string, check = false): Promise<ProviderResponse> {
+    const { model, apiKey } = this.settings();
+    const signal = AbortSignal.timeout(check ? 15_000 : 60_000);
+    let response: Response;
+    try {
+      response = await this.#fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST', redirect: 'manual', signal,
+        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ model, max_tokens: check ? 16 : 2048, stream: false, messages: [{ role: 'user', content }] }),
+      });
+    } catch { throw new ProviderError(signal.aborted ? 'TIMEOUT' : 'NETWORK_ERROR'); }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new ProviderError('HTTP_ERROR', response.status);
+    }
+    let body: unknown;
+    try { body = await response.json(); }
+    catch (cause) {
+      throw new ProviderError(signal.aborted ? 'TIMEOUT' : cause instanceof SyntaxError ? 'RESPONSE_PARSE_ERROR' : 'NETWORK_ERROR');
+    }
+    if (!body || typeof body !== 'object' || !('type' in body) || body.type !== 'message'
+      || !('role' in body) || body.role !== 'assistant' || !('content' in body) || !Array.isArray(body.content)) {
+      throw new ProviderError('RESPONSE_PARSE_ERROR');
+    }
+    const texts: string[] = [];
+    for (const block of body.content) {
+      // This slice supports text only: tool/thinking blocks are not execution results.
+      if (!block || block.type !== 'text' || typeof block.text !== 'string') throw new ProviderError('RESPONSE_PARSE_ERROR');
+      texts.push(block.text);
+    }
+    const output = texts.join('\n');
+    if (!output.trim()) throw new ProviderError('RESPONSE_PARSE_ERROR');
+    return { output: output.split(apiKey).join('[REDACTED]') };
+  }
+}

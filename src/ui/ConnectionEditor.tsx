@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { configurableProviderId } from '../providers/connection-configuration.ts';
 import type { ConnectionConfiguration, SaveConnectionConfiguration } from '../providers/connection-configuration.ts';
 
 interface Props {
@@ -11,7 +10,7 @@ interface Props {
 }
 
 export function ConnectionEditor({ configuration, disabled, save, close }: Props) {
-  const [baseUrl, setBaseUrl] = useState(configuration.baseUrl);
+  const [baseUrl, setBaseUrl] = useState(configuration.id === 'openai-compatible' ? configuration.baseUrl : '');
   const [model, setModel] = useState(configuration.model);
   const keyInput = useRef<HTMLInputElement>(null);
 
@@ -19,7 +18,7 @@ export function ConnectionEditor({ configuration, disabled, save, close }: Props
     event.preventDefault();
     if (disabled || !keyInput.current) return;
     // The new key stays only in the password input until this write-only IPC call.
-    const pending = save({ providerId: configurableProviderId, baseUrl, model, apiKey: keyInput.current.value });
+    const pending = save({ ...(configuration.id === 'openai-compatible' ? { providerId: configuration.id, baseUrl } : { providerId: configuration.id }), model, apiKey: keyInput.current.value });
     keyInput.current.value = '';
     if (await pending) close();
   }
@@ -28,10 +27,11 @@ export function ConnectionEditor({ configuration, disabled, save, close }: Props
     <form className="connection-editor" onSubmit={(event) => void submit(event)} aria-label="AI 연결 설정" autoComplete="off">
       <fieldset disabled={disabled}>
         <legend>AI 연결 설정</legend>
-        <label htmlFor="connection-base-url">Base URL</label>
+        {configuration.id === 'openai-compatible' && <><label htmlFor="connection-base-url">Base URL</label>
         <input id="connection-base-url" type="url" required maxLength={2048} value={baseUrl}
           onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://your-provider.example/v1" />
-        <p className="connection-check-note">API 키를 보낼 신뢰하는 서버 주소를 입력하세요. HTTPS 또는 로컬 HTTP 주소를 지원합니다.</p>
+        <p className="connection-check-note">API 키를 보낼 신뢰하는 서버 주소를 입력하세요. HTTPS 또는 로컬 HTTP 주소를 지원합니다.</p></>}
+        {configuration.id === 'anthropic' && <p className="connection-check-note">Anthropic 공식 API로 연결합니다.</p>}
         <label htmlFor="connection-model">Model</label>
         <input id="connection-model" required maxLength={200} value={model} onChange={(event) => setModel(event.target.value)} placeholder="사용할 모델 ID" />
         <label htmlFor="connection-api-key">API Key</label>

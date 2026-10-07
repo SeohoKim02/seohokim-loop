@@ -3,7 +3,7 @@ import type { ProviderConnection } from '../providers/provider-registry.ts';
 import { connectionCheckFailure } from '../providers/connection-check.ts';
 import type { ConnectionCheckResult } from '../providers/connection-check.ts';
 import { ProviderError } from '../providers/provider-error.ts';
-import { configurableProviderId, configurationErrorMessage } from '../providers/connection-configuration.ts';
+import { configurableProviderIds, configurationErrorMessage } from '../providers/connection-configuration.ts';
 import type { ConnectionConfiguration, SaveConnectionConfiguration } from '../providers/connection-configuration.ts';
 
 export interface ConnectionCheckState {
@@ -19,8 +19,8 @@ export function useConnections() {
   const [checks, setChecks] = useState<Record<string, ConnectionCheckState>>({});
   const checking = useRef(new Set<string>());
   const checkVersion = useRef(0);
-  const [configuration, setConfiguration] = useState<ConnectionConfiguration>();
-  const [configurationError, setConfigurationError] = useState<string>();
+  const [configurations, setConfigurations] = useState<Record<string, ConnectionConfiguration>>({});
+  const [configurationErrors, setConfigurationErrors] = useState<Record<string, string | undefined>>({});
   const [isSaving, setIsSaving] = useState(false);
   const changing = useRef(false);
 
@@ -48,17 +48,19 @@ export function useConnections() {
     setError(undefined);
     try {
       if (!window.seohoKimLoop) throw new Error();
-      const [listed, settings] = await Promise.allSettled([
-        window.seohoKimLoop.listProviders(), window.seohoKimLoop.getConfiguration(configurableProviderId),
+      const [listed, ...settings] = await Promise.allSettled([
+        window.seohoKimLoop.listProviders(), ...configurableProviderIds.map((id) => window.seohoKimLoop!.getConfiguration(id)),
       ]);
       if (version === requestVersion.current) {
-        if (settings.status === 'fulfilled' && settings.value.ok) {
-          setConfiguration(settings.value.value);
-          setConfigurationError(undefined);
-        } else {
-          setConfiguration(undefined);
-          setConfigurationError(configurationErrorMessage());
-        }
+        const configurations: Record<string, ConnectionConfiguration> = {};
+        const errors: Record<string, string | undefined> = {};
+        settings.forEach((setting, index) => {
+          const id = configurableProviderIds[index]!;
+          if (setting.status === 'fulfilled' && setting.value.ok) configurations[id] = setting.value.value as ConnectionConfiguration;
+          else errors[id] = configurationErrorMessage();
+        });
+        setConfigurations(configurations);
+        setConfigurationErrors(errors);
       }
       if (listed.status !== 'fulfilled') throw new Error();
       const reply = listed.value;
@@ -75,23 +77,24 @@ export function useConnections() {
     }
   }, []);
 
-  async function changeConfiguration(input?: SaveConnectionConfiguration): Promise<boolean> {
+  async function changeConfiguration(providerId: string, input?: SaveConnectionConfiguration): Promise<boolean> {
     if (changing.current || checking.current.size) return false;
     changing.current = true;
     setIsSaving(true);
-    setConfigurationError(undefined);
+    const setError = (message?: string) => setConfigurationErrors((current) => ({ ...current, [providerId]: message }));
+    setError();
     try {
       if (!window.seohoKimLoop) throw new Error();
       const reply = input ? await window.seohoKimLoop.saveConfiguration(input)
-        : await window.seohoKimLoop.removeConfiguration(configurableProviderId);
-      if (!reply.ok) { setConfigurationError(configurationErrorMessage(reply.error.code)); return false; }
-      setConfiguration(reply.value);
+        : await window.seohoKimLoop.removeConfiguration(providerId);
+      if (!reply.ok) { setError(configurationErrorMessage(reply.error.code)); return false; }
+      setConfigurations((current) => ({ ...current, [providerId]: reply.value }));
       checkVersion.current += 1;
-      setChecks({});
+      setChecks((current) => { const next = { ...current }; delete next[providerId]; return next; });
       await refresh();
       return true;
     } catch {
-      setConfigurationError(configurationErrorMessage());
+      setError(configurationErrorMessage());
       return false;
     } finally {
       changing.current = false;
@@ -104,7 +107,7 @@ export function useConnections() {
     return () => { requestVersion.current += 1; };
   }, [refresh]);
 
-  return { providers, isLoading, error, refresh, checks, testConnection, configuration, configurationError, isSaving,
-    saveConfiguration: (input: SaveConnectionConfiguration) => changeConfiguration(input),
-    removeConfiguration: () => changeConfiguration() };
+  return { providers, isLoading, error, refresh, checks, testConnection, configurations, configurationErrors, isSaving,
+    saveConfiguration: (input: SaveConnectionConfiguration) => changeConfiguration(input.providerId, input),
+    removeConfiguration: (providerId: string) => changeConfiguration(providerId) };
 }

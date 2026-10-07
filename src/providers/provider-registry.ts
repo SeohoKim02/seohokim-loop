@@ -19,6 +19,10 @@ export class ProviderRegistry {
     if (!provider.id.trim() || this.entries.has(provider.id)) {
       throw new Error('Provider id는 비어 있거나 중복될 수 없습니다.');
     }
+    this.set(provider, state);
+  }
+
+  private set(provider: AIProvider, state: Omit<ProviderConnection, 'id' | 'displayName' | 'supportsConnectionCheck'>): void {
     this.entries.set(provider.id, {
       provider,
       connection: {
@@ -38,8 +42,7 @@ export class ProviderRegistry {
 
   replace(provider: AIProvider, state: Omit<ProviderConnection, 'id' | 'displayName' | 'supportsConnectionCheck'>): void {
     if (!this.entries.has(provider.id)) throw new ProviderError('PROVIDER_NOT_FOUND');
-    this.entries.delete(provider.id);
-    this.register(provider, state);
+    this.set(provider, state);
   }
 
   list(): ProviderConnection[] {

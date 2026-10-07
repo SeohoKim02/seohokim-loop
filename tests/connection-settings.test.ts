@@ -17,7 +17,7 @@ import { IpcProvider } from '../src/providers/ipc-provider.ts';
 const secret = 'fake-settings-test-key-not-real';
 const replacement = 'fake-replacement-key-not-real';
 const settings = { baseUrl: 'https://example.test/v1', model: 'test-model', apiKey: secret };
-const input = { providerId: id, ...settings };
+const input = { providerId: id, ...settings } as const;
 const request = { userRequest: '실행 확인', stepTitle: '초안 생성', previousOutputs: [], isFinalStep: true };
 const environment = { SEOHOKIM_LOOP_OPENAI_API_KEY: 'fake-environment-key', SEOHOKIM_LOOP_OPENAI_BASE_URL: 'https://environment.test/v1', SEOHOKIM_LOOP_OPENAI_MODEL: 'environment-model' };
 
@@ -153,7 +153,7 @@ test('saved connection decrypts on restart and deterministically overrides envir
 test('blank or omitted key retains the old secret during URL/model edits; a new key replaces it', async (t) => {
   const { gateway, store } = await setup(t);
   await gateway.saveConfiguration(input);
-  const changed = { providerId: id, baseUrl: 'https://changed.test/v2', model: 'changed-model' };
+  const changed = { providerId: id, baseUrl: 'https://changed.test/v2', model: 'changed-model' } as const;
   for (const apiKey of [undefined, '', ' ']) {
     const reply = await gateway.saveConfiguration({ ...changed, apiKey });
     assert.equal(reply.ok, true);

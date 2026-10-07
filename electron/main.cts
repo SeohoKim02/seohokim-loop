@@ -3,6 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ProviderRuntime } from './provider-runtime.ts';
 import { ConnectionStore } from './connection-store.ts';
+import type { SecretEncryption } from './connection-store.ts';
 import { createProviderGateway } from './provider-gateway.ts';
 import { registerProviderIpc } from './provider-ipc.ts';
 
@@ -10,15 +11,18 @@ const isDevelopment = process.argv.includes('--dev') && !app.isPackaged;
 app.setName('SeohoKim Loop');
 
 async function createWindow(): Promise<void> {
-  const store = new ConnectionStore(app.getPath('userData'), {
+  const encryption: SecretEncryption = {
     // v0.1 targets Windows. Never permit an unprotected fallback on other platforms.
     isAvailable: async () => process.platform === 'win32' && await safeStorage.isAsyncEncryptionAvailable(),
     encrypt: (value) => safeStorage.encryptStringAsync(value),
     decrypt: async (value) => (await safeStorage.decryptStringAsync(value)).result,
-  });
-  const runtime = new ProviderRuntime(process.env, store);
+  };
+  const store = new ConnectionStore(app.getPath('userData'), encryption);
+  const anthropicStore = new ConnectionStore(app.getPath('userData'), encryption, undefined, 'anthropic');
+  const runtime = new ProviderRuntime(process.env, store, anthropicStore);
   // Keep the credential in the main adapter, not the environment inherited by renderers.
   delete process.env.SEOHOKIM_LOOP_OPENAI_API_KEY;
+  delete process.env.SEOHOKIM_LOOP_ANTHROPIC_API_KEY;
   await runtime.initialize();
   const rendererFile = path.join(__dirname, '../../dist/index.html');
   const rendererUrl = isDevelopment ? 'http://127.0.0.1:5173/' : pathToFileURL(rendererFile).href;
