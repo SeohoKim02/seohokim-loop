@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { LoopService } from '../application/loop-service.ts';
 import { MockPlanner } from '../application/mock-planner.ts';
 import { IpcProvider } from '../providers/ipc-provider.ts';
@@ -6,29 +6,12 @@ import { ProviderError } from '../providers/provider-error.ts';
 import type { ProviderConnection } from '../providers/provider-registry.ts';
 import type { Loop } from '../domain/loop.ts';
 
-export function useLoop() {
-  const [providers, setProviders] = useState<ProviderConnection[]>([]);
+export function useLoop(providers: readonly ProviderConnection[]) {
   const [providerId, setProviderId] = useState('mock');
   const [loop, setLoop] = useState<Loop>();
   const [error, setError] = useState<string>();
   const [isRunning, setIsRunning] = useState(false);
   const busy = useRef(false);
-
-  useEffect(() => {
-    let disposed = false;
-    async function load() {
-      try {
-        if (!window.seohoKimLoop) throw new ProviderError('IPC_UNAVAILABLE');
-        const reply = await window.seohoKimLoop.listProviders();
-        if (!reply.ok) throw new ProviderError(reply.error.code);
-        if (!disposed) setProviders(reply.value);
-      } catch {
-        if (!disposed) setError(new ProviderError('IPC_UNAVAILABLE').message);
-      }
-    }
-    void load();
-    return () => { disposed = true; };
-  }, []);
 
   async function start(userRequest: string): Promise<void> {
     if (busy.current) return;
@@ -55,5 +38,5 @@ export function useLoop() {
     }
   }
 
-  return { loop, error, isRunning, start, providers, providerId, setProviderId };
+  return { loop, error, isRunning, start, providerId, setProviderId };
 }

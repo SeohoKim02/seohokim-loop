@@ -2,17 +2,16 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { LoopProgress } from './ui/LoopProgress.tsx';
 import { useLoop } from './ui/use-loop.ts';
-import type { ProviderErrorCode } from './providers/provider-error.ts';
-
-const setupLabels: Partial<Record<ProviderErrorCode, string>> = {
-  CONFIG_MISSING: '연결 설정 없음',
-  API_KEY_MISSING: 'API Key 없음',
-  INVALID_BASE_URL: '서버 주소 확인 필요',
-};
+import { Connections } from './ui/Connections.tsx';
+import { useConnections } from './ui/use-connections.ts';
+import { connectionStatus } from './ui/connection-status.ts';
 
 export function App() {
   const [request, setRequest] = useState('');
-  const { loop, error, isRunning, start, providers, providerId, setProviderId } = useLoop();
+  const [page, setPage] = useState<'loop' | 'connections'>('loop');
+  const connections = useConnections();
+  const { providers } = connections;
+  const { loop, error, isRunning, start, providerId, setProviderId } = useLoop(providers);
   const selectedProvider = providers.find((provider) => provider.id === providerId);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -33,7 +32,13 @@ export function App() {
         <span className="version-badge">v0.1 <span aria-hidden="true">·</span> 미리보기</span>
       </header>
 
+      <nav className="app-navigation" aria-label="주 메뉴">
+        <button type="button" aria-current={page === 'loop' ? 'page' : undefined} onClick={() => setPage('loop')}>Loop</button>
+        <button type="button" aria-current={page === 'connections' ? 'page' : undefined} onClick={() => setPage('connections')}>Connections</button>
+      </nav>
+
       <main>
+        <div hidden={page !== 'loop'}>
         <section className="intro" aria-labelledby="page-title">
           <p className="eyebrow">나의 AI 작업 공간</p>
           <h1 id="page-title">할 일을 적으면, Loop가 이어갑니다.</h1>
@@ -55,26 +60,28 @@ export function App() {
             rows={4}
           />
           <div className="provider-choice">
-            <label htmlFor="provider">작업 Provider</label>
+            <label htmlFor="provider">사용할 AI</label>
             <select id="provider" value={providerId} onChange={(event) => setProviderId(event.target.value)}
-              disabled={isRunning || providers.length === 0} aria-describedby="request-help">
+              disabled={isRunning || connections.isLoading || providers.length === 0} aria-describedby="request-help">
               {providers.map((provider) => (
                 <option key={provider.id} value={provider.id} disabled={!provider.configured}>
-                  {provider.displayName}{provider.configured ? '' : ` · ${setupLabels[provider.unavailableReason!] ?? '설정 확인 필요'}`}
+                  {provider.displayName}{provider.type === 'mock' ? ' · 테스트용' : ''}{provider.configured ? '' : ` · ${connectionStatus(provider).detail}`}
                 </option>
               ))}
             </select>
           </div>
           <div className="request-footer">
-            <p id="request-help">{!selectedProvider ? 'Provider 연결 상태를 확인하고 있습니다.' : selectedProvider.type === 'mock'
-              ? <>기본 <strong>Mock AI</strong>로 5단계 예시를 체험합니다.<br />실제 Provider 연결 방법은 README를 참고하세요.</>
-              : <>선택한 Provider로 초안을 생성합니다.<br />요청을 외부 API에 한 번 전송하며 사용 요금이 발생할 수 있습니다.</>}</p>
-            <button className="primary-button" type="submit" disabled={isRunning || !request.trim() || !selectedProvider?.configured}>
+            <p id="request-help">{connections.error ? 'Connections에서 AI 연결 상태를 다시 확인해주세요.'
+              : !selectedProvider ? 'AI 연결 상태를 확인하고 있습니다.' : selectedProvider.type === 'mock'
+                ? <>기본 <strong>Mock AI</strong>로 5단계 예시를 체험합니다.<br />Connections에서 사용할 AI를 확인하세요.</>
+                : <>선택한 AI로 초안을 생성합니다.<br />요청을 외부 API에 한 번 전송하며 사용 요금이 발생할 수 있습니다.</>}</p>
+            <button className="primary-button" type="submit" disabled={isRunning || connections.isLoading || !request.trim() || !selectedProvider?.configured}>
               {isRunning ? 'Loop 진행 중' : 'Start Loop'}
               {isRunning ? <span className="spinner" aria-hidden="true" /> : <span aria-hidden="true">→</span>}
             </button>
           </div>
           {error && <p className="error-message" role="alert">{error}</p>}
+          {connections.error && <p className="error-message" role="alert">{connections.error}</p>}
         </form>
 
         {loop ? <LoopProgress loop={loop} /> : (
@@ -86,6 +93,8 @@ export function App() {
             </div>
           </section>
         )}
+        </div>
+        {page === 'connections' && <Connections {...connections} />}
       </main>
       <footer className="app-footer">하나의 요청, 차근차근 완성되는 결과.</footer>
     </div>

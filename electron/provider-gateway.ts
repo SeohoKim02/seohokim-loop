@@ -39,7 +39,10 @@ export function validateExecution(value: unknown): ProviderExecution {
 export function createProviderGateway(registry: ProviderRegistry): ProviderBridge {
   let busy = false;
   return {
-    async listProviders() { return { ok: true, value: registry.list() }; },
+    async listProviders() {
+      try { return { ok: true, value: registry.list() }; }
+      catch (cause) { return { ok: false, error: toProviderFailure(cause) }; }
+    },
     async executeProvider(value: unknown): Promise<ProviderReply<ProviderResponse>> {
       let acquired = false;
       try {

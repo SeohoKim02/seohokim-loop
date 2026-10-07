@@ -69,7 +69,7 @@ try {
   const connections = await page.evaluate(() => window.seohoKimLoop.listProviders());
   assert.equal(connections.ok, true);
   assert.equal(connections.value.find((provider) => provider.id === 'openai-compatible').configured, false);
-  const providerChoice = page.getByRole('combobox', { name: '작업 Provider' });
+  const providerChoice = page.getByRole('combobox', { name: '사용할 AI' });
   await providerChoice.locator('option[value="mock"]').waitFor({ state: 'attached' });
   assert.equal(await providerChoice.inputValue(), 'mock');
   assert.equal(await providerChoice.locator('option[value="openai-compatible"]').isDisabled(), true);
@@ -120,6 +120,32 @@ try {
   assert.equal(await page.locator('details[open]').count(), 1);
   await page.screenshot({ path: path.join(artifacts, `${mode}-03-completed.png`), fullPage: true });
 
+  const navigation = page.getByRole('navigation', { name: '주 메뉴' });
+  const loopNavigation = navigation.getByRole('button', { name: 'Loop', exact: true });
+  const connectionsNavigation = navigation.getByRole('button', { name: 'Connections', exact: true });
+  await connectionsNavigation.click();
+  await page.getByRole('heading', { name: 'AI 연결', exact: true }).waitFor();
+  assert.equal(await connectionsNavigation.getAttribute('aria-current'), 'page');
+  const mockCard = page.getByRole('article', { name: 'Mock AI', exact: true });
+  const externalCard = page.getByRole('article', { name: 'OpenAI-compatible', exact: true });
+  assert.match(await mockCard.innerText(), /테스트용 AI/);
+  assert.match(await mockCard.innerText(), /사용 가능/);
+  assert.equal(await mockCard.getAttribute('data-state'), 'ready');
+  assert.match(await externalCard.innerText(), /설정 필요/);
+  assert.match(await externalCard.innerText(), /AI 연결 설정이 필요합니다/);
+  assert.match(await externalCard.innerText(), /앱을 다시 시작해야 반영/);
+  assert.equal(await externalCard.getAttribute('data-state'), 'needs_configuration');
+  assert.equal(await page.locator('input:visible, textarea:visible').count(), 0, 'Connections must have no credential input.');
+  assert.doesNotMatch(await externalCard.innerText(), /Authorization|CONFIG_MISSING|IPC|Registry|Adapter/);
+  await page.getByRole('button', { name: '새로고침', exact: true }).click();
+  await page.getByRole('button', { name: '새로고침', exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.seohoKimLoop.listProviders()), connections);
+  await page.screenshot({ path: path.join(artifacts, `${mode}-05-connections.png`), fullPage: true });
+  await loopNavigation.click();
+  assert.equal(await loopNavigation.getAttribute('aria-current'), 'page');
+  assert.equal(await input.inputValue(), '전기차 시장을 조사해서 간단한 보고서를 만들어줘.');
+  assert.equal(await page.getByTestId('final-result').innerText(), result, 'Navigation must preserve the Loop result.');
+
   // Exercise the supported minimum window, long text, and a second request.
   await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(860, 640));
   const longRequest = `긴 요청 표시 확인 ${'아주긴텍스트'.repeat(45)}\n여러 줄의 요청도 확인합니다.`;
@@ -127,6 +153,22 @@ try {
   await start.click();
   await page.locator('[data-testid="loop"][data-status="running"]').waitFor();
   assert.equal(await page.getByTestId('final-result').count(), 0, 'The previous result must be cleared.');
+  await connectionsNavigation.click();
+  await page.getByRole('button', { name: '새로고침', exact: true }).click();
+  await page.getByRole('button', { name: '새로고침', exact: true }).waitFor();
+  await page.screenshot({ path: path.join(artifacts, `${mode}-06-connections-minimum.png`), fullPage: true });
+  const connectionsLayout = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('[data-testid="connection-card"]')];
+    const rectangles = cards.map((card) => card.getBoundingClientRect());
+    return {
+      horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      overflowing: cards.some((card) => card.scrollWidth > card.clientWidth + 1),
+      overlap: rectangles.some((a, index) => rectangles.slice(index + 1).some((b) =>
+        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)),
+    };
+  });
+  assert.deepEqual(connectionsLayout, { horizontalOverflow: false, overflowing: false, overlap: false });
+  await loopNavigation.click();
   await page.locator('[data-testid="loop"][data-status="completed"]').waitFor({ timeout: 15_000 });
   assert.ok((await page.getByTestId('final-result').innerText()).includes(longRequest));
   const layout = await page.evaluate(() => ({
@@ -139,6 +181,36 @@ try {
   assert.ok(layout.contentWidth <= layout.width, 'The desktop must not overflow horizontally.');
   assert.deepEqual(layout.overflowing, []);
   await page.screenshot({ path: path.join(artifacts, `${mode}-04-minimum-window.png`), fullPage: true });
+
+  // Exercise both a failed IPC reply and a rejected invocation without adding app test APIs.
+  for (const failure of ['reply', 'rejection']) {
+    await desktop.evaluate(({ ipcMain }, mode) => {
+      ipcMain.removeHandler('seohokim-loop:providers:list');
+      ipcMain.handle('seohokim-loop:providers:list', () => {
+        if (mode === 'rejection') throw new Error('connection-smoke-private-detail');
+        return { ok: false, error: { code: 'EXECUTION_FAILED', message: 'connection-smoke-private-detail' } };
+      });
+    }, failure);
+    await connectionsNavigation.click();
+    await page.getByRole('button', { name: '새로고침', exact: true }).click();
+    await page.getByRole('alert').filter({ hasText: 'AI 연결 상태를 불러오지 못했습니다.' }).waitFor();
+    assert.equal(await page.getByTestId('connection-card').count(), 0, 'A failed lookup must not leave stale ready cards.');
+    assert.ok(!(await page.locator('body').innerText()).includes('connection-smoke-private-detail'));
+    await loopNavigation.click();
+    assert.equal(await start.isDisabled(), true);
+    assert.equal(await providerChoice.isDisabled(), true);
+    assert.ok((await page.getByTestId('final-result').innerText()).includes(longRequest));
+    await desktop.evaluate(({ ipcMain }, summary) => {
+      ipcMain.removeHandler('seohokim-loop:providers:list');
+      ipcMain.handle('seohokim-loop:providers:list', () => summary);
+    }, connections);
+    await connectionsNavigation.click();
+    await page.getByRole('button', { name: '새로고침', exact: true }).click();
+    await mockCard.waitFor();
+    assert.equal(await page.getByRole('alert').count(), 0);
+    await loopNavigation.click();
+    assert.equal(await start.isEnabled(), true);
+  }
   assert.deepEqual(errors, [], 'Renderer runtime errors must be absent.');
   assert.deepEqual(consoleErrors, [], 'Renderer console errors must be absent.');
 
@@ -146,9 +218,10 @@ try {
     mode,
     platform: process.platform,
     processId: desktop.process().pid,
-    checks: ['visible Electron window', 'renderer isolation', 'limited preload bridge', 'Mock default and unconfigured provider disabled', 'empty input rejection', 'task entry', 'Start Loop', 'five sequential steps through IPC', 'final result', 'step output', 'second Loop', 'minimum window and long text'],
+    checks: ['visible Electron window', 'renderer isolation', 'limited preload bridge', 'Mock default and unconfigured provider disabled', 'empty input rejection', 'task entry', 'Start Loop', 'five sequential steps through IPC', 'final result', 'step output', 'second Loop', 'minimum window and long text', 'Connections cards and missing configuration', 'shared connection refresh', 'navigation preserves input and results', 'navigation during execution', 'Connections minimum window', 'safe lookup failure and recovery'],
     transitions,
     layout,
+    connectionsLayout,
     errors,
     consoleErrors,
   };
