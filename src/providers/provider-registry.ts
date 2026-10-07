@@ -8,13 +8,14 @@ export interface ProviderConnection {
   readonly displayName: string;
   readonly type: string;
   readonly configured: boolean;
+  readonly supportsConnectionCheck: boolean;
   readonly unavailableReason?: ProviderErrorCode;
 }
 
 export class ProviderRegistry {
   private readonly entries = new Map<string, { provider: AIProvider; connection: ProviderConnection }>();
 
-  register(provider: AIProvider, state: Omit<ProviderConnection, 'id' | 'displayName'>): void {
+  register(provider: AIProvider, state: Omit<ProviderConnection, 'id' | 'displayName' | 'supportsConnectionCheck'>): void {
     if (!provider.id.trim() || this.entries.has(provider.id)) {
       throw new Error('Provider id는 비어 있거나 중복될 수 없습니다.');
     }
@@ -23,6 +24,7 @@ export class ProviderRegistry {
       connection: {
         id: provider.id, displayName: provider.displayName, type: state.type,
         configured: state.configured, unavailableReason: state.unavailableReason,
+        supportsConnectionCheck: typeof provider.testConnection === 'function',
       },
     });
   }

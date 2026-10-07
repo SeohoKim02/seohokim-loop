@@ -128,7 +128,7 @@ test('Electron IPC accepts only the owning window main frame with the exact rend
   const contents = { mainFrame: frame, isDestroyed: () => false } as unknown as WebContents;
   const { gateway } = setup();
   const dispose = registerProviderIpc(ipc, contents, frame.url, gateway);
-  assert.deepEqual([...handlers.keys()], ['seohokim-loop:providers:list', 'seohokim-loop:providers:execute']);
+  assert.deepEqual([...handlers.keys()], ['seohokim-loop:providers:list', 'seohokim-loop:providers:execute', 'seohokim-loop:providers:test-connection']);
   const event = { sender: contents, senderFrame: frame } as IpcMainInvokeEvent;
   const call = async (candidate: IpcMainInvokeEvent): Promise<ProviderReply<unknown>> =>
     await handlers.get('seohokim-loop:providers:execute')!(candidate, input) as ProviderReply<unknown>;
@@ -140,11 +140,17 @@ test('Electron IPC accepts only the owning window main frame with the exact rend
     const reply = await call(candidate as IpcMainInvokeEvent);
     assert.equal(reply.ok, false);
     if (!reply.ok) assert.equal(reply.error.code, 'IPC_FORBIDDEN');
+    const checkReply = await handlers.get('seohokim-loop:providers:test-connection')!(candidate as IpcMainInvokeEvent, 'stub') as Awaited<ReturnType<ProviderBridge['testConnection']>>;
+    assert.equal(checkReply.ok, false);
+    if (!checkReply.ok) assert.equal(checkReply.code, 'unavailable');
   }
   frame.url = 'https://untrusted.test/';
   assert.equal((await call(event)).ok, false);
   const listReply = await handlers.get('seohokim-loop:providers:list')!(event) as Awaited<ReturnType<ProviderBridge['listProviders']>>;
   assert.equal(listReply.ok, false);
+  const checkReply = await handlers.get('seohokim-loop:providers:test-connection')!(event, 'stub') as Awaited<ReturnType<ProviderBridge['testConnection']>>;
+  assert.equal(checkReply.ok, false);
+  if (!checkReply.ok) assert.equal(checkReply.code, 'unavailable');
   dispose();
   assert.equal(handlers.size, 0);
 });

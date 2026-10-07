@@ -39,7 +39,7 @@ test('Registry registers and retrieves providers and lists only public connectio
   assert.equal((await registry.get('custom').execute(request)).output, '생성 결과');
   const connections = registry.list();
   assert.equal(connections.length, 2);
-  assert.deepEqual(Object.keys(connections[1]!).sort(), ['configured', 'displayName', 'id', 'type', 'unavailableReason']);
+  assert.deepEqual(Object.keys(connections[1]!).sort(), ['configured', 'displayName', 'id', 'supportsConnectionCheck', 'type', 'unavailableReason']);
   assert.ok(!JSON.stringify(connections).includes(secret));
   assert.ok(!JSON.stringify(connections).includes(config.baseUrl));
   connections.pop();

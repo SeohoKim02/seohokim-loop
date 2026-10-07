@@ -25,7 +25,9 @@ test('Connections distinguishes offline Mock from a configured but unverified ex
   assert.equal(connectionStatus(mock!).label, '사용 가능');
   assert.equal(connectionStatus(external!).state, 'ready');
   assert.equal(connectionStatus(external!).label, '설정 완료');
-  assert.match(connectionStatus(external!).detail, /실제 연결은 작업 실행 시 확인/);
+  assert.match(connectionStatus(external!).detail, /설정 완료는 실제 연결 성공을 뜻하지 않습니다/);
+  assert.equal(mock?.supportsConnectionCheck, false);
+  assert.equal(external?.supportsConnectionCheck, true);
   environment.SEOHOKIM_LOOP_OPENAI_API_KEY = '';
   assert.deepEqual(await gateway.listProviders(), reply, 'Refresh reads the startup snapshot, not new environment settings.');
 });
@@ -41,7 +43,7 @@ test('Connections gives short actionable messages for absent configuration, key 
     assert.equal(connection.configured, false);
     assert.deepEqual(connectionStatus(connection), { state: 'needs_configuration', label: '설정 필요', detail: expected });
   }
-  const unavailable = connectionStatus({ id: 'other', displayName: 'Other', type: 'other', configured: false, unavailableReason: 'EXECUTION_FAILED' });
+  const unavailable = connectionStatus({ id: 'other', displayName: 'Other', type: 'other', configured: false, supportsConnectionCheck: false, unavailableReason: 'EXECUTION_FAILED' });
   assert.equal(unavailable.state, 'unavailable');
   assert.equal(unavailable.label, '사용할 수 없음');
   assert.doesNotMatch(unavailable.detail, /EXECUTION_FAILED|stack|IPC|Adapter/);
@@ -57,7 +59,7 @@ test('Connections IPC replies contain only allowlisted public fields, even with 
   assert.equal(reply.ok, true);
   if (!reply.ok) return;
   for (const summary of reply.value) {
-    assert.deepEqual(Object.keys(summary).sort(), ['configured', 'displayName', 'id', 'type', 'unavailableReason']);
+    assert.deepEqual(Object.keys(summary).sort(), ['configured', 'displayName', 'id', 'supportsConnectionCheck', 'type', 'unavailableReason']);
   }
   assert.ok(!JSON.stringify(reply).includes(fakeSecret));
   assert.doesNotMatch(JSON.stringify(reply), /apiKey|Authorization|baseUrl|model|process|environment/);

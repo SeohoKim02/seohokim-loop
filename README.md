@@ -9,7 +9,7 @@
 - Mock Planner가 만든 다섯 예시 단계의 순차 실행과 상태 표시
 - 단계별 담당 AI·결과 확인, 최종 결과 및 실패 상태 표시
 - UI와 분리된 Loop 모델, 실행 서비스, Planner·Provider 계약
-- Loop / Connections 화면 전환과 AI 연결 상태 카드
+- Loop / Connections 화면 전환과 AI 연결 상태 카드, 사용자 액션 기반 연결 확인
 
 **기본값은 계속 Mock AI입니다.** Mock은 실제 조사·분석이나 API 호출 없이 다섯 예시 단계를 실행합니다. 단계당 750ms, 한 Loop는 약 4초입니다. 설정된 개발 환경에서는 작업 Provider 목록에서 OpenAI-compatible을 선택할 수 있습니다. 이 경우 같은 Mock Planner가 `초안 생성` 한 단계만 만들고, 실제 API를 한 번 호출한 output이 최종 결과가 됩니다. 자동 AI 계획·검토는 수행하지 않습니다.
 
@@ -20,7 +20,11 @@
 상단 **Connections**에서 등록된 AI의 종류, 사용 가능 여부와 설정 부족 이유를 확인합니다. **Loop**로 돌아가도 입력과 실행 중인 작업·최종 결과는 유지됩니다. Loop의 AI 선택과 Connections 카드는 같은 공개 연결 목록을 사용하며, 사용할 수 없는 AI는 선택할 수 없습니다.
 
 - **Mock AI:** 개발·테스트용 예시 AI이며 인터넷 없이 사용할 수 있습니다.
-- **OpenAI-compatible:** 환경 변수 설정이 유효하면 **설정 완료**, 부족하면 **설정 필요**와 짧은 이유를 표시합니다. 설정 완료는 실제 인증·서버 연결 성공을 뜻하지 않으며 실제 연결은 작업 실행 시 확인합니다. 그 밖의 사용 불가 상태는 **사용할 수 없음**으로 표시합니다.
+- **OpenAI-compatible:** 환경 변수 설정이 유효하면 **설정 완료**, 부족하면 **설정 필요**와 짧은 이유를 표시합니다. 설정 완료(`configured`)는 실제 인증·서버 연결 성공을 뜻하지 않습니다. 그 밖의 사용 불가 상태는 **사용할 수 없음**으로 표시합니다.
+
+설정된 외부 AI 카드의 **연결 확인** 버튼을 누르면 실제 서버에 작은 요청을 한 번 보냅니다. 설정 상태와 별도로 **확인 전 → 확인 중 → 연결 성공 / 연결 실패**, 마지막 확인 시각을 표시합니다. API 사용 요금이 발생할 수 있으며, 앱 시작·화면 진입·렌더링·새로고침·주기적 검사로 자동 호출하지 않습니다. 확인 중에는 버튼과 main 양쪽에서 같은 AI의 중복 확인을 막습니다. 설정이 부족하면 버튼이 비활성화되고, 직접 IPC를 호출해도 네트워크 요청 전에 거부합니다. 외부 연결이 없는 Mock에는 확인 버튼이 없습니다.
+
+연결 실패는 설정 필요, 인증 실패, 서버 연결 불가, 서버 응답 오류, 지원하지 않는 응답, 그 밖의 연결 오류로 안내합니다. 실패해도 `configured`, AI 선택, 입력, 실행 중인 Loop와 최종 결과는 바뀌지 않습니다. 확인 결과는 앱 메모리에만 보관하고 화면 전환·설정 새로고침에는 유지하며 창을 다시 로드하거나 앱을 재시작하면 **확인 전**으로 돌아갑니다.
 
 화면의 **새로고침**은 실행 중인 앱의 공개 상태만 다시 조회합니다. API 요청이나 환경 변수 재로딩은 하지 않으므로 설정 변경 후에는 앱을 다시 시작해야 합니다. 목록 조회 실패 시 안내문을 표시하고 오래된 목록으로 새 작업을 시작하지 않으며, 새로고침 성공 후 다시 사용할 수 있습니다.
 
@@ -50,6 +54,8 @@ npm.cmd start
 
 현재 지원 형식은 **텍스트·비스트리밍 `POST {base URL}/chat/completions` 한 가지**입니다. `model`, `messages`(user 텍스트), `stream: false`를 보내고 `choices[0].message.content` 문자열을 읽습니다. 인증은 `Authorization: Bearer ...` 헤더입니다. [공식 Chat Completions 요청 형식](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)을 사용하며 SDK 의존성 없이 main process의 표준 `fetch`로 호출합니다. Responses API, 도구 호출, 이미지, 스트리밍은 지원하지 않습니다. 선택한 서버·모델이 이 형식을 지원해야 합니다.
 
+연결 확인도 같은 endpoint를 사용하며 입력은 `Reply with OK.`, 출력 제한은 `max_completion_tokens: 16`, 대기 제한은 15초입니다. 이 출력 제한은 reasoning 토큰도 포함합니다. 서버·모델이 해당 필드를 지원해야 하며, 미지원 시 다른 형식으로 재시도하지 않습니다. 정상 텍스트 응답 또는 출력 제한으로 끝난 유효한 빈 문자열 응답(`finish_reason: length`)을 연결 성공으로 인정합니다. 이는 해당 시점의 인증·API 접근 확인이며 답변 품질을 보장하지 않습니다. 생성된 텍스트와 원격 오류 본문은 확인 결과에 포함하지 않습니다. 일반 Loop 작업은 기존처럼 비어 있지 않은 결과를 요구합니다.
+
 앱을 시작할 PowerShell 세션에서 다음 **placeholder를 본인 설정으로 바꿉니다**. Base URL은 `/chat/completions` 앞부분(예: `https://api.openai.com/v1`)입니다. 모델은 계정/서버에서 사용 가능한 ID를 명시해야 하며 자동 선택하지 않습니다.
 
 ```powershell
@@ -68,7 +74,7 @@ Remove-Variable providerCredential
 
 **실제 key나 credential 파일을 Git에 commit하지 마세요.** 기존 `.gitignore`는 `.env`, `.env.*`를 제외합니다(`.env.example`은 예외이므로 placeholder만 허용). `VITE_` 변수, 코드, README, 테스트에 실제 key를 넣지 마세요. 키는 main 어댑터의 비공개 설정에만 보관하고 renderer 생성 전에 main 환경 변수에서 제거합니다. 실행한 부모 PowerShell 세션의 환경 변수는 위 명령으로 별도 제거해야 합니다. React, renderer bundle, preload bridge, URL, localStorage/sessionStorage에 키를 전달하거나 저장하지 않습니다.
 
-설정 유무를 검사해 선택 목록의 사용 가능 여부를 표시합니다. 이는 인증 성공이나 서버 연결 성공을 뜻하지 않습니다. 설정이 없어도 Mock은 항상 사용할 수 있으며, 실제 Provider를 선택하고 Start Loop를 누를 때만 요청이 서버로 전송됩니다. API 사용 요금이 발생할 수 있습니다.
+설정 유무를 검사해 선택 목록의 사용 가능 여부를 표시합니다. 이는 인증 성공이나 서버 연결 성공을 뜻하지 않습니다. 설정이 없어도 Mock은 항상 사용할 수 있으며, 실제 Provider를 선택하고 Start Loop를 누르거나 Connections에서 연결 확인을 누를 때 요청이 서버로 전송됩니다. API 사용 요금이 발생할 수 있습니다.
 
 ## 검증
 
@@ -84,8 +90,8 @@ npm.cmd run test:provider
 
 - `test`: Node 기본 테스트 러너로 빈 요청, 초기 상태, 계획 생성·교체, 순차 상태 전이, 완료 결과, Provider 실패, 중복 실행 방지를 검증합니다. 지연 함수를 주입하므로 실제 타이머를 기다리지 않습니다.
 - `test:desktop`: 빌드 후 `playwright-core`로 **실제 Electron 창**을 열고 입력 → 시작 → 단계 진행 → 완료를 확인합니다. 빈 입력, 새 Loop, 최소 창 크기·긴 텍스트, 렌더러 오류와 Connections 이동·새로고침·조회 실패 복구도 검사합니다. 별도 브라우저 다운로드나 E2E 프레임워크 설정은 필요 없습니다. GUI 사용 가능한 Windows 세션이 필요합니다.
-- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 코어 테스트는 유지합니다.
-- `test:provider`: 실제 Electron과 임시 loopback HTTP 서버로 설정 완료된 Connections 카드·키 비노출, Provider 선택 → preload → main → HTTP → 최종 결과, HTTP/파싱 실패, 실패 후 재실행, Mock 복귀를 검사합니다. 테스트용 가짜 키만 사용합니다. 기본 자동 테스트와 두 desktop 테스트는 외부 AI 서버를 호출하지 않습니다.
+- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 연결 확인 성공·실패·중복 차단·capability·공개 응답·Loop 보존·새로고침의 무호출도 검사하며 기존 37개 테스트를 유지합니다.
+- `test:provider`: 실제 Electron과 임시 loopback HTTP 서버로 설정 완료된 Connections 카드·키 비노출, Provider 선택 → preload → main → HTTP → 최종 결과, HTTP/파싱 실패, 실패 후 재실행, Mock 복귀를 검사합니다. 연결 확인의 성공·401·500·잘못된 JSON/응답 형식·네트워크 실패, 중복 클릭과 IPC 차단, 최소 창 크기, 화면 전환·새로고침·Loop 보존도 검증합니다. 테스트용 가짜 키만 사용합니다. 기본 자동 테스트와 두 desktop 테스트는 외부 AI 서버를 호출하지 않습니다.
 - 실행 캡처와 검증 기록은 Git에서 제외한 `artifacts/`에 저장됩니다.
 
 실제 서버 smoke test는 위 세 환경 변수를 설정한 상태에서 **별도로** 실행합니다.
@@ -96,23 +102,32 @@ npm.cmd run smoke:provider
 
 실제 Electron 화면에서 `SEOHOKIM_LOOP_SMOKE_OK` 응답을 요청하는 짧은 작업을 한 번 전송하고 최종 결과와 보안 경계를 검사합니다. 환경 변수 중 하나라도 없으면 `SKIP`으로 종료하며 실패가 아닙니다. 설정은 있지만 인증/서버 호출이 실패하면 검증 실패입니다. 키·endpoint·응답 본문은 콘솔/검증 JSON에 기록하지 않습니다. 성공 화면 캡처에는 생성 결과가 포함됩니다.
 
+이번 연결 확인만 실제 서버에서 검증하려면 동일한 환경 변수 설정 후 별도로 실행합니다.
+
+```powershell
+npm.cmd run smoke:connection
+```
+
+실제 Connections 화면의 버튼을 한 번 눌러 연결 성공과 시각 표시를 확인합니다. Loop 작업은 전송하지 않습니다. credential이 없으면 `SKIP`이며, 연결 확인의 생성 텍스트는 화면·로그에 표시하지 않습니다.
+
 ## 구조
 
 ```text
 electron/main.cts              Windows 창과 렌더러 격리 설정
-electron/preload.cts           목록 조회·Provider 실행만 노출하는 contextBridge
+electron/preload.cts           목록 조회·Provider 실행·연결 확인만 노출하는 contextBridge
 electron/provider-runtime.ts   main 환경 변수 설정과 Registry 구성
 electron/provider-gateway.ts   요청 검증, 단일 실행, 안전한 오류 응답
-electron/provider-ipc.ts       main frame·window·URL 검증과 두 IPC handler
+electron/provider-ipc.ts       main frame·window·URL 검증과 세 IPC handler
 electron/providers/openai-compatible.ts  main 전용 HTTP 어댑터·비공개 설정
 src/App.tsx, src/ui/           입력·진행·결과 화면, React 상태 연결
-src/ui/Connections.tsx         AI 연결 카드와 새로고침 안내
-src/ui/use-connections.ts      두 화면이 공유하는 공개 상태 조회·오류 처리
+src/ui/Connections.tsx         AI 연결 카드, 설정 새로고침과 명시적 연결 확인
+src/ui/use-connections.ts      두 화면이 공유하는 공개 상태 조회·확인 결과 메모리 상태
 src/ui/connection-status.ts    내부 상태 코드를 사용자용 상태·문구로 변환
 src/domain/loop.ts            Loop·Step 모델과 초기 생성 검증
 src/application/loop-service.ts  Planner 계약, 생성과 순차 실행·실패 처리
 src/application/mock-planner.ts  현재 데모의 예시 계획
-src/providers/ai-provider.ts  AIProvider 실행 계약
+src/providers/ai-provider.ts  AIProvider 실행 계약과 선택적 연결 확인 capability
+src/providers/connection-check.ts  연결 확인 공개 결과와 안전한 실패 안내
 src/providers/mock-provider.ts  지연 주입이 가능한 Mock AI
 src/providers/provider-registry.ts  Provider 등록·조회·공개 연결 상태
 src/providers/provider-ipc.ts   공유 IPC 타입(자격 증명 없음)
@@ -121,19 +136,22 @@ src/providers/provider-error.ts  안전한 오류 코드와 안내문
 tests/loop.test.ts           실행 코어 테스트
 tests/providers.test.ts, tests/provider-ipc.test.ts  Provider·IPC 테스트
 tests/connections.test.ts      연결 표시 상태·공개 데이터 경계·조회 실패 테스트
+tests/connection-check.test.ts  연결 확인·최소 요청·중복 차단·Loop 보존 테스트
 scripts/                    데스크톱 실행 및 스모크 검증
 ```
 
 실행 서비스는 주입받은 Planner의 단계 목록과 Provider를 사용합니다. 단계 이름·개수는 서비스에 고정되어 있지 않습니다. 이전 단계 결과는 다음 Provider 요청에 전달하며, 마지막 단계의 output을 최종 결과로 사용합니다. 실패 시 나머지 단계는 대기로 남고 실행은 종료됩니다. 자동 재시도는 없으며 `retryCount`는 0입니다.
 
-Loop domain, Loop Service, AIProvider 계약은 기존 구조를 유지합니다. Loop 상태·순차 실행은 renderer에 남고 Mock/실제 Provider 실행은 `IpcProvider → preload → main Registry → AIProvider.execute()`로 연결합니다. Registry는 중복 ID를 거부하고 공개 연결 요약(`id`, `displayName`, `type`, `configured`, `unavailableReason`)만 반환합니다. URL·model·key는 이 요약에 포함하지 않습니다. 다른 종류의 Provider는 같은 계약으로 등록할 수 있으며 Loop Service는 OpenAI 구현을 import하지 않습니다.
+Loop domain, Loop Service의 기존 구조를 유지합니다. Loop 상태·순차 실행은 renderer에 남고 Mock/실제 Provider 실행은 `IpcProvider → preload → main Registry → AIProvider.execute()`로 연결합니다. `AIProvider`에는 선택적 `testConnection(): Promise<void>`만 추가했습니다. Registry는 중복 ID를 거부하고 공개 연결 요약(`id`, `displayName`, `type`, `configured`, `unavailableReason`, 메서드 존재 여부에서 얻는 `supportsConnectionCheck`)만 반환합니다. URL·model·key는 이 요약에 포함하지 않습니다. 다른 종류의 Provider는 같은 계약으로 등록할 수 있으며 Loop Service는 OpenAI 구현을 import하지 않습니다.
 
-`window.seohoKimLoop`는 `listProviders()`와 `executeProvider({ providerId, request })`만 노출합니다. main은 해당 창의 main frame과 정확한 renderer URL을 확인하고, payload의 필드·형식·크기를 검증합니다. 임의 URL·명령·키를 받는 API는 없습니다. IPC channel은 `seohokim-loop:providers:list`, `seohokim-loop:providers:execute`입니다. `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`를 유지합니다. main과 공유 타입을 함께 컴파일하기 위해 Electron 출력 경로만 `dist-electron/electron/main.cjs`로 조정했습니다.
+`window.seohoKimLoop`는 `listProviders()`, `executeProvider({ providerId, request })`, `testConnection(providerId)`만 노출합니다. main은 해당 창의 main frame과 정확한 renderer URL을 확인하고, payload의 필드·형식·크기를 검증합니다. 연결 확인은 ID만 받고 Registry의 등록·설정·capability를 확인합니다. 임의 URL·명령·키를 받는 API는 없습니다. IPC channel은 `seohokim-loop:providers:list`, `seohokim-loop:providers:execute`, `seohokim-loop:providers:test-connection`입니다. `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`를 유지합니다. main과 공유 타입을 함께 컴파일하기 위해 Electron 출력 경로만 `dist-electron/electron/main.cjs`로 조정했습니다.
 
-설정 없음, API Key 없음, 잘못된 URL, 네트워크 실패, HTTP 실패, 파싱 실패, 실행 실패를 고정 오류 코드로 구분합니다. 원격 오류 본문·예외 stack을 IPC로 보내지 않습니다. main에서 한 번에 한 요청만 실행하고 최대 60초 기다립니다. IPC 입력은 작업 요청 20,000자, 단계 제목 200자, 이전 결과 최대 20개/합계 200,000자로 제한합니다. 실패 시 기존 Step/Loop의 `failed` 상태로 표시하며 자동 retry나 Mock fallback은 없습니다.
+연결 확인은 `renderer → preload → main gateway → Registry → Provider.testConnection()` 경로이며 API Key는 계속 main의 비공개 설정에만 있습니다. renderer 공개 결과는 성공 시 `{ ok: true, checkedAt }`, 실패 시 `{ ok: false, checkedAt, code, reason }`입니다. `checkedAt`은 ISO 시각이고 `reason`은 앱이 정한 짧은 안내입니다. 원격 본문·Authorization·설정·stack·생성 output은 반환하지 않습니다. 같은 Provider의 확인은 main의 별도 실행 중 목록으로 막으며 Loop 실행 잠금과 상태를 변경하지 않습니다.
 
-현재 제한: 실제 Provider 연결 하나, 텍스트 단일 호출, 환경 변수 기반 개발 설정, 연결 상태는 설정의 유효성만 의미합니다. Connections는 조회용 화면입니다. 취소, 스트리밍, 다중 AI 협업/검토, 연결 저장소·vault·keychain은 아직 없습니다.
+설정 없음, API Key 없음, 잘못된 URL, 네트워크 실패, HTTP 실패, 파싱 실패, 실행 실패를 고정 오류 코드로 구분합니다. 원격 오류 본문·예외 stack을 IPC로 보내지 않습니다. main에서 한 번에 한 Loop 작업 요청만 실행하고 최대 60초 기다립니다. IPC 입력은 작업 요청 20,000자, 단계 제목 200자, 이전 결과 최대 20개/합계 200,000자로 제한합니다. 작업 실패 시 기존 Step/Loop의 `failed` 상태로 표시하며 자동 retry나 Mock fallback은 없습니다. 연결 확인의 실패는 Connections에만 표시합니다.
+
+현재 제한: 실제 Provider 연결 하나, 텍스트 단일 호출, 환경 변수 기반 개발 설정입니다. 연결 확인은 마지막 요청 시점의 결과이며 이후 상태를 자동 감시하지 않습니다. `max_completion_tokens` 미지원 서버에는 연결 확인이 실패할 수 있고 자동 호환 fallback은 없습니다. 취소, 스트리밍, 다중 AI 협업/검토, 연결 저장소·vault·keychain은 아직 없습니다.
 
 ## 다음 단계
 
-사용자가 명시적으로 실행하는 연결 확인 버튼을 추가해 실제 인증·서버 응답 여부를 확인하도록 합니다.
+실행 중인 Loop와 해당 Provider 요청을 함께 중단하는 취소 기능을 추가합니다.

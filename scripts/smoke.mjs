@@ -65,7 +65,7 @@ try {
   assert.equal(preferences.sandbox, true);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
   assert.equal(await page.evaluate(() => typeof window.process), 'undefined');
-  assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()), ['executeProvider', 'listProviders']);
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()), ['executeProvider', 'listProviders', 'testConnection']);
   const connections = await page.evaluate(() => window.seohoKimLoop.listProviders());
   assert.equal(connections.ok, true);
   assert.equal(connections.value.find((provider) => provider.id === 'openai-compatible').configured, false);
@@ -135,6 +135,12 @@ try {
   assert.match(await externalCard.innerText(), /AI 연결 설정이 필요합니다/);
   assert.match(await externalCard.innerText(), /앱을 다시 시작해야 반영/);
   assert.equal(await externalCard.getAttribute('data-state'), 'needs_configuration');
+  assert.equal(await mockCard.getByRole('button', { name: '연결 확인', exact: true }).count(), 0);
+  assert.equal(await externalCard.getByRole('button', { name: '연결 확인', exact: true }).isDisabled(), true);
+  assert.equal(await externalCard.locator('[data-check-status]').getAttribute('data-check-status'), 'not_checked');
+  const unconfiguredCheck = await page.evaluate(() => window.seohoKimLoop.testConnection('openai-compatible'));
+  assert.equal(unconfiguredCheck.ok, false);
+  assert.equal(unconfiguredCheck.code, 'configuration_required');
   assert.equal(await page.locator('input:visible, textarea:visible').count(), 0, 'Connections must have no credential input.');
   assert.doesNotMatch(await externalCard.innerText(), /Authorization|CONFIG_MISSING|IPC|Registry|Adapter/);
   await page.getByRole('button', { name: '새로고침', exact: true }).click();
@@ -218,7 +224,7 @@ try {
     mode,
     platform: process.platform,
     processId: desktop.process().pid,
-    checks: ['visible Electron window', 'renderer isolation', 'limited preload bridge', 'Mock default and unconfigured provider disabled', 'empty input rejection', 'task entry', 'Start Loop', 'five sequential steps through IPC', 'final result', 'step output', 'second Loop', 'minimum window and long text', 'Connections cards and missing configuration', 'shared connection refresh', 'navigation preserves input and results', 'navigation during execution', 'Connections minimum window', 'safe lookup failure and recovery'],
+    checks: ['visible Electron window', 'renderer isolation', 'limited preload bridge', 'Mock default and unconfigured provider disabled', 'empty input rejection', 'task entry', 'Start Loop', 'five sequential steps through IPC', 'final result', 'step output', 'second Loop', 'minimum window and long text', 'Connections cards and missing configuration', 'Mock has no check button', 'unconfigured check disabled and safely rejected by main', 'shared connection refresh', 'navigation preserves input and results', 'navigation during execution', 'Connections minimum window', 'safe lookup failure and recovery'],
     transitions,
     layout,
     connectionsLayout,

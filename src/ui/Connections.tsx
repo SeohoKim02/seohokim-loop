@@ -1,14 +1,17 @@
 import type { ProviderConnection } from '../providers/provider-registry.ts';
 import { connectionStatus } from './connection-status.ts';
+import type { ConnectionCheckState } from './use-connections.ts';
 
 interface ConnectionsProps {
   providers: readonly ProviderConnection[];
   isLoading: boolean;
   error?: string;
   refresh(): Promise<void>;
+  checks: Readonly<Record<string, ConnectionCheckState>>;
+  testConnection(providerId: string): Promise<void>;
 }
 
-export function Connections({ providers, isLoading, error, refresh }: ConnectionsProps) {
+export function Connections({ providers, isLoading, error, refresh, checks, testConnection }: ConnectionsProps) {
   return (
     <section aria-labelledby="connections-title">
       <div className="intro">
@@ -17,7 +20,7 @@ export function Connections({ providers, isLoading, error, refresh }: Connection
         <p>SeohoKim Loop에서 사용할 AI를 확인하세요.</p>
       </div>
       <div className="connections-toolbar">
-        <p>새로고침은 현재 앱의 설정 상태를 다시 확인합니다.</p>
+        <p>새로고침은 설정 상태만 조회하며 외부 AI를 호출하지 않습니다.</p>
         <button className="secondary-button" type="button" onClick={() => void refresh()} disabled={isLoading}>
           {isLoading ? '확인 중…' : '새로고침'}
         </button>
@@ -28,6 +31,9 @@ export function Connections({ providers, isLoading, error, refresh }: Connection
         {providers.map((provider) => {
           const status = connectionStatus(provider);
           const isMock = provider.type === 'mock';
+          const check = checks[provider.id];
+          const result = check?.result;
+          const checkStatus = check?.checking ? 'checking' : !result ? 'not_checked' : result.ok ? 'success' : 'failed';
           return (
             <article className="card connection-card" key={provider.id} aria-label={provider.displayName}
               data-testid="connection-card" data-provider-id={provider.id} data-state={status.state}>
@@ -43,6 +49,24 @@ export function Connections({ providers, isLoading, error, refresh }: Connection
                 : '설정한 AI 서비스로 작업을 보내고 생성된 결과를 받습니다.'}</p>
               <p className="connection-detail">{status.detail}</p>
               {!provider.configured && <p className="connection-unavailable">지금은 Loop에서 선택할 수 없습니다.</p>}
+              {provider.supportsConnectionCheck && (
+                <div className="connection-check" data-check-status={checkStatus}>
+                  <div className="connection-check-heading">
+                    <h3>연결 확인</h3>
+                    <span className={`status status-${checkStatus === 'success' ? 'completed' : checkStatus === 'checking' ? 'running' : checkStatus === 'failed' ? 'failed' : 'pending'}`} role="status">
+                      {checkStatus === 'checking' ? '확인 중…' : checkStatus === 'success' ? '연결 성공' : checkStatus === 'failed' ? '연결 실패' : '확인 전'}
+                    </span>
+                  </div>
+                  {result && !result.ok && <p className="connection-check-error" role="alert">{result.reason}</p>}
+                  {result && <p className="connection-checked-at">마지막 확인: <time dateTime={result.checkedAt}>{new Date(result.checkedAt).toLocaleString('ko-KR')}</time></p>}
+                  {!provider.configured && <p className="connection-check-note">설정을 완료하고 앱을 다시 시작한 뒤 확인할 수 있습니다.</p>}
+                  <button className="secondary-button" type="button" disabled={isLoading || !provider.configured || check?.checking}
+                    onClick={() => void testConnection(provider.id)}>
+                    {check?.checking ? '확인 중…' : '연결 확인'}
+                  </button>
+                  <p className="connection-check-note">버튼을 누르면 짧은 요청을 한 번 보내며 API 사용 요금이 발생할 수 있습니다.</p>
+                </div>
+              )}
               {!isMock && (
                 <div className="connection-help">
                   <p>현재 개발 버전에서는 환경 변수로 연결합니다.</p>

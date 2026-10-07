@@ -15,7 +15,7 @@ export function connectionStatus(connection: ProviderConnection): ConnectionStat
       label: connection.type === 'mock' ? '사용 가능' : '설정 완료',
       detail: connection.type === 'mock'
         ? '인터넷 연결 없이 작업 흐름을 체험할 수 있습니다.'
-        : 'Loop에서 선택할 수 있습니다. 실제 연결은 작업 실행 시 확인합니다.',
+        : 'Loop에서 선택할 수 있습니다. 설정 완료는 실제 연결 성공을 뜻하지 않습니다.',
     };
   }
 

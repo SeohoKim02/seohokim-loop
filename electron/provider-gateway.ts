@@ -2,6 +2,7 @@ import type { ProviderRequest, ProviderResponse } from '../src/providers/ai-prov
 import type { ProviderBridge, ProviderExecution, ProviderReply } from '../src/providers/provider-ipc.ts';
 import type { ProviderRegistry } from '../src/providers/provider-registry.ts';
 import { ProviderError, toProviderFailure } from '../src/providers/provider-error.ts';
+import { connectionCheckFailure } from '../src/providers/connection-check.ts';
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -38,10 +39,29 @@ export function validateExecution(value: unknown): ProviderExecution {
 // Transport-independent handler so hostile payloads and error sanitization are testable.
 export function createProviderGateway(registry: ProviderRegistry): ProviderBridge {
   let busy = false;
+  // Health checks never acquire or change the Loop execution lock.
+  const checking = new Set<string>();
   return {
     async listProviders() {
       try { return { ok: true, value: registry.list() }; }
       catch (cause) { return { ok: false, error: toProviderFailure(cause) }; }
+    },
+    async testConnection(providerId: unknown) {
+      let acquired: string | undefined;
+      try {
+        if (!text(providerId, 100) || providerId !== providerId.trim()) throw new ProviderError('INVALID_REQUEST');
+        if (checking.has(providerId)) throw new ProviderError('BUSY');
+        const provider = registry.get(providerId);
+        if (!provider.testConnection) throw new ProviderError('CHECK_UNSUPPORTED');
+        checking.add(providerId);
+        acquired = providerId;
+        await provider.testConnection();
+        return { ok: true, checkedAt: new Date().toISOString() };
+      } catch (cause) {
+        return connectionCheckFailure(cause);
+      } finally {
+        if (acquired !== undefined) checking.delete(acquired);
+      }
     },
     async executeProvider(value: unknown): Promise<ProviderReply<ProviderResponse>> {
       let acquired = false;

@@ -14,7 +14,8 @@
     "test": "node --test tests/*.test.ts",
     "test:desktop": "npm run build && node scripts/smoke.mjs",
     "test:provider": "npm run build && node scripts/provider-smoke.mjs",
-    "smoke:provider": "npm run build && node scripts/provider-smoke.mjs --live"
+    "smoke:provider": "npm run build && node scripts/provider-smoke.mjs --live",
+    "smoke:connection": "npm run build && node scripts/provider-smoke.mjs --live --check-only"
   },
   "dependencies": {
     "react": "^19.3.0",

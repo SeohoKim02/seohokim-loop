@@ -117,6 +117,12 @@ summary { cursor: pointer; width: fit-content; }
 .connection-help { margin-top: 24px; padding-top: 18px; border-top: 1px solid #e2e7ef; color: #69758a; font-size: 14px; }
 .connection-help p + p { margin-top: 8px; }
 .connection-loading { padding: 16px 0; color: #69758a; }
+.connection-check { margin-top: 24px; padding-top: 18px; border-top: 1px solid #e2e7ef; }
+.connection-check-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.connection-check-heading h3 { font-size: 17px; }
+.connection-check .secondary-button { margin-top: 16px; }
+.connection-checked-at, .connection-check-note { margin-top: 10px; font-size: 14px; color: #69758a; }
+.connection-check-error { margin-top: 12px; font-size: 16px; color: #a43b3b; }
 .step-error { font-size: 13px; color: #a43b3b; margin-top: 8px; overflow-wrap: anywhere; }
 .app-footer { padding: 25px 0; text-align: center; font-size: 12px; color: #7a8598; }
 .spinner { width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 800ms linear infinite; }

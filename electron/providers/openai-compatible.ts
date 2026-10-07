@@ -53,8 +53,22 @@ export class OpenAICompatibleProvider implements AIProvider {
   }
 
   async execute(request: ProviderRequest): Promise<ProviderResponse> {
+    return this.completion([
+      request.userRequest,
+      `현재 작업: ${request.stepTitle}`,
+      ...(request.previousOutputs.length ? [`이전 결과:\n${request.previousOutputs.join('\n\n')}`] : []),
+      request.isFinalStep ? '요청에 대한 최종 결과를 작성해주세요.' : '현재 작업의 결과를 작성해주세요.',
+    ].join('\n\n'));
+  }
+
+  async testConnection(): Promise<void> {
+    // One explicit tiny request; discard generated text and never retry automatically.
+    await this.completion('Reply with OK.', true);
+  }
+
+  private async completion(content: string, connectionCheck = false): Promise<ProviderResponse> {
     const { endpoint, model, apiKey } = this.settings();
-    const signal = AbortSignal.timeout(60_000);
+    const signal = AbortSignal.timeout(connectionCheck ? 15_000 : 60_000);
     let response: Response;
     try {
       response = await this.#fetch(endpoint, {
@@ -66,15 +80,8 @@ export class OpenAICompatibleProvider implements AIProvider {
         body: JSON.stringify({
           model,
           stream: false,
-          messages: [{
-            role: 'user',
-            content: [
-              request.userRequest,
-              `현재 작업: ${request.stepTitle}`,
-              ...(request.previousOutputs.length ? [`이전 결과:\n${request.previousOutputs.join('\n\n')}`] : []),
-              request.isFinalStep ? '요청에 대한 최종 결과를 작성해주세요.' : '현재 작업의 결과를 작성해주세요.',
-            ].join('\n\n'),
-          }],
+          messages: [{ role: 'user', content }],
+          ...(connectionCheck ? { max_completion_tokens: 16 } : {}),
         }),
       });
     } catch {
@@ -98,7 +105,13 @@ export class OpenAICompatibleProvider implements AIProvider {
     const choice: unknown = body.choices[0];
     if (!choice || typeof choice !== 'object' || !('message' in choice)
       || !choice.message || typeof choice.message !== 'object' || !('content' in choice.message)
-      || typeof choice.message.content !== 'string' || !choice.message.content.trim()) {
+      || typeof choice.message.content !== 'string') {
+      throw new ProviderError('RESPONSE_PARSE_ERROR');
+    }
+    // A tiny budget can be consumed by reasoning tokens. A valid length-limited
+    // completion still verifies authentication/API access, not answer quality.
+    if (!choice.message.content.trim()
+      && !(connectionCheck && 'finish_reason' in choice && choice.finish_reason === 'length')) {
       throw new ProviderError('RESPONSE_PARSE_ERROR');
     }
     // Defense against a misconfigured endpoint that echoes the authorization value.
