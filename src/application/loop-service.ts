@@ -3,7 +3,7 @@ import type { CollaborationConfiguration, Loop, LoopMode, LoopStep, PlannedStep 
 import type { AIProvider } from '../providers/ai-provider.ts';
 import type { ProviderRequest, ProviderResponse } from '../providers/ai-provider.ts';
 import type { ProviderRegistry } from '../providers/provider-registry.ts';
-import { toProviderFailure } from '../providers/provider-error.ts';
+import { ProviderError, toProviderFailure } from '../providers/provider-error.ts';
 import { abortable, isCancellation, throwIfCancelled } from '../providers/cancellation.ts';
 import { canRetryAutoTextStep, waitForAutoStepRetry } from './auto-step-retry.ts';
 import type { RetryWait } from './auto-step-retry.ts';
@@ -17,19 +17,25 @@ export interface LoopPlanner {
 
 export type LoopObserver = (loop: Loop) => void;
 
+interface AutoTextFallback {
+  select(excludedId: string, signal?: AbortSignal): Promise<AIProvider | undefined>;
+}
+
 export class LoopService {
   private readonly planner: LoopPlanner;
   private readonly providers: AIProvider | Pick<ProviderRegistry, 'get'>;
   private active = false;
   private readonly autoTextRetry?: { wait?: RetryWait };
+  private readonly autoTextFallback?: AutoTextFallback;
 
   constructor(planner: LoopPlanner, provider: AIProvider | Pick<ProviderRegistry, 'get'>,
-    options: { autoTextRetry?: { wait?: RetryWait } } = {}) {
+    options: { autoTextRetry?: { wait?: RetryWait }; autoTextFallback?: AutoTextFallback } = {}) {
     this.planner = planner;
     this.providers = provider;
     // Explicitly enabled only by today's text-only Auto orchestration.
     // Future tools with side effects must not inherit this policy implicitly.
     this.autoTextRetry = options.autoTextRetry;
+    this.autoTextFallback = options.autoTextFallback;
   }
 
   private provider(id?: string): AIProvider {
@@ -71,6 +77,8 @@ export class LoopService {
     let loop: Loop = { ...initial, status: 'running', startedAt: initial.startedAt ?? new Date().toISOString() };
     const previousOutputs: string[] = [];
     let retryAvailable = !!this.autoTextRetry && initial.mode === 'auto' && !!initial.auto && !initial.collaboration;
+    const automatic = initial.mode === 'auto' && !!initial.auto && !initial.collaboration;
+    let fallbackAvailable = automatic && !!this.autoTextFallback;
     const updateStep = (id: string, changes: Partial<LoopStep>): void => {
       loop = { ...loop, steps: loop.steps.map((step) => step.id === id ? { ...step, ...changes } : step) };
     };
@@ -86,6 +94,22 @@ export class LoopService {
         let output: string;
         try {
           throwIfCancelled(options.signal);
+          let provider = providers[index]!;
+          const previous = loop.steps[index - 1];
+          // Adjust only a conflicting review after an actual assignment change.
+          // Keep all other planned assignments and completed steps untouched.
+          if (automatic && this.autoTextFallback && step.role === 'review' && previous?.originalProvider
+            && previous.assignedProvider.id === provider.id) {
+            const reviewer = await this.autoTextFallback.select(previous.assignedProvider.id, options.signal);
+            throwIfCancelled(options.signal);
+            if (reviewer && reviewer.id !== previous.assignedProvider.id) {
+              provider = reviewer;
+              updateStep(step.id, { originalProvider: step.assignedProvider,
+                assignedProvider: { id: provider.id, displayName: provider.displayName } });
+              onUpdate(loop);
+              throwIfCancelled(options.signal);
+            }
+          }
           const request: ProviderRequest = {
             userRequest: loop.userRequest,
             stepTitle: step.title,
@@ -98,19 +122,33 @@ export class LoopService {
           throwIfCancelled(options.signal);
           let response: ProviderResponse;
           try {
-            response = await providers[index]!.execute(executionRequest, { signal: options.signal, executionId: loop.id });
+            try {
+              response = await provider.execute(executionRequest, { signal: options.signal, executionId: loop.id });
+            } catch (cause) {
+              throwIfCancelled(options.signal);
+              if (!retryAvailable || !canRetryAutoTextStep(cause)) throw cause;
+              updateStep(step.id, { retryPending: true });
+              onUpdate(loop);
+              throwIfCancelled(options.signal);
+              await abortable(() => (this.autoTextRetry?.wait ?? waitForAutoStepRetry)(options.signal), options.signal);
+              throwIfCancelled(options.signal);
+              retryAvailable = false;
+              updateStep(step.id, { retryPending: false, retryCount: 1 });
+              const pending = provider.execute(executionRequest, { signal: options.signal, executionId: loop.id });
+              onUpdate(loop);
+              response = await pending;
+            }
           } catch (cause) {
             throwIfCancelled(options.signal);
-            if (!retryAvailable || !canRetryAutoTextStep(cause)) throw cause;
-            updateStep(step.id, { retryPending: true });
-            onUpdate(loop);
+            if (!fallbackAvailable || !canRetryAutoTextStep(cause)) throw cause;
+            const alternative = await this.autoTextFallback!.select(provider.id, options.signal);
             throwIfCancelled(options.signal);
-            await abortable(() => (this.autoTextRetry?.wait ?? waitForAutoStepRetry)(options.signal), options.signal);
-            throwIfCancelled(options.signal);
-            // One budget for this run, never replenished, even if retry succeeds.
-            retryAvailable = false;
-            updateStep(step.id, { retryPending: false, retryCount: 1 });
-            const pending = providers[index]!.execute(executionRequest, { signal: options.signal, executionId: loop.id });
+            if (!alternative || alternative.id === provider.id) throw new ProviderError('FALLBACK_UNAVAILABLE');
+            fallbackAvailable = false;
+            updateStep(step.id, { originalProvider: loop.steps[index]!.originalProvider ?? step.assignedProvider,
+              assignedProvider: { id: alternative.id, displayName: alternative.displayName }, fallbackCount: 1 });
+            // Deliberately outside the retry/fallback catches: exactly one alternative call.
+            const pending = alternative.execute(executionRequest, { signal: options.signal, executionId: loop.id });
             onUpdate(loop);
             response = await pending;
           }
@@ -121,7 +159,7 @@ export class LoopService {
         } catch (cause: unknown) {
           if (isCancellation(cause, options.signal)) return cancelled();
           const error = initial.collaboration || initial.auto
-            ? `${step.assignedProvider.displayName} ${step.title} 단계에서 작업을 완료하지 못했습니다. ${toProviderFailure(cause).message}`
+            ? `${loop.steps[index]!.assignedProvider.displayName} ${step.title} 단계에서 작업을 완료하지 못했습니다. ${toProviderFailure(cause).message}`
             : cause instanceof Error ? cause.message : '작업 중 알 수 없는 오류가 발생했습니다.';
           const completedAt = new Date().toISOString();
           updateStep(step.id, { status: 'failed', completedAt, error, retryPending: false });

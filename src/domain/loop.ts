@@ -24,6 +24,8 @@ export interface LoopStep {
   readonly title: string;
   readonly status: StepStatus;
   readonly assignedProvider: { readonly id: string; readonly displayName: string };
+  readonly originalProvider?: { readonly id: string; readonly displayName: string };
+  readonly fallbackCount?: 0 | 1;
   readonly role?: CollaborationRole | AutoRole;
   readonly objective?: string;
   readonly usesPreviousOutputs?: boolean;
@@ -98,6 +100,7 @@ export function createLoop(
         ...(step.role ? { role: step.role } : {}),
         ...(step.objective !== undefined ? { objective: step.objective, usesPreviousOutputs: step.usesPreviousOutputs, isFinal: step.isFinal } : {}),
         retryCount: 0,
+        fallbackCount: 0,
       };
     }),
   };

@@ -46,7 +46,13 @@ export function useLoop(providers: readonly ProviderConnection[]) {
       for (const summary of providers) registry.register(new IpcProvider(summary, window.seohoKimLoop), summary);
       if (executionMode === 'auto') {
         setIsRunning(true);
-        await new AutoLoopService(registry).run(userRequest, update, { signal: execution.signal });
+        await new AutoLoopService(registry, { refreshRegistry: async () => {
+          const reply = await window.seohoKimLoop!.listProviders();
+          if (!reply.ok) throw new ProviderError(reply.error.code);
+          const current = new ProviderRegistry();
+          for (const summary of reply.value) current.register(new IpcProvider(summary, window.seohoKimLoop!), summary);
+          return current;
+        } }).run(userRequest, update, { signal: execution.signal });
         return;
       }
       const connection = providers.find((provider) => provider.id === providerId);

@@ -53,12 +53,18 @@ async function serverFor(id) {
         response.end(envelope(id, current.kind === 'maximum' && current.planner === 1 ? 'private-invalid-plan' : JSON.stringify(current.plan))); return;
       }
       const step = current.plan.steps.findIndex((s) => content.includes(`현재 작업: ${s.title}`)); assert.ok(step >= 0);
-      assert.equal(id, current.ids[step % current.ids.length]);
-      const attempt = ++current.attempts[step]; assert.ok(attempt <= 2);
+      const attempt = ++current.attempts[step];
+      const fallback = current.ids.length === 2 && ((current.kind === 'failure' && step === 1 && attempt === 3)
+        || (current.kind === 'budget' && step === 2 && attempt === 2));
+      const assigned = current.ids[step % current.ids.length];
+      assert.equal(id, fallback ? current.ids.find((candidate) => candidate !== assigned) : assigned);
+      assert.ok(attempt <= (fallback ? 3 : 2));
       assert.ok(content.includes(current.plan.steps[step].objective));
       for (let previous = 0; previous < step; previous++) assert.ok(content.includes(`완료 결과 ${previous + 1}`));
       assert.ok(!content.includes('private-error-body') && !content.includes('private-invalid-plan'));
-      if (attempt === 1) current.bodies[step] = raw; else assert.equal(raw, current.bodies[step]);
+      if (attempt === 1) current.bodies[step] = raw;
+      else if (fallback) assert.equal(content, JSON.parse(current.bodies[step]).messages[0].content);
+      else assert.equal(raw, current.bodies[step]);
       requests.push({ kind: current.kind, id, phase: 'step', step, attempt });
       const transient = ['success', 'failure', 'budget', 'maximum'].includes(current.kind) && step === 1
         && (attempt === 1 || current.kind === 'failure');
@@ -153,12 +159,13 @@ try {
       const expected = ['wait-cancel', 'http-cancel'].includes(kind) ? 'cancelled'
         : ['failure', 'auth', 'quota', 'budget'].includes(kind) ? 'failed' : 'completed';
       await page.locator(`[data-testid="loop"][data-status="${expected}"]`).waitFor();
-      const expectedAttempts = { normal: [1, 1, 1], success: [1, 2, 1], failure: [1, 2, 0], 'wait-cancel': [1, 0, 0],
-        'http-cancel': [2, 0, 0], auth: [1, 0, 0], quota: [1, 0, 0], budget: [1, 2, 1], maximum: [1, 2, 1, 1, 1] }[kind];
+      const expectedAttempts = { normal: [1, 1, 1], success: [1, 2, 1], failure: [1, ids.length === 2 ? 3 : 2, 0], 'wait-cancel': [1, 0, 0],
+        'http-cancel': [2, 0, 0], auth: [1, 0, 0], quota: [1, 0, 0], budget: [1, 2, ids.length === 2 ? 2 : 1], maximum: [1, 2, 1, 1, 1] }[kind];
       assert.deepEqual(current.attempts, expectedAttempts); assert.equal(current.planner, kind === 'maximum' ? 2 : 1);
       assert.equal(requests.length - before, current.planner + expectedAttempts.reduce((a, b) => a + b, 0));
       assert.ok(requests.length - before <= 8);
-      assert.deepEqual(await page.getByTestId('step').evaluateAll((els) => els.map((e) => Number(e.dataset.retryCount))), expectedAttempts.map((n) => Math.max(0, n - 1)));
+      const retryIndex = kind === 'http-cancel' ? 0 : ['success', 'failure', 'budget', 'maximum'].includes(kind) ? 1 : -1;
+      assert.deepEqual(await page.getByTestId('step').evaluateAll((els) => els.map((e) => Number(e.dataset.retryCount))), expectedAttempts.map((_, i) => Number(i === retryIndex)));
       if (expected === 'completed') assert.equal(await page.getByTestId('final-result').innerText(), `완료 결과 ${current.plan.steps.length}`);
       else assert.equal(await page.getByTestId('final-result').count(), 0);
       if (expected === 'failed') assert.match(await page.getByRole('alert').innerText(), /작업을 완료하지 못했습니다/);
@@ -168,7 +175,7 @@ try {
     }
     await desktop.close(); desktop = undefined;
   }
-  assert.equal(aborts, 3); assert.equal(requests.length, 117); assert.deepEqual(errors, []);
+  assert.equal(aborts, 3); assert.equal(requests.length, 119); assert.deepEqual(errors, []);
   await writeFile(path.join(artifacts, `${mode}-smoke.json`), JSON.stringify({ status: 'passed', mode, externalApi: false,
     localRequests: requests.length, serverObservedRetryAborts: aborts, checks }, null, 2));
   console.log(`PASS: ${mode} — ${requests.length} local requests; success/failure/budget/cancel/auth/quota/max-eight, ${aborts} server-observed retry aborts.`);

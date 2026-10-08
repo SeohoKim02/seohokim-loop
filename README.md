@@ -41,9 +41,9 @@ Router는 회사명이나 가짜 성능 점수를 사용하지 않습니다. 실
 
 단계 실행은 **순차 실행만** 지원합니다. 각 요청에는 원래 사용자 요청, 단계 제목·목표와 필요한 이전 결과만 넣습니다. `usesPreviousOutputs: false`이면 이전 결과를 보내지 않습니다. 사용자 요청은 최대 **20,000자**이며 변경하지 않습니다. 각 단계 output은 최대 **20,000자**로 제한하고 초과·공백·잘못된 응답은 해당 단계를 실패시킵니다. 이전 context는 최대 **40,000자**이며 가장 최근의 완전한 결과부터 선택한 뒤 시간순으로 전달합니다. 초과하는 오래된 결과는 제외하고 최신 결과는 잘라내지 않습니다. 자동 요약·token 계산은 하지 않습니다. 검증한 `isFinal` 단계의 output을 Final Result로 결정합니다.
 
-계획 호출 실패 또는 아래의 한 번 복구 후에도 JSON·검증 실패 시 “작업 계획을 만들지 못했습니다.”로 Loop를 실패 처리하며 작업 단계는 호출하지 않습니다. 연결 없음·배정 실패도 안전한 안내로 종료합니다. 실행 실패는 해당 역할·AI·단계의 실패 상태로 남고 후속 단계는 호출하지 않습니다. 원격 오류 본문·stack·키는 표시하지 않습니다. Auto의 제한된 Step Retry 정책은 아래와 같으며, **Provider fallback과 병렬 실행은 없습니다.**
+계획 호출 실패 또는 아래의 한 번 복구 후에도 JSON·검증 실패 시 “작업 계획을 만들지 못했습니다.”로 Loop를 실패 처리하며 작업 단계는 호출하지 않습니다. 연결 없음·배정 실패도 안전한 안내로 종료합니다. 실행의 최종 실패는 해당 역할·AI·단계의 실패 상태로 남고 후속 단계는 호출하지 않습니다. 원격 오류 본문·stack·키는 표시하지 않습니다. Auto의 제한된 Step Retry와 Provider Fallback 정책은 아래와 같으며, 병렬 실행은 없습니다.
 
-정상 Auto 한 번은 **계획 1회 + 작업 2~5회, 총 3~6회 API 요청**이며 요금이 발생할 수 있습니다. 계획 형식 복구와 Step Retry가 필요하면 **계획 최대 2회 + 작업 최대 5회 + Loop 전체 Step Retry 최대 1회, 총 최대 8회**입니다. 이는 현재 오케스트레이션 요청 수 상한이며 과금 금액 상한이나 중복 과금 방지를 보장하지 않습니다. 복구 실패 시 계획 2회에서 종료하며 작업 요청은 없습니다. 앱 시작·모드 변경·새로고침으로는 호출하지 않습니다. 현재 텍스트 생성만 지원하고 파일 읽기·웹 검색·코드 실행 도구는 없으므로 최신 사실을 검증하는 조사 도구로 간주하면 안 됩니다. 연결 하나가 실패해도 다른 AI로 자동 전환하지 않습니다.
+정상 Auto 한 번은 **계획 1회 + 작업 2~5회, 총 3~6회 API 요청**이며 요금이 발생할 수 있습니다. 복구가 필요하면 **계획 최대 2회 + 작업 최대 5회 + Loop 전체 Step Retry 최대 1회 + Fallback 최대 1회, 총 최대 9회**입니다. 이는 현재 오케스트레이션 요청 수 상한이며 과금 금액 상한이나 중복 과금 방지를 보장하지 않습니다. 복구 실패 시 계획 2회에서 종료하며 작업 요청은 없습니다. 앱 시작·모드 변경·새로고침으로는 호출하지 않습니다. 현재 텍스트 생성만 지원하고 파일 읽기·웹 검색·코드 실행 도구는 없으므로 최신 사실을 검증하는 조사 도구로 간주하면 안 됩니다.
 
 ### Auto Planner Recovery v0.1
 
@@ -61,15 +61,31 @@ UI에는 복구 동안 **“작업 계획을 다시 정리하고 있습니다.�
 
 Auto의 **텍스트 생성 Step**이 정규화된 `HTTP_ERROR` 중 **502·503·504**로 실패하면, 1초 대기 후 **같은 Step·Provider·입력·Loop ID**로 최대 한 번 더 요청합니다. 회사명이나 오류 메시지 문자열로 분류하지 않습니다. 기존 Adapter가 제공하는 안전한 오류 코드와 HTTP 상태만 사용하므로 오류 정규화·IPC 필드·채널은 추가하지 않았습니다.
 
-예산은 **각 Auto Loop 실행 안에서 추가 요청 총 1회**입니다. 추가 요청을 시작할 때 소비하며 성공해도 복구되지 않습니다. 이후 다른 Step이 실패하면 추가 재시도 없이 failed가 됩니다. 새 Loop는 새 예산을 가집니다. 이미 완료된 Step의 output·상태·시각·담당 AI는 유지하고, 실패한 Step의 입력을 그대로 재사용합니다. 오류 응답 본문을 문맥에 추가하지 않습니다. 정상 Step은 추가 호출이 없습니다.
+예산은 **각 Auto Loop 실행 안에서 추가 요청 총 1회**입니다. 추가 요청을 시작할 때 소비하며 성공해도 복구되지 않습니다. 이후 다른 Step이 실패하면 동일 Provider 재시도 없이 아래 Fallback 정책을 검토합니다. 새 Loop는 새 예산을 가집니다. 이미 완료된 Step의 output·상태·시각·담당 AI는 유지하고, 실패한 Step의 입력을 그대로 재사용합니다. 오류 응답 본문을 문맥에 추가하지 않습니다. 정상 Step은 추가 호출이 없습니다.
 
 **429는 이번 버전에서 전부 제외**합니다. 현재 안전한 오류 정보만으로 일시적 rate limit과 영구 quota·결제 문제를 구분할 수 없기 때문입니다. Retry-After도 사용하지 않고 장시간 대기하지 않습니다. 400·401·403·404를 포함한 나머지 HTTP 상태, 설정·키·Model·요청 오류, 네트워크 오류, timeout, 파싱·출력 검증 오류, 미분류 오류, 사용자 취소 역시 재시도하지 않습니다.
 
 기존 `running` 상태를 유지하면서 대기 중에는 `retryPending: true`, `retryCount: 0`으로 기록합니다. 추가 요청을 시작하면 `retryPending: false`, `retryCount: 1`이 됩니다. UI에는 **“일시적인 오류가 발생해 다시 시도하고 있습니다.”**를 표시하며 별도 설정 화면은 없습니다. 시작 시각은 첫 시도를 유지하고 종료 시각은 최종 성공·실패·취소 시점입니다.
 
-첫 실패 직후·대기 전후·요청 전후에 기존 AbortSignal을 확인합니다. 대기는 취소 시 타이머와 listener를 즉시 정리하고, 진행 중 재시도 HTTP는 기존 main AbortController로 중단합니다. 취소되면 cancelled, 재시도 불가·최종 실패이면 failed이며 완성된 Final Result는 없습니다. 성공하면 기존 순차 엔진이 다음 Step으로 진행하며 validated final Step만 Final Result가 됩니다. 늦은 응답으로 terminal 상태를 변경하지 않고 기존 Start 잠금도 유지합니다.
+첫 실패 직후·대기 전후·요청 전후에 기존 AbortSignal을 확인합니다. 대기는 취소 시 타이머와 listener를 즉시 정리하고, 진행 중 재시도 HTTP는 기존 main AbortController로 중단합니다. 취소되면 cancelled, 허용된 Retry/Fallback으로도 복구하지 못하면 failed이며 완성된 Final Result는 없습니다. 성공하면 기존 순차 엔진이 다음 Step으로 진행하며 validated final Step만 Final Result가 됩니다. 늦은 응답으로 terminal 상태를 변경하지 않고 기존 Start 잠금도 유지합니다.
 
 **Planner Recovery는 계획 형식 수정 최대 1회**, **Step Retry는 실행 오류 추가 요청 최대 1회**로 분리합니다. Step Retry로 Planner를 다시 실행하거나 Provider를 재배정하지 않습니다. Single AI·Manual Collaboration·Test Connection에는 자동 재시도를 추가하지 않았습니다. 이 정책은 현재 텍스트 생성에만 명시적으로 적용하며, 향후 파일 수정·코드 실행·외부 게시 같은 부작용이 있는 작업에 자동 적용하면 안 됩니다. 추가 요청의 API 요금이 발생할 수 있고 첫 요청의 비용도 취소되거나 중복 과금이 방지된다고 보장하지 않습니다.
+
+## Auto Provider Fallback v0.1
+
+Auto의 텍스트 Step에서 **정상 요청 → 기존 동일 Provider Retry → 다른 실제 Provider Fallback** 순서로 복구를 시도합니다. Retry가 실패했거나 이미 Loop의 Retry 예산을 썼을 때만 Fallback을 검토합니다. **각 Loop 전체에서 추가 Fallback 요청은 최대 1회**이며 성공해도 예산을 돌려주지 않습니다. Fallback 요청에는 다시 Retry나 제3 Provider 전환을 허용하지 않습니다. 새 Loop는 새 예산을 가집니다. Planner·Single AI·Manual Collaboration·Test Connection에는 적용하지 않습니다.
+
+허용 오류는 기존 Adapter가 정규화한 **`HTTP_ERROR` 502·503·504**뿐입니다. 오류 문자열이나 회사명으로 추측하지 않습니다. 400·401·403·404·429와 그 밖의 HTTP 상태, 설정·키·Model·입력 오류, 네트워크·timeout, 응답 파싱·출력 검증·품질 문제, 미분류 오류 및 사용자 취소는 제외합니다. 현재 오류 계약에는 원격 오류 본문이 없으므로 이를 읽어 quota를 추측하지 않습니다. HTTP 상태와 다른 종류의 오류 코드가 함께 있으면 후자를 따라 전환하지 않습니다.
+
+후보 선택 직전에 **기존 `listProviders()` IPC로 현재 공개 Registry 상태를 다시 조회**합니다. 등록 순서대로 기존 실행 Provider와 다른 ID, configured, runtime 조회 가능한 실제 텍스트 Provider 하나를 선택합니다. 현재 `AIProvider.execute` 계약 자체가 텍스트 생성이며 회사별 분기는 없습니다. Mock은 유일한 대안이어도 제외합니다. main은 실행 직전에도 실제 Registry를 확인하므로 조회 후 설정이 사라지면 안전하게 실패합니다. `configured`는 서버 인증 성공 보장이 아니며 후보 선정 중 자동 Test Connection이나 추가 AI 요청은 없습니다. 후보가 없으면 **“다른 사용 가능한 AI가 없어 작업을 완료하지 못했습니다.”**로 failed 처리합니다.
+
+실패한 Step의 동결된 입력(원래 요청·제목·목표·필요한 이전 결과·final 여부), 역할·ID·시작 시각 및 context 제한을 유지합니다. 같은 Loop ID와 AbortSignal을 사용하며 Adapter만 자신의 API 형식으로 변환합니다. 완료된 이전 Step과 Planner를 다시 실행하지 않습니다. 오류 본문·키·헤더·stack은 전환할 AI에게 전달하지 않습니다. `originalProvider`에는 원래 배정, `assignedProvider`에는 실제 담당 AI, `fallbackCount`에는 실제 추가 요청 시작 시 1을 기록합니다. 전환 중에도 running을 유지하며 UI에 **“다른 AI로 작업을 이어가고 있습니다.”**, **“이전 AI에서 실제 AI로 변경됨”**을 표시합니다.
+
+성공하면 결과를 저장하고 다음 Step으로 진행하며 검증된 final Step의 출력만 Final Result가 됩니다. 실제 담당 AI가 바뀌어 후속 review 담당과 같아지면 현재 Registry에서 다른 실제 AI를 찾아 그 review 배정만 조정합니다. 이 조정은 추가 호출이 없어 Fallback 예산을 소비하지 않습니다. 다른 검토 AI가 없으면 기존 배정을 유지하므로 다양성을 항상 보장하지는 않습니다. 계획 전체 재생성이나 다른 Step 재배정은 하지 않습니다.
+
+Fallback 실패나 예산 소진 후 장애는 Step/Loop failed로 끝나고 이후 요청은 없습니다. 후보 조회·선택·호출 전후의 취소 신호를 확인하고, 실행 중 HTTP는 기존 main AbortController로 중단합니다. 취소 시 cancelled와 완료된 중간 결과를 유지하고 Final Result를 만들지 않습니다. 늦은 성공·실패 응답은 terminal 상태를 덮어쓰지 못하며 실행 잠금·ID·listener는 기존 정리 경로를 사용합니다.
+
+추가 API 요금이 발생할 수 있습니다. 502·503·504 요청도 원격 서버에서 이미 처리됐을 수 있어 중복 과금 방지를 보장하지 않으며, 호출 수 제한은 토큰·비용 금액의 제한이 아닙니다. 실제 외부 서비스의 장애 복구 성공도 보장하지 않습니다. 현재는 텍스트 생성만 지원하며 연쇄 전환·무제한 탐색·성능/비용 점수·Planner 전환은 없습니다.
 
 ## 수동 AI 협업 v0.1
 
@@ -192,6 +208,7 @@ npm.cmd run test:anthropic
 npm.cmd run test:collaboration
 npm.cmd run test:auto
 npm.cmd run test:auto-retry
+npm.cmd run test:auto-fallback
 npm.cmd run test:cancellation
 ```
 
@@ -199,13 +216,14 @@ npm.cmd run test:cancellation
 
 - `test`: Node 기본 테스트 러너로 빈 요청, 초기 상태, 계획 생성·교체, 순차 상태 전이, 완료 결과, Provider 실패, 중복 실행 방지를 검증합니다. 지연 함수를 주입하므로 실제 타이머를 기다리지 않습니다.
 - `test:desktop`: 빌드 후 `playwright-core`로 **실제 Electron 창**을 열고 입력 → 시작 → 단계 진행 → 완료를 확인합니다. 빈 입력, 새 Loop, 최소 창 크기·긴 텍스트, 렌더러 오류와 Connections 이동·새로고침·조회 실패 복구도 검사합니다. 별도 브라우저 다운로드나 E2E 프레임워크 설정은 필요 없습니다. GUI 사용 가능한 Windows 세션이 필요합니다.
-- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 233개를 변경 없이 유지하고 Auto Step Retry 정책·예산·문맥·취소·타이머 정리·최대 호출 수·양쪽 Adapter/IPC 경로 테스트 49개를 추가해 총 282개를 검증합니다. 저장 단위 테스트는 주입된 테스트 암호화 구현과 임시 폴더를 사용하며 OS 키 저장소나 실제 credential에 의존하지 않습니다.
+- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 282개 테스트를 유지하고 Fallback 정책·현재 후보 재조회·예산·문맥·검토 배정·취소 경합·최대 9회·양쪽 Adapter/IPC 경로 51개를 추가해 총 333개를 검증합니다. 기존 Retry 실패 3개 사례는 새 Fallback 호출까지 확인하도록 보완했습니다. 저장 단위 테스트는 주입된 테스트 암호화 구현과 임시 폴더를 사용하며 OS 키 저장소나 실제 credential에 의존하지 않습니다.
 - `test:provider`: 실제 Electron과 임시 loopback HTTP 서버로 설정 완료된 Connections 카드·키 비노출, Provider 선택 → preload → main → HTTP → 최종 결과, HTTP/파싱 실패, 실패 후 재실행, Mock 복귀를 검사합니다. 연결 확인의 성공·401·500·잘못된 JSON/응답 형식·네트워크 실패, 중복 클릭과 IPC 차단, 최소 창 크기, 화면 전환·새로고침·Loop 보존도 검증합니다. 테스트용 가짜 키만 사용합니다. 기본 자동 테스트와 두 desktop 테스트는 외부 AI 서버를 호출하지 않습니다.
 - 실행 캡처와 검증 기록은 Git에서 제외한 `artifacts/`에 저장됩니다.
 - `test:cancellation`: 실제 Electron과 두 느린 로컬 HTTP 서버로 Auto Planner·각 Step, Single OpenAI/Claude, Manual 각 위치의 취소를 검증합니다. 헤더 대기·부분 본문 읽기 도중 취소와 앱 종료에서 **서버 측 client 연결 종료 10건**을 확인합니다. Mock 취소·정상 재실행, 완료된 중간 결과 보존, 후속 호출 없음, 늦은 응답, 화면 전환, 중복 중지, 최소 창 크기, 동시에 진행하던 연결 확인의 독립성도 검사합니다. 개발 검증은 빌드 후 `node scripts/cancellation-smoke.mjs --dev`입니다. 가짜 키·임시 프로필·로컬 HTTP만 사용하며 외부 유료 지연 요청은 만들지 않습니다.
 - `test:auto`: 실제 Electron과 두 로컬 HTTP 서버로 Auto 전체 경로를 검증합니다. 두 AI를 사용하는 동적 5단계와 각각의 단독 AI 2단계, 계획 HTTP/JSON 실패, 모든 단계 위치의 실패 중단, 중복 Start, 화면 전환·최소 창 크기, secret 비노출을 검사합니다. production은 `npm.cmd run test:auto`, development는 빌드 후 `node scripts/auto-smoke.mjs --dev`입니다. 테스트는 임시 프로필·가짜 키만 사용하며 실제 사용자 설정과 외부 서버에 접근하지 않습니다.
 - `test:auto`의 Recovery 검증: 두 AI 연결·OpenAI 단독·Claude 단독 각각의 복구 성공, 두 번 invalid, 복구 HTTP 중지, 중지 후 정상 새 Loop를 검사합니다. 환경별 로컬 요청 총 57회, 서버에서 관찰한 복구 중 client 연결 종료 3건입니다. 정상 계획 1회·복구 계획 2회, 실패/중지 후 작업 0회와 복구 UI도 실제 Electron 경로로 확인합니다.
-- `test:auto-retry`: 실제 Electron과 로컬 HTTP로 정상 실행, 동일 Step 재시도 성공·실패, Loop 예산 소진, 401·429 비재시도, 대기 중 취소, 재시도 HTTP Abort, 새 Auto 실행, Planner Recovery와 합산 최대 8회를 검사합니다. 두 AI 연결과 OpenAI/Claude 각각 단독 연결에서 실행하며, 환경별 117회 로컬 요청과 서버에서 관찰한 재시도 연결 종료 3건을 확인합니다. production은 `npm.cmd run test:auto-retry`, development는 빌드 후 `node scripts/auto-retry-smoke.mjs --dev`입니다. 가짜 키·임시 프로필만 사용합니다.
+- `test:auto-retry`: 실제 Electron과 로컬 HTTP로 정상 실행, 동일 Step 재시도 성공·실패, Loop 예산 소진, 401·429 비재시도, 대기 중 취소, 재시도 HTTP Abort, 새 Auto 실행, Planner Recovery+Retry의 8회 사례를 검사합니다. 두 AI 연결의 재시도 최종 실패·예산 소진에서는 Fallback 추가 한 번도 검증합니다. 두 AI 연결과 OpenAI/Claude 각각 단독 연결에서 실행하며, 환경별 119회 로컬 요청과 서버에서 관찰한 재시도 연결 종료 3건을 확인합니다. production은 `npm.cmd run test:auto-retry`, development는 빌드 후 `node scripts/auto-retry-smoke.mjs --dev`입니다. 가짜 키·임시 프로필만 사용합니다.
+- `test:auto-fallback`: 실제 Electron에서 양방향 Fallback 성공, final 담당 AI 표시, 후속 review 배정 조정, 최종 실패·후보 없음·직전 설정 삭제·401 차단, 두 예산 소진, 새 Loop, Planner Recovery와 합산 **정확히 9회**, 전환 중 취소를 검사합니다. 환경별 로컬 요청 62회와 서버에서 관찰한 Fallback HTTP 연결 종료 1건, 공개 상태·화면·로그의 secret 비노출, 화면 전환·최소 창 배치도 확인합니다. production은 `npm.cmd run test:auto-fallback`, development는 빌드 후 `node scripts/auto-fallback-smoke.mjs --dev`입니다. 임시 프로필·가짜 키·로컬 HTTP만 사용하고 사용자 설정이나 외부 유료 API에 접근하지 않습니다. 다른 작업을 방해하지 않고 검사하려면 `node scripts/auto-fallback-smoke.mjs --background`를 사용하고 개발 모드에는 `--dev`도 추가합니다. 이 옵션은 검증 전용 bootstrap에서 창 표시·포커스만 차단하며 제품 main/preload/IPC는 그대로 실행합니다. 숨김 모드에서도 DOM 배치를 검사하지만 화면 캡처는 생략합니다.
 - `test:collaboration`: 실제 Electron과 두 로컬 HTTP 서버로 OpenAI→Claude→OpenAI 및 Claude→OpenAI→Claude를 검증합니다. 두 서버가 초안·검토 의견의 실제 요청 포함 여부를 검사합니다. 단계별 진행·역할·output, 최종 개선본, 세 위치의 실패 중단, 빠른 중복 클릭, 화면 전환, 최소 창 크기, 단일 AI 복귀를 검증하며 실제 credential이나 외부 API는 사용하지 않습니다.
 - `test:anthropic`: 실제 Electron과 임시 사용자 프로필로 세 카드, Claude 저장·수정·키 유지/교체, Windows 암호화, 재시작 복원, 설정 우선순위, 양방향 삭제 분리, Claude/OpenAI/Mock Loop를 검증합니다. 로컬 HTTP 서버가 성공·인증·서버·파싱·네트워크 오류를 재현합니다. 공식 Claude 주소를 로컬 서버에 연결하는 transport 대체는 Playwright의 main 테스트 경계에만 있으며 제품의 UI·환경 변수·IPC에 테스트 endpoint를 추가하지 않았습니다.
 - `test:settings`: 임시 사용자 프로필과 가짜 키로 실제 Windows safeStorage 암호화·복호화, 키 공란 수정·교체, 재시작 복원, 환경 변수 우선순위·삭제 fallback, 손상 파일 복구, 최소 창 크기, 저장 Provider의 연결 확인과 Loop 실행을 로컬 HTTP 서버로 검증합니다. 실제 사용자 설정을 수정하거나 외부 AI를 호출하지 않습니다.
@@ -275,6 +293,7 @@ tests/collaboration.test.ts   협업 조합·context·상태·실패·중복·�
 tests/auto.test.ts            Auto 계획·라우팅·실행·조합·문맥 제한·보안 테스트
 tests/planner-recovery.test.ts  계획 복구·prompt·호출 상한·취소 경합 테스트
 tests/auto-step-retry.test.ts  재시도 정책·예산·문맥·취소·타이머·Adapter 통합
+tests/auto-fallback.test.ts    후보 재조회·전환·예산·검토 배정·취소·Adapter 통합
 tests/cancellation.test.ts    모든 실행 위치의 취소·signal·경합·ID·정리·연결 확인 분리
 scripts/                    데스크톱 실행 및 스모크 검증
 ```
@@ -287,7 +306,7 @@ Loop domain, Loop Service의 기존 구조를 유지합니다. Loop 상태·순�
 
 연결 확인은 `renderer → preload → main gateway → Registry → Provider.testConnection()` 경로이며 API Key는 계속 main의 비공개 설정에만 있습니다. renderer 공개 결과는 성공 시 `{ ok: true, checkedAt }`, 실패 시 `{ ok: false, checkedAt, code, reason }`입니다. `checkedAt`은 ISO 시각이고 `reason`은 앱이 정한 짧은 안내입니다. 원격 본문·Authorization·설정·stack·생성 output은 반환하지 않습니다. 같은 Provider의 확인은 main의 별도 실행 중 목록으로 막으며 Loop 실행 잠금과 상태를 변경하지 않습니다.
 
-설정 없음, API Key 없음, 잘못된 URL, 네트워크 실패, HTTP 실패, 파싱 실패, 실행 실패를 고정 오류 코드로 구분합니다. 원격 오류 본문·예외 stack을 IPC로 보내지 않습니다. main에서 한 번에 한 Loop 작업 요청만 실행하고 최대 60초 기다립니다. IPC 입력은 작업 요청 20,000자, 단계 제목 200자, 이전 결과 최대 20개/합계 200,000자로 제한합니다. 재시도 불가 또는 예산 소진·재시도 실패 시 기존 Step/Loop의 `failed` 상태로 표시하며 Mock fallback은 없습니다. 연결 확인의 실패는 Connections에만 표시합니다.
+설정 없음, API Key 없음, 잘못된 URL, 네트워크 실패, HTTP 실패, 파싱 실패, 실행 실패를 고정 오류 코드로 구분합니다. 원격 오류 본문·예외 stack을 IPC로 보내지 않습니다. main에서 한 번에 한 Loop 작업 요청만 실행하고 최대 60초 기다립니다. IPC 입력은 작업 요청 20,000자, 단계 제목 200자, 이전 결과 최대 20개/합계 200,000자로 제한합니다. 허용된 Retry/Fallback으로도 복구하지 못하면 기존 Step/Loop의 `failed` 상태로 표시하며 Mock fallback은 없습니다. 연결 확인의 실패는 Connections에만 표시합니다.
 
 Auto도 기존 실행 IPC와 HTTP·credential 경계를 재사용합니다. `ProviderRequest`의 선택적인 목표 문자열 `objective`(최대 2,000자)는 그대로 유지합니다. 취소를 위해 `window.seohoKimLoop.cancelExecution(executionId)`와 `seohokim-loop:execution:cancel` 하나만 추가해 총 일곱 IPC를 제공합니다. 취소 응답에는 성공 여부와 취소 대상 존재 여부만 있고 controller·키·URL·원격 요청은 없습니다. main gateway는 필드와 길이를 검증하고 추가 필드·URL·명령·헤더를 거부합니다. 범용 실행 API는 없습니다. API Key는 main의 비공개 adapter 설정과 OS 암호화 저장에만 유지하며 Planner·단계 문맥·공개 응답·renderer 저장소·번들로 보내지 않습니다. 기존 Connections의 password 입력은 저장 직후 지우는 write-only 경로를 유지합니다.
 

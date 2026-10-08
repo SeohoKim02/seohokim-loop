@@ -100,7 +100,7 @@ export function App() {
           </div>}
           <div className="request-footer">
             <p id="request-help">{connections.error ? 'Connections에서 AI 연결 상태를 다시 확인해주세요.'
-              : automatic ? autoAvailable ? <>연결된 AI가 계획을 만들고 필요한 작업을 순서대로 진행합니다.<br />계획·형식 수정과 작업·재시도를 합쳐 최대 8회 요청하며, 재시도 시 추가 요금이 발생할 수 있습니다.</>
+              : automatic ? autoAvailable ? <>연결된 AI가 계획을 만들고 필요한 작업을 순서대로 진행합니다.<br />오류 시 제한된 재시도나 다른 AI 전환을 포함해 최대 9회 요청하며, 추가 API 요금이 발생할 수 있습니다.</>
                 : <>먼저 사용할 AI를 연결해주세요. <button type="button" onClick={() => setPage('connections')}>AI 연결하기</button></>
               : collaboration ? <>작업 AI가 초안을 만들고 검토 AI의 의견을 받아 한 번 개선합니다.<br />
                 서로 다른 AI를 선택하세요. 두 실제 AI를 사용하면 총 3회 요청하며 사용 요금이 발생할 수 있습니다.

@@ -1,11 +1,11 @@
 import { cancelLoop, normalizeRequest } from '../domain/loop.ts';
-import { isCancellation, throwIfCancelled } from '../providers/cancellation.ts';
+import { abortable, isCancellation, throwIfCancelled } from '../providers/cancellation.ts';
 import type { Loop } from '../domain/loop.ts';
 import { ProviderError } from '../providers/provider-error.ts';
 import { LoopService } from './loop-service.ts';
 import type { LoopObserver } from './loop-service.ts';
 import { TaskPlanner } from './task-planner.ts';
-import { autoProviderPool, assignAutoProviders } from './auto-router.ts';
+import { autoProviderPool, assignAutoProviders, selectAlternativeProvider } from './auto-router.ts';
 import type { AutoRegistry } from './auto-router.ts';
 import type { RetryWait } from './auto-step-retry.ts';
 
@@ -30,11 +30,14 @@ export class AutoLoopService {
   private readonly allowTestMock: boolean;
   private active = false;
   private readonly retryWait?: RetryWait;
-  constructor(registry: AutoRegistry, options: { allowTestMock?: boolean; retryWait?: RetryWait } = {}) {
+  private readonly refreshRegistry: () => Promise<AutoRegistry>;
+  constructor(registry: AutoRegistry, options: { allowTestMock?: boolean; retryWait?: RetryWait;
+    refreshRegistry?: () => Promise<AutoRegistry> } = {}) {
     this.registry = registry;
     // Explicit injection for offline tests only; ordinary UI never enables this.
     this.allowTestMock = options.allowTestMock ?? false;
     this.retryWait = options.retryWait;
+    this.refreshRegistry = options.refreshRegistry ?? (async () => this.registry);
   }
 
   async run(userRequest: string, onUpdate: LoopObserver = () => {}, options: { signal?: AbortSignal } = {}): Promise<Loop> {
@@ -79,7 +82,15 @@ export class AutoLoopService {
         const provider = stable.get(id);
         if (!provider) throw new ProviderError('PROVIDER_NOT_FOUND');
         return provider;
-      } }, { autoTextRetry: { wait: this.retryWait } });
+      } }, { autoTextRetry: { wait: this.retryWait }, autoTextFallback: {
+        select: async (excludedId, signal) => {
+          const current = await abortable(this.refreshRegistry, signal);
+          throwIfCancelled(signal);
+          const selected = selectAlternativeProvider(current, excludedId);
+          throwIfCancelled(signal);
+          return selected;
+        },
+      } });
       const created = service.create(request, 'auto');
       loop = { ...created, id: loop.id, createdAt: loop.createdAt, startedAt: loop.startedAt,
         auto: { ...loop.auto!, phase: 'executing', title: plan.title } };

@@ -5,6 +5,16 @@ import type { TaskPlan } from './task-planner.ts';
 
 export type AutoRegistry = Pick<ProviderRegistry, 'list' | 'get'>;
 
+// Today's AIProvider contract is text generation. Never substitute demo output.
+export function selectAlternativeProvider(registry: AutoRegistry, excludedId: string): AIProvider | undefined {
+  for (const summary of registry.list()) {
+    if (summary.id === excludedId || summary.type === 'mock' || !summary.configured) continue;
+    try { return registry.get(summary.id); }
+    catch { /* A stale/unavailable runtime entry is not an executable candidate. */ }
+  }
+  return undefined;
+}
+
 // Stable registry order; configured means eligible, not a promise of network/auth success.
 export function autoProviderPool(registry: AutoRegistry, allowTestMock = false): readonly AIProvider[] {
   const real: AIProvider[] = [];

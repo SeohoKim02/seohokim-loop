@@ -72,19 +72,23 @@ for (const status of [502, 503, 504]) test(`HTTP ${status} retries only the fail
   assert.equal(result.steps[1]!.startedAt, waiting.steps[1]!.startedAt); assert.ok(result.steps[1]!.completedAt);
   safe(f.calls); safe(f.replies); safe(result);
 });
-test('retry failure is terminal, without third attempt or later work', async () => {
-  const f = scripted([plan(), 'one', temporary(), temporary()]); const result = await f.service.run(userRequest);
-  assert.equal(result.status, 'failed'); assert.equal(result.finalResult, undefined); assert.equal(f.calls.length, 4);
+test('retry and fallback failure is terminal, without third same-provider attempt or later work', async () => {
+  const f = scripted([plan(), 'one', temporary(), temporary(), temporary()]); const result = await f.service.run(userRequest);
+  assert.equal(result.status, 'failed'); assert.equal(result.finalResult, undefined); assert.equal(f.calls.length, 5);
+  assert.deepEqual(f.calls.slice(2).map((c) => c.providerId), ['b', 'b', 'a']);
+  assert.equal(result.steps[1]!.fallbackCount, 1);
   assert.deepEqual(result.steps.map((s) => s.status), ['completed', 'failed', 'pending']);
   assert.deepEqual(result.steps.map((s) => s.retryCount), [0, 1, 0]); assert.equal(f.waits(), 1);
 });
 test('successful retry consumes the whole Loop budget; a later transient failure cannot retry', async () => {
-  const f = scripted([plan(), 'one', temporary(), 'two', temporary()]); const result = await f.service.run(userRequest);
-  assert.equal(result.status, 'failed'); assert.equal(result.finalResult, undefined); assert.equal(f.calls.length, 5);
+  const f = scripted([plan(), 'one', temporary(), 'two', temporary(), temporary()]); const result = await f.service.run(userRequest);
+  assert.equal(result.status, 'failed'); assert.equal(result.finalResult, undefined); assert.equal(f.calls.length, 6);
+  assert.deepEqual(f.calls.slice(4).map((c) => c.providerId), ['a', 'b']);
+  assert.equal(result.steps[2]!.fallbackCount, 1);
   assert.deepEqual(result.steps.map((s) => s.retryCount), [0, 1, 0]); assert.equal(f.waits(), 1);
 });
 test('new Auto run has its own budget after either success or failure', async () => {
-  const f = scripted([plan(), temporary(), 'one', 'two', 'final', plan(), temporary(), temporary(),
+  const f = scripted([plan(), temporary(), 'one', 'two', 'final', plan(), temporary(), temporary(), temporary(),
     plan(), temporary(), 'one', 'two', 'final']);
   const first = await f.service.run(userRequest); const second = await f.service.run(userRequest); const third = await f.service.run(userRequest);
   assert.equal(first.status, 'completed'); assert.equal(second.status, 'failed'); assert.equal(third.status, 'completed');

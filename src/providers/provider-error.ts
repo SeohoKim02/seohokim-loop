@@ -9,6 +9,7 @@ const messages = {
   HTTP_ERROR: 'Provider가 HTTP 오류를 반환했습니다. 인증·모델·사용 한도를 확인해주세요.',
   RESPONSE_PARSE_ERROR: 'Provider 응답을 읽을 수 없습니다. 지원하는 텍스트 응답인지 확인해주세요.',
   EXECUTION_FAILED: 'Provider 작업 실행에 실패했습니다.',
+  FALLBACK_UNAVAILABLE: '다른 사용 가능한 AI가 없어 작업을 완료하지 못했습니다.',
   CHECK_UNSUPPORTED: '이 Provider는 외부 연결 확인을 지원하지 않습니다.',
   INVALID_REQUEST: 'Provider 요청 형식 또는 크기가 올바르지 않습니다.',
   BUSY: 'Provider가 작업 중입니다. 완료 후 다시 시도해주세요.',

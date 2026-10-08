@@ -19,6 +19,7 @@
     "test:collaboration": "npm run build && node scripts/collaboration-smoke.mjs",
     "test:auto": "npm run build && node scripts/auto-smoke.mjs",
     "test:auto-retry": "npm run build && node scripts/auto-retry-smoke.mjs",
+    "test:auto-fallback": "npm run build && node scripts/auto-fallback-smoke.mjs",
     "test:cancellation": "npm run build && node scripts/cancellation-smoke.mjs",
     "smoke:auto": "npm run build && node scripts/auto-smoke.mjs --live",
     "smoke:collaboration": "npm run build && node scripts/collaboration-smoke.mjs --live",
