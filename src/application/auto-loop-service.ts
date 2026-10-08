@@ -7,6 +7,7 @@ import type { LoopObserver } from './loop-service.ts';
 import { TaskPlanner } from './task-planner.ts';
 import { autoProviderPool, assignAutoProviders } from './auto-router.ts';
 import type { AutoRegistry } from './auto-router.ts';
+import type { RetryWait } from './auto-step-retry.ts';
 
 export const AUTO_OUTPUT_LIMIT = 20_000;
 export const AUTO_CONTEXT_LIMIT = 40_000;
@@ -28,10 +29,12 @@ export class AutoLoopService {
   private readonly registry: AutoRegistry;
   private readonly allowTestMock: boolean;
   private active = false;
-  constructor(registry: AutoRegistry, options: { allowTestMock?: boolean } = {}) {
+  private readonly retryWait?: RetryWait;
+  constructor(registry: AutoRegistry, options: { allowTestMock?: boolean; retryWait?: RetryWait } = {}) {
     this.registry = registry;
     // Explicit injection for offline tests only; ordinary UI never enables this.
     this.allowTestMock = options.allowTestMock ?? false;
+    this.retryWait = options.retryWait;
   }
 
   async run(userRequest: string, onUpdate: LoopObserver = () => {}, options: { signal?: AbortSignal } = {}): Promise<Loop> {
@@ -76,7 +79,7 @@ export class AutoLoopService {
         const provider = stable.get(id);
         if (!provider) throw new ProviderError('PROVIDER_NOT_FOUND');
         return provider;
-      } });
+      } }, { autoTextRetry: { wait: this.retryWait } });
       const created = service.create(request, 'auto');
       loop = { ...created, id: loop.id, createdAt: loop.createdAt, startedAt: loop.startedAt,
         auto: { ...loop.auto!, phase: 'executing', title: plan.title } };

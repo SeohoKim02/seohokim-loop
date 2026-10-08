@@ -1,10 +1,12 @@
 import { cancelLoop, createLoop, normalizeRequest } from '../domain/loop.ts';
 import type { CollaborationConfiguration, Loop, LoopMode, LoopStep, PlannedStep } from '../domain/loop.ts';
 import type { AIProvider } from '../providers/ai-provider.ts';
-import type { ProviderRequest } from '../providers/ai-provider.ts';
+import type { ProviderRequest, ProviderResponse } from '../providers/ai-provider.ts';
 import type { ProviderRegistry } from '../providers/provider-registry.ts';
 import { toProviderFailure } from '../providers/provider-error.ts';
-import { isCancellation, throwIfCancelled } from '../providers/cancellation.ts';
+import { abortable, isCancellation, throwIfCancelled } from '../providers/cancellation.ts';
+import { canRetryAutoTextStep, waitForAutoStepRetry } from './auto-step-retry.ts';
+import type { RetryWait } from './auto-step-retry.ts';
 
 export interface LoopPlanner {
   plan(userRequest: string): readonly PlannedStep[];
@@ -19,10 +21,15 @@ export class LoopService {
   private readonly planner: LoopPlanner;
   private readonly providers: AIProvider | Pick<ProviderRegistry, 'get'>;
   private active = false;
+  private readonly autoTextRetry?: { wait?: RetryWait };
 
-  constructor(planner: LoopPlanner, provider: AIProvider | Pick<ProviderRegistry, 'get'>) {
+  constructor(planner: LoopPlanner, provider: AIProvider | Pick<ProviderRegistry, 'get'>,
+    options: { autoTextRetry?: { wait?: RetryWait } } = {}) {
     this.planner = planner;
     this.providers = provider;
+    // Explicitly enabled only by today's text-only Auto orchestration.
+    // Future tools with side effects must not inherit this policy implicitly.
+    this.autoTextRetry = options.autoTextRetry;
   }
 
   private provider(id?: string): AIProvider {
@@ -63,6 +70,7 @@ export class LoopService {
     this.active = true;
     let loop: Loop = { ...initial, status: 'running', startedAt: initial.startedAt ?? new Date().toISOString() };
     const previousOutputs: string[] = [];
+    let retryAvailable = !!this.autoTextRetry && initial.mode === 'auto' && !!initial.auto && !initial.collaboration;
     const updateStep = (id: string, changes: Partial<LoopStep>): void => {
       loop = { ...loop, steps: loop.steps.map((step) => step.id === id ? { ...step, ...changes } : step) };
     };
@@ -84,10 +92,28 @@ export class LoopService {
             previousOutputs: [...previousOutputs],
             isFinalStep: step.isFinal ?? index === initial.steps.length - 1,
           };
-          const executionRequest = this.planner.buildRequest?.(request, index) ?? request;
+          const builtRequest = this.planner.buildRequest?.(request, index) ?? request;
+          // Preserve the exact input across attempts, even with an injected adapter.
+          const executionRequest = Object.freeze({ ...builtRequest, previousOutputs: Object.freeze([...builtRequest.previousOutputs]) });
           throwIfCancelled(options.signal);
-          const response = await providers[index]!.execute(executionRequest,
-            { signal: options.signal, executionId: loop.id });
+          let response: ProviderResponse;
+          try {
+            response = await providers[index]!.execute(executionRequest, { signal: options.signal, executionId: loop.id });
+          } catch (cause) {
+            throwIfCancelled(options.signal);
+            if (!retryAvailable || !canRetryAutoTextStep(cause)) throw cause;
+            updateStep(step.id, { retryPending: true });
+            onUpdate(loop);
+            throwIfCancelled(options.signal);
+            await abortable(() => (this.autoTextRetry?.wait ?? waitForAutoStepRetry)(options.signal), options.signal);
+            throwIfCancelled(options.signal);
+            // One budget for this run, never replenished, even if retry succeeds.
+            retryAvailable = false;
+            updateStep(step.id, { retryPending: false, retryCount: 1 });
+            const pending = providers[index]!.execute(executionRequest, { signal: options.signal, executionId: loop.id });
+            onUpdate(loop);
+            response = await pending;
+          }
           throwIfCancelled(options.signal);
           output = response.output;
           this.planner.validateOutput?.(output);
@@ -98,7 +124,7 @@ export class LoopService {
             ? `${step.assignedProvider.displayName} ${step.title} 단계에서 작업을 완료하지 못했습니다. ${toProviderFailure(cause).message}`
             : cause instanceof Error ? cause.message : '작업 중 알 수 없는 오류가 발생했습니다.';
           const completedAt = new Date().toISOString();
-          updateStep(step.id, { status: 'failed', completedAt, error });
+          updateStep(step.id, { status: 'failed', completedAt, error, retryPending: false });
           loop = { ...loop, status: 'failed', completedAt, error };
           onUpdate(loop);
           return loop;

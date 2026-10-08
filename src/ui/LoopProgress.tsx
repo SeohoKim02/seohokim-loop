@@ -24,7 +24,7 @@ export function LoopProgress({ loop }: { loop: Loop }) {
   const announcement = loop.status === 'completed' ? 'Loop 완료. 최종 결과가 준비되었습니다.'
     : loop.status === 'cancelled' ? '작업이 중지되었습니다.'
     : loop.status === 'failed' ? 'Loop 실패. 오류 내용을 확인해주세요.'
-      : planning ? planningMessage : activeStep ? `${activeStep.title} 진행 중` : 'Loop를 준비하고 있습니다.';
+      : planning ? planningMessage : activeStep ? `${activeStep.title} ${activeStep.retryPending || activeStep.retryCount ? '다시 시도하는 중' : '진행 중'}` : 'Loop를 준비하고 있습니다.';
 
   return (
     <div className="work-grid">
@@ -51,7 +51,7 @@ export function LoopProgress({ loop }: { loop: Loop }) {
         <ol className="step-list" aria-label="작업 단계">
           {loop.steps.map((step, index) => (
             <li className={`step step-${step.status}`} key={step.id} data-testid="step" data-status={step.status}
-              data-provider-id={step.assignedProvider.id} data-role={step.role}>
+              data-provider-id={step.assignedProvider.id} data-role={step.role} data-retry-count={step.retryCount} data-retry-pending={!!step.retryPending}>
               <span className="step-number" aria-hidden="true">
                 {step.status === 'completed' ? '✓' : step.status === 'failed' ? '!' : step.status === 'cancelled' ? '−' : index + 1}
               </span>
@@ -61,6 +61,8 @@ export function LoopProgress({ loop }: { loop: Loop }) {
                   <span className={`step-state text-${step.status}`}>{loop.status === 'cancelled' && step.status === 'pending' ? '실행되지 않음' : statusLabels[step.status]}</span>
                 </div>
                 <p className="provider-name">{step.role && `${roleLabels[step.role]} · `}{step.assignedProvider.displayName}</p>
+                {step.status === 'running' && (step.retryPending || step.retryCount > 0)
+                  && <p className="provider-name" data-testid="step-retry">일시적인 오류가 발생해 다시 시도하고 있습니다.</p>}
                 {step.role && step.startedAt && <p className="step-time">{formatTime(step.startedAt)} 시작{step.completedAt && ` · ${formatTime(step.completedAt)} 종료`}</p>}
                 {step.output && (
                   <details>

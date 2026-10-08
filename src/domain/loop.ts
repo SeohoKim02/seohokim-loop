@@ -33,6 +33,7 @@ export interface LoopStep {
   readonly output?: string;
   readonly error?: string;
   readonly retryCount: number;
+  readonly retryPending?: boolean;
 }
 
 export interface Loop {
@@ -66,7 +67,7 @@ export function cancelLoop(loop: Loop): Loop {
   const completedAt = new Date().toISOString();
   return { ...loop, status: 'cancelled', completedAt, finalResult: undefined, error: undefined,
     steps: loop.steps.map((step) => step.status === 'running'
-      ? { ...step, status: 'cancelled', completedAt } : step) };
+      ? { ...step, status: 'cancelled', completedAt, retryPending: false } : step) };
 }
 
 export function createLoop(
