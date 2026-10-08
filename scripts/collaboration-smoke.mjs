@@ -118,7 +118,8 @@ try {
   const goLoop = () => navigation.getByRole('button', { name: 'Loop', exact: true }).click();
   const completed = () => page.locator('[data-testid="loop"][data-status="completed"]').waitFor({ timeout: live ? 190_000 : 15_000 });
   await input.fill(live ? '한 문장으로 작은 소프트웨어 테스트의 목적을 설명해주세요.' : requestText);
-  assert.equal(await modeChoice.inputValue(), 'single');
+  assert.equal(await modeChoice.inputValue(), 'auto');
+  await modeChoice.selectOption('single');
   if (!live) {
     await start.click(); await completed(); assert.match(await page.getByTestId('final-result').innerText(), /Mock AI/);
     assert.equal(requests.length, 0);

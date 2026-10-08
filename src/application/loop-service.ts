@@ -8,7 +8,8 @@ import { toProviderFailure } from '../providers/provider-error.ts';
 export interface LoopPlanner {
   plan(userRequest: string): readonly PlannedStep[];
   readonly collaboration?: CollaborationConfiguration;
-  buildRequest?(request: ProviderRequest): ProviderRequest;
+  buildRequest?(request: ProviderRequest, index: number): ProviderRequest;
+  validateOutput?(output: string): void;
 }
 
 export type LoopObserver = (loop: Loop) => void;
@@ -59,7 +60,7 @@ export class LoopService {
     const providers = initial.steps.map((step) => this.provider(step.assignedProvider.id));
 
     this.active = true;
-    let loop: Loop = { ...initial, status: 'running', startedAt: new Date().toISOString() };
+    let loop: Loop = { ...initial, status: 'running', startedAt: initial.startedAt ?? new Date().toISOString() };
     const previousOutputs: string[] = [];
     const updateStep = (id: string, changes: Partial<LoopStep>): void => {
       loop = { ...loop, steps: loop.steps.map((step) => step.id === id ? { ...step, ...changes } : step) };
@@ -77,13 +78,14 @@ export class LoopService {
             userRequest: loop.userRequest,
             stepTitle: step.title,
             previousOutputs: [...previousOutputs],
-            isFinalStep: index === initial.steps.length - 1,
+            isFinalStep: step.isFinal ?? index === initial.steps.length - 1,
           };
-          const response = await providers[index]!.execute(this.planner.buildRequest?.(request) ?? request);
+          const response = await providers[index]!.execute(this.planner.buildRequest?.(request, index) ?? request);
           output = response.output;
+          this.planner.validateOutput?.(output);
           if (!output.trim()) throw new Error('AI가 비어 있는 결과를 반환했습니다.');
         } catch (cause: unknown) {
-          const error = initial.collaboration
+          const error = initial.collaboration || initial.auto
             ? `${step.assignedProvider.displayName} ${step.title} 단계에서 작업을 완료하지 못했습니다. ${toProviderFailure(cause).message}`
             : cause instanceof Error ? cause.message : '작업 중 알 수 없는 오류가 발생했습니다.';
           const completedAt = new Date().toISOString();
@@ -102,7 +104,7 @@ export class LoopService {
         ...loop,
         status: 'completed',
         completedAt: new Date().toISOString(),
-        finalResult: previousOutputs.at(-1),
+        finalResult: initial.auto ? previousOutputs[initial.steps.findIndex((step) => step.isFinal)] : previousOutputs.at(-1),
       };
       onUpdate(loop);
       return loop;

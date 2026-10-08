@@ -22,7 +22,8 @@ export function validateExecution(value: unknown): ProviderExecution {
   if (!record(value) || !exactKeys(value, ['providerId', 'request']) || !text(value.providerId, 100)
     || !record(value.request)) throw new ProviderError('INVALID_REQUEST');
   const request = value.request;
-  if (!exactKeys(request, ['userRequest', 'stepTitle', 'previousOutputs', 'isFinalStep'])
+  if (!exactKeys(request, ['userRequest', 'stepTitle', 'previousOutputs', 'isFinalStep', ...(Object.hasOwn(request, 'objective') ? ['objective'] : [])])
+    || (Object.hasOwn(request, 'objective') && !text(request.objective, 2_000))
     || !text(request.userRequest, 20_000) || !text(request.stepTitle, 200)
     || typeof request.isFinalStep !== 'boolean' || !Array.isArray(request.previousOutputs)
     || request.previousOutputs.length > 20
@@ -34,6 +35,7 @@ export function validateExecution(value: unknown): ProviderExecution {
       userRequest: request.userRequest, stepTitle: request.stepTitle,
       previousOutputs: [...request.previousOutputs] as ProviderRequest['previousOutputs'],
       isFinalStep: request.isFinalStep,
+      ...(Object.hasOwn(request, 'objective') ? { objective: request.objective as string } : {}),
     },
   };
 }

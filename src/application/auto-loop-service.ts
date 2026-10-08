@@ -1,0 +1,82 @@
+import { normalizeRequest } from '../domain/loop.ts';
+import type { Loop } from '../domain/loop.ts';
+import { ProviderError } from '../providers/provider-error.ts';
+import { LoopService } from './loop-service.ts';
+import type { LoopObserver } from './loop-service.ts';
+import { TaskPlanner } from './task-planner.ts';
+import { autoProviderPool, assignAutoProviders } from './auto-router.ts';
+import type { AutoRegistry } from './auto-router.ts';
+
+export const AUTO_OUTPUT_LIMIT = 20_000;
+export const AUTO_CONTEXT_LIMIT = 40_000;
+
+// Keep newest complete results first in priority, then restore chronological order.
+// An oversized individual result fails at its source; it is never silently clipped.
+export function autoContext(outputs: readonly string[]): string[] {
+  const selected: string[] = [];
+  let length = 0;
+  for (let index = outputs.length - 1; index >= 0; index--) {
+    const output = outputs[index]!;
+    if (length + output.length > AUTO_CONTEXT_LIMIT) break;
+    selected.unshift(output); length += output.length;
+  }
+  return selected;
+}
+
+export class AutoLoopService {
+  private readonly registry: AutoRegistry;
+  private readonly allowTestMock: boolean;
+  private active = false;
+  constructor(registry: AutoRegistry, options: { allowTestMock?: boolean } = {}) {
+    this.registry = registry;
+    // Explicit injection for offline tests only; ordinary UI never enables this.
+    this.allowTestMock = options.allowTestMock ?? false;
+  }
+
+  async run(userRequest: string, onUpdate: LoopObserver = () => {}): Promise<Loop> {
+    if (this.active) throw new Error('현재 작업이 끝난 뒤 새 Loop를 시작해주세요.');
+    const request = normalizeRequest(userRequest);
+    if (request.length > 20_000) throw new Error('작업 요청은 20,000자 이하로 입력해주세요.');
+    this.active = true;
+    const now = new Date().toISOString();
+    let loop: Loop = { id: crypto.randomUUID(), userRequest: request, mode: 'auto', status: 'running',
+      createdAt: now, startedAt: now, steps: [], auto: { phase: 'planning' } };
+    let failure = '먼저 사용할 AI를 연결해주세요.';
+    try {
+      onUpdate(loop);
+      const pool = autoProviderPool(this.registry, this.allowTestMock);
+      const planner = pool[0]!;
+      loop = { ...loop, auto: { phase: 'planning', planner: { id: planner.id, displayName: planner.displayName } } };
+      onUpdate(loop);
+      failure = '작업 계획을 만들지 못했습니다.';
+      const plan = await new TaskPlanner(planner).plan(request);
+      failure = '작업을 맡을 AI를 배정하지 못했습니다.';
+      const assigned = assignAutoProviders(plan, pool);
+      // Recheck availability after planning before any work request is spent.
+      for (const step of assigned) this.registry.get(step.providerId!);
+      const stable = new Map(pool.map((provider) => [provider.id, provider]));
+      const service = new LoopService({
+        plan: () => assigned,
+        buildRequest: (input, index) => {
+          const step = plan.steps[index]!;
+          return { ...input, objective: step.objective, isFinalStep: step.isFinal,
+            previousOutputs: step.usesPreviousOutputs ? autoContext(input.previousOutputs) : [] };
+        },
+        validateOutput: (output) => {
+          if (typeof output !== 'string' || !output.trim() || output.length > AUTO_OUTPUT_LIMIT) throw new ProviderError('EXECUTION_FAILED');
+        },
+      }, { get: (id) => {
+        const provider = stable.get(id);
+        if (!provider) throw new ProviderError('PROVIDER_NOT_FOUND');
+        return provider;
+      } });
+      const created = service.create(request, 'auto');
+      loop = { ...created, id: loop.id, createdAt: loop.createdAt, startedAt: loop.startedAt,
+        auto: { ...loop.auto!, phase: 'executing', title: plan.title } };
+      return await service.run(loop, onUpdate);
+    } catch {
+      loop = { ...loop, status: 'failed', completedAt: new Date().toISOString(), error: failure };
+      onUpdate(loop); return loop;
+    } finally { this.active = false; }
+  }
+}

@@ -15,8 +15,10 @@ export function App() {
   const selectedProvider = providers.find((provider) => provider.id === providerId);
   const selectedReviewer = providers.find((provider) => provider.id === reviewerId);
   const collaboration = executionMode === 'collaboration';
+  const automatic = executionMode === 'auto';
+  const autoAvailable = providers.some((provider) => provider.type !== 'mock' && provider.configured);
   const selectionDisabled = isRunning || connections.isLoading || connections.isSaving || providers.length === 0;
-  const validSelection = selectedProvider?.configured && (!collaboration || (selectedReviewer?.configured && providerId !== reviewerId));
+  const validSelection = automatic ? autoAvailable : selectedProvider?.configured && (!collaboration || (selectedReviewer?.configured && providerId !== reviewerId));
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -53,7 +55,7 @@ export function App() {
         <form className="card request-card" onSubmit={handleSubmit}>
           <div className="section-heading">
             <label htmlFor="request">새 작업</label>
-            <span className="mode-badge"><span aria-hidden="true" /> 직접 선택</span>
+            <span className="mode-badge"><span aria-hidden="true" /> {automatic ? '자동' : '직접 선택'}</span>
           </div>
           <textarea
             id="request"
@@ -63,16 +65,18 @@ export function App() {
             aria-describedby="request-help"
             disabled={isRunning}
             rows={4}
+            maxLength={20_000}
           />
           <div className="provider-choice">
             <label htmlFor="execution-mode">실행 방식</label>
             <select id="execution-mode" value={executionMode} disabled={selectionDisabled}
-              onChange={(event) => setExecutionMode(event.target.value as 'single' | 'collaboration')}>
+              onChange={(event) => setExecutionMode(event.target.value as 'auto' | 'single' | 'collaboration')}>
+              <option value="auto">자동</option>
               <option value="single">단일 AI</option>
-              <option value="collaboration">AI 협업</option>
+              <option value="collaboration">직접 협업</option>
             </select>
           </div>
-          <div className="provider-choice">
+          {!automatic && <div className="provider-choice">
             <label htmlFor="provider">{collaboration ? '작업 AI' : '사용할 AI'}</label>
             <select id="provider" value={providerId} onChange={(event) => setProviderId(event.target.value)}
               disabled={selectionDisabled} aria-describedby="request-help">
@@ -82,7 +86,7 @@ export function App() {
                 </option>
               ))}
             </select>
-          </div>
+          </div>}
           {collaboration && <div className="provider-choice">
             <label htmlFor="reviewer">검토 AI</label>
             <select id="reviewer" value={reviewerId} onChange={(event) => setReviewerId(event.target.value)}
@@ -96,11 +100,13 @@ export function App() {
           </div>}
           <div className="request-footer">
             <p id="request-help">{connections.error ? 'Connections에서 AI 연결 상태를 다시 확인해주세요.'
+              : automatic ? autoAvailable ? <>연결된 AI가 계획을 만들고 필요한 작업을 순서대로 진행합니다.<br />계획 1회와 작업 2~5회 요청하며 사용 요금이 발생할 수 있습니다.</>
+                : <>먼저 사용할 AI를 연결해주세요. <button type="button" onClick={() => setPage('connections')}>AI 연결하기</button></>
               : collaboration ? <>작업 AI가 초안을 만들고 검토 AI의 의견을 받아 한 번 개선합니다.<br />
                 서로 다른 AI를 선택하세요. 두 실제 AI를 사용하면 총 3회 요청하며 사용 요금이 발생할 수 있습니다.
                 {(selectedProvider?.type === 'mock' || selectedReviewer?.type === 'mock') && <><br />Mock AI는 테스트용 예시 결과를 만듭니다.</>}</>
               : !selectedProvider ? 'AI 연결 상태를 확인하고 있습니다.' : selectedProvider.type === 'mock'
-                ? <>기본 <strong>Mock AI</strong>로 5단계 예시를 체험합니다.<br />Connections에서 사용할 AI를 확인하세요.</>
+                ? <><strong>Mock AI</strong>로 5단계 예시를 체험합니다.<br />Connections에서 사용할 AI를 확인하세요.</>
                 : <>선택한 AI로 초안을 생성합니다.<br />요청을 외부 API에 한 번 전송하며 사용 요금이 발생할 수 있습니다.</>}</p>
             <button className="primary-button" type="submit" disabled={selectionDisabled || !request.trim() || !validSelection}>
               {isRunning ? 'Loop 진행 중' : 'Start Loop'}

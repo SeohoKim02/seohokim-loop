@@ -2,6 +2,7 @@ export type LoopMode = 'auto' | 'manual';
 export type LoopStatus = 'pending' | 'running' | 'completed' | 'failed';
 export type StepStatus = LoopStatus;
 export type CollaborationRole = 'primary' | 'reviewer';
+export type AutoRole = 'analyze' | 'write' | 'review' | 'improve' | 'deliver';
 
 export interface CollaborationConfiguration {
   readonly strategy: string;
@@ -12,7 +13,10 @@ export interface CollaborationConfiguration {
 export interface PlannedStep {
   title: string;
   providerId?: string;
-  role?: CollaborationRole;
+  role?: CollaborationRole | AutoRole;
+  objective?: string;
+  usesPreviousOutputs?: boolean;
+  isFinal?: boolean;
 }
 
 export interface LoopStep {
@@ -20,7 +24,10 @@ export interface LoopStep {
   readonly title: string;
   readonly status: StepStatus;
   readonly assignedProvider: { readonly id: string; readonly displayName: string };
-  readonly role?: CollaborationRole;
+  readonly role?: CollaborationRole | AutoRole;
+  readonly objective?: string;
+  readonly usesPreviousOutputs?: boolean;
+  readonly isFinal?: boolean;
   readonly startedAt?: string;
   readonly completedAt?: string;
   readonly output?: string;
@@ -33,6 +40,8 @@ export interface Loop {
   readonly userRequest: string;
   readonly mode: LoopMode;
   readonly collaboration?: CollaborationConfiguration;
+  readonly auto?: { readonly phase: 'planning' | 'executing'; readonly title?: string;
+    readonly planner?: { readonly id: string; readonly displayName: string } };
   readonly status: LoopStatus;
   readonly createdAt: string;
   readonly startedAt?: string;
@@ -74,6 +83,7 @@ export function createLoop(
         status: 'pending',
         assignedProvider: { id: assigned.id, displayName: assigned.displayName },
         ...(step.role ? { role: step.role } : {}),
+        ...(step.objective !== undefined ? { objective: step.objective, usesPreviousOutputs: step.usesPreviousOutputs, isFinal: step.isFinal } : {}),
         retryCount: 0,
       };
     }),

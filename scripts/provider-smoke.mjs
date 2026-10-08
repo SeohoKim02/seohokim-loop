@@ -101,9 +101,11 @@ try {
   page.on('pageerror', () => errors.push('Renderer runtime error.'));
   page.on('console', (message) => { if (message.type() === 'error') errors.push('Renderer console error.'); });
   await page.getByRole('heading', { name: '할 일을 적으면, Loop가 이어갑니다.' }).waitFor();
+  assert.equal(await page.locator('#execution-mode').inputValue(), 'auto');
+  await page.locator('#execution-mode').selectOption('single');
   const select = page.getByRole('combobox', { name: '사용할 AI' });
   await select.locator('option[value="openai-compatible"]').waitFor({ state: 'attached' });
-  assert.equal(await select.inputValue(), 'mock', 'Configured environments must still default to Mock.');
+  assert.equal(await select.inputValue(), 'mock', 'Single mode initially selects Mock.');
   assert.equal(calls, 0, 'Listing providers must not make API calls.');
   const summary = await page.evaluate(() => window.seohoKimLoop.listProviders());
   assert.equal(summary.ok, true);
@@ -267,7 +269,7 @@ try {
   }
   assert.deepEqual(serverErrors, []);
   assert.deepEqual(errors, []);
-  await writeFile(path.join(artifacts, `${mode}-smoke.json`), `${JSON.stringify({ mode, status: 'passed', externalApi: live, localHttpCalls: calls, localCheckCalls: checkCalls, localWorkCalls: workCalls, checks: ['Mock default', 'restricted IPC', 'renderer isolation', 'secret-free renderer bundle and metadata', 'configured Connections card without automatic API calls', ...(checkOnly ? ['one explicit connection check'] : ['one work step', 'Final Result']), ...(live ? [] : ['HTTP failure', 'parse failure', 'recovery', 'connection success', 'duplicate UI and IPC guard', 'check state across navigation and refresh', 'connection authentication/server/parse/network failures', 'Loop preserved after check failure', 'minimum window', 'return to offline Mock', 'reload resets check without network'])] }, null, 2)}\n`);
+  await writeFile(path.join(artifacts, `${mode}-smoke.json`), `${JSON.stringify({ mode, status: 'passed', externalApi: live, localHttpCalls: calls, localCheckCalls: checkCalls, localWorkCalls: workCalls, checks: ['Auto default and explicit Single Mock selection', 'restricted IPC', 'renderer isolation', 'secret-free renderer bundle and metadata', 'configured Connections card without automatic API calls', ...(checkOnly ? ['one explicit connection check'] : ['one work step', 'Final Result']), ...(live ? [] : ['HTTP failure', 'parse failure', 'recovery', 'connection success', 'duplicate UI and IPC guard', 'check state across navigation and refresh', 'connection authentication/server/parse/network failures', 'Loop preserved after check failure', 'minimum window', 'return to offline Mock', 'reload resets check without network'])] }, null, 2)}\n`);
   console.log(`PASS: ${mode} Electron Provider smoke${live ? ' (one external request)' : ' (local HTTP only)'}.`);
 } finally {
   releaseCheck?.();

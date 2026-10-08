@@ -69,6 +69,15 @@ try {
   const connections = await page.evaluate(() => window.seohoKimLoop.listProviders());
   assert.equal(connections.ok, true);
   assert.equal(connections.value.find((provider) => provider.id === 'openai-compatible').configured, false);
+  assert.equal(await page.locator('#execution-mode').inputValue(), 'auto');
+  assert.equal(await page.locator('#provider').count(), 0);
+  await page.getByRole('textbox', { name: '새 작업' }).fill('자동 실행 확인');
+  assert.equal(await page.getByRole('button', { name: 'Start Loop', exact: true }).isDisabled(), true);
+  assert.match(await page.locator('#request-help').innerText(), /먼저 사용할 AI를 연결해주세요/);
+  await page.getByRole('button', { name: 'AI 연결하기', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Loop', exact: true }).click();
+  await page.getByRole('textbox', { name: '새 작업' }).fill('');
+  await page.locator('#execution-mode').selectOption('single');
   const providerChoice = page.getByRole('combobox', { name: '사용할 AI' });
   await providerChoice.locator('option[value="mock"]').waitFor({ state: 'attached' });
   assert.equal(await providerChoice.inputValue(), 'mock');
@@ -224,7 +233,7 @@ try {
     mode,
     platform: process.platform,
     processId: desktop.process().pid,
-    checks: ['visible Electron window', 'renderer isolation', 'limited preload bridge', 'Mock default and unconfigured provider disabled', 'empty input rejection', 'task entry', 'Start Loop', 'five sequential steps through IPC', 'final result', 'step output', 'second Loop', 'minimum window and long text', 'Connections cards and missing configuration', 'Mock has no check button', 'unconfigured check disabled and safely rejected by main', 'shared connection refresh', 'navigation preserves input and results', 'navigation during execution', 'Connections minimum window', 'safe lookup failure and recovery'],
+    checks: ['visible Electron window', 'renderer isolation', 'limited preload bridge', 'Auto default without implicit Mock', 'Single Mock and unconfigured provider disabled', 'empty input rejection', 'task entry', 'Start Loop', 'five sequential steps through IPC', 'final result', 'step output', 'second Loop', 'minimum window and long text', 'Connections cards and missing configuration', 'Mock has no check button', 'unconfigured check disabled and safely rejected by main', 'shared connection refresh', 'navigation preserves input and results', 'navigation during execution', 'Connections minimum window', 'safe lookup failure and recovery'],
     transitions,
     layout,
     connectionsLayout,

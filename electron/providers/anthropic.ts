@@ -32,6 +32,7 @@ export class AnthropicProvider implements AIProvider {
   async execute(request: ProviderRequest): Promise<ProviderResponse> {
     return this.message([
       request.userRequest, `현재 작업: ${request.stepTitle}`,
+      ...(request.objective ? [`작업 목표: ${request.objective}`] : []),
       ...(request.previousOutputs.length ? [`이전 결과:\n${request.previousOutputs.join('\n\n')}`] : []),
       request.isFinalStep ? '요청에 대한 최종 결과를 작성해주세요.' : '현재 작업의 결과를 작성해주세요.',
     ].join('\n\n'));

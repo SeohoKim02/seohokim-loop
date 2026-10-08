@@ -81,6 +81,8 @@ async function launch(env = environment) {
   page.on('pageerror', () => failures.push('Renderer error.'));
   page.on('console', (entry) => { if (entry.type() === 'error') failures.push('Renderer console error.'); });
   await page.getByRole('heading', { name: '할 일을 적으면, Loop가 이어갑니다.' }).waitFor();
+  assert.equal(await page.locator('#execution-mode').inputValue(), 'auto');
+  await page.locator('#execution-mode').selectOption('single');
   await desktop.evaluate(async ({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
     if (!window.isVisible()) await new Promise((resolve, reject) => {

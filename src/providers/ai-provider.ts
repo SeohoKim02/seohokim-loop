@@ -1,6 +1,7 @@
 export interface ProviderRequest {
   userRequest: string;
   stepTitle: string;
+  objective?: string;
   previousOutputs: readonly string[];
   isFinalStep: boolean;
 }

@@ -1,4 +1,8 @@
-import type { Loop, LoopStatus } from '../domain/loop.ts';
+import type { AutoRole, CollaborationRole, Loop, LoopStatus } from '../domain/loop.ts';
+
+const roleLabels: Record<AutoRole | CollaborationRole, string> = {
+  primary: '작업 AI', reviewer: '검토 AI', analyze: '분석', write: '작성', review: '검토', improve: '개선', deliver: '최종 정리',
+};
 
 const statusLabels: Record<LoopStatus, string> = {
   pending: '대기 중',
@@ -16,7 +20,7 @@ export function LoopProgress({ loop }: { loop: Loop }) {
   const activeStep = loop.steps.find((step) => step.status === 'running');
   const announcement = loop.status === 'completed' ? 'Loop 완료. 최종 결과가 준비되었습니다.'
     : loop.status === 'failed' ? 'Loop 실패. 오류 내용을 확인해주세요.'
-      : activeStep ? `${activeStep.title} 진행 중` : 'Loop를 준비하고 있습니다.';
+      : loop.auto?.phase === 'planning' ? '작업 계획 준비' : activeStep ? `${activeStep.title} 진행 중` : 'Loop를 준비하고 있습니다.';
 
   return (
     <div className="work-grid">
@@ -29,11 +33,16 @@ export function LoopProgress({ loop }: { loop: Loop }) {
           <span className={`status status-${loop.status}`} data-testid="loop-status">{statusLabels[loop.status]}</span>
         </div>
         <p className="request-preview" data-testid="loop-request">{loop.userRequest}</p>
+        {loop.auto && <p className="provider-name" data-testid="auto-plan">
+          {loop.auto.phase === 'planning' ? loop.status === 'failed' ? '작업 계획 중단' : '작업 계획 준비' : loop.auto.title}
+          {loop.auto.planner && ` · 계획 AI: ${loop.auto.planner.displayName}`}
+        </p>}
         <div className="progress-meta">
           <span>{loop.startedAt ? `${formatTime(loop.startedAt)} 시작` : '시작 준비 중'}</span>
-          <span>{completed} / {loop.steps.length} 단계 완료</span>
+          <span>{loop.auto?.phase === 'planning' ? '단계 구성 중' : `${completed} / ${loop.steps.length} 단계 완료`}</span>
         </div>
-        <progress aria-label="Loop 진행률" max={loop.steps.length} value={completed} />
+        <progress aria-label="Loop 진행률" max={loop.steps.length || 1}
+          value={loop.auto?.phase === 'planning' && loop.status === 'running' ? undefined : completed} />
         <p className="sr-only" role="status">{announcement}</p>
         <ol className="step-list" aria-label="작업 단계">
           {loop.steps.map((step, index) => (
@@ -47,7 +56,7 @@ export function LoopProgress({ loop }: { loop: Loop }) {
                   <h3>{step.title}</h3>
                   <span className={`step-state text-${step.status}`}>{statusLabels[step.status]}</span>
                 </div>
-                <p className="provider-name">{step.role && `${step.role === 'primary' ? '작업 AI' : '검토 AI'} · `}{step.assignedProvider.displayName}</p>
+                <p className="provider-name">{step.role && `${roleLabels[step.role]} · `}{step.assignedProvider.displayName}</p>
                 {step.role && step.startedAt && <p className="step-time">{formatTime(step.startedAt)} 시작{step.completedAt && ` · ${formatTime(step.completedAt)} 종료`}</p>}
                 {step.output && (
                   <details>

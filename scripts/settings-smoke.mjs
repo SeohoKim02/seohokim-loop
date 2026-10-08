@@ -60,6 +60,8 @@ async function launch(env = environment) {
   page.on('pageerror', () => failures.push('Renderer error.'));
   page.on('console', (message) => { if (message.type() === 'error') failures.push('Renderer console error.'); });
   await page.getByRole('heading', { name: '할 일을 적으면, Loop가 이어갑니다.' }).waitFor();
+  assert.equal(await page.locator('#execution-mode').inputValue(), 'auto');
+  await page.locator('#execution-mode').selectOption('single');
   await page.getByRole('navigation').getByRole('button', { name: 'Connections', exact: true }).click();
   await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 설정', exact: true }).or(page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 수정', exact: true })).waitFor();
   return page;
