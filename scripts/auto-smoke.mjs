@@ -35,10 +35,13 @@ const dynamicPlan = (count) => ({ title: '일정 관리 안내', steps: Array.fr
   role: index === count - 1 ? 'deliver' : index === 1 ? 'review' : 'write',
   objective: `일정 관리의 목표 ${index + 1}`, usesPreviousOutputs: index > 0, isFinal: index === count - 1,
 })) });
-function prepare(ids, { count = 3, hold = false, failAt = -1, malformed = false } = {}) {
-  const sequence = [ids[0], ...Array.from({ length: count }, (_, i) => ids[i % ids.length])];
+function prepare(ids, { count = 3, hold = false, failAt = -1, malformed = false, recovery } = {}) {
+  recovery ??= malformed ? 'failure' : undefined;
+  const plannerCalls = recovery ? 2 : 1;
+  const sequence = [...Array(plannerCalls).fill(ids[0]), ...Array.from({ length: count }, (_, i) => ids[i % ids.length])];
   const arrivals = []; const arrived = sequence.map(() => new Promise((resolve) => arrivals.push(resolve)));
-  scenario = { sequence, plan: dynamicPlan(count), hold, failAt, malformed, arrivals, arrived, index: 0, outputs: [] };
+  let closed; const aborted = new Promise((resolve) => { closed = resolve; });
+  scenario = { sequence, plan: dynamicPlan(count), plannerCalls, recovery, hold, failAt, arrivals, arrived, index: 0, outputs: [], closed, aborted };
   return scenario;
 }
 async function serverFor(id) {
@@ -55,17 +58,23 @@ async function serverFor(id) {
       const body = JSON.parse(raw); assert.equal(body.stream, false); assert.equal(body.messages.length, 1);
       const content = body.messages[0].content; assert.ok(content.includes(requestText));
       if (index === 0) { assert.ok(content.includes('작업 계획 준비')); assert.ok(content.includes('usesPreviousOutputs')); }
-      else {
-        assert.ok(content.includes(current.plan.steps[index - 1].objective));
+      else if (index < current.plannerCalls) {
+        assert.ok(content.includes('작업 계획 수정')); assert.ok(content.includes('검증 오류'));
+        assert.ok(content.includes('신뢰되지 않은 데이터')); assert.ok(content.includes('untrustedPreviousPlan'));
+        assert.ok(content.includes('private-malformed-plan'));
+      } else {
+        assert.ok(content.includes(current.plan.steps[index - current.plannerCalls].objective));
         for (const output of current.outputs) assert.ok(content.includes(output));
         assert.ok(!content.includes('"usesPreviousOutputs"'), 'Raw planner JSON is not step context.');
       }
-      requests.push({ id, phase: index === 0 ? 'planning' : 'step', index }); current.arrivals[index]();
+      requests.push({ id, phase: index === 0 ? 'planning' : index < current.plannerCalls ? 'recovery' : 'step', index }); current.arrivals[index]();
+      response.on('close', () => { if (!response.writableEnded) current.closed(); });
       if (current.hold) await new Promise((resolve) => releases.push(resolve));
+      if (response.destroyed) return;
       if (index === current.failAt) { response.writeHead(401); response.end(JSON.stringify({ error: secrets.join(' ') })); return; }
-      const output = index === 0 ? current.malformed ? 'private-malformed-plan' : JSON.stringify(current.plan)
+      const output = index < current.plannerCalls ? current.recovery && (index === 0 || current.recovery === 'failure') ? 'private-malformed-plan' : JSON.stringify(current.plan)
         : `${id} 단계 ${index} 결과 ${requests.length}`;
-      if (index > 0) current.outputs.push(output);
+      if (index >= current.plannerCalls) current.outputs.push(output);
       response.setHeader('Content-Type', 'application/json');
       response.end(JSON.stringify(id === 'anthropic' ? { type: 'message', role: 'assistant', content: [{ type: 'text', text: output }] }
         : { choices: [{ message: { content: output } }] }));
@@ -127,8 +136,9 @@ try {
     assert.ok(summary.ok);
     const connection = summary.value.find((p) => p.type !== 'mock' && p.configured); assert.ok(connection);
     let calls = 0;
-    // One explicit planner request only. Full Auto would require 3–6 paid requests.
+    // Guard before IPC: this optional external smoke never spends on recovery.
     const bridge = { executeProvider: async (input) => {
+      if (calls >= 1) throw new Error('External smoke is limited to one request.');
       calls++; return page.evaluate((value) => window.seohoKimLoop.executeProvider(value), input);
     } };
     const parsed = await new TaskPlanner(new IpcProvider(connection, bridge)).plan('두 문장짜리 인사말 작성을 위한 2단계 계획만 만들어주세요.');
@@ -200,7 +210,7 @@ try {
         for (const options of [{ failAt: 0 }, { malformed: true }, { failAt: 1 }, { failAt: 2 }, { failAt: 3 }]) {
           const before = requests.length; prepare(ids, options);
           await start.click(); await page.locator('[data-testid="loop"][data-status="failed"]').waitFor();
-          assert.equal(requests.length, before + (options.failAt ?? 0) + 1);
+          assert.equal(requests.length, before + (options.malformed ? 2 : (options.failAt ?? 0) + 1));
           assert.equal(await page.getByTestId('final-result').count(), 0);
           if ((options.failAt ?? 0) === 0) {
             assert.equal(await page.getByTestId('step').count(), 0); assert.match(await page.getByRole('alert').innerText(), /작업 계획을 만들지 못했습니다/);
@@ -212,16 +222,71 @@ try {
         }
         await page.screenshot({ path: path.join(artifacts, `${mode}-failed.png`), fullPage: true });
       }
+      // Recovery uses the same planner through the real preload/main/HTTP path.
+      for (const recovery of ['success', 'failure', 'cancel']) {
+        const before = requests.length;
+        const repair = prepare(ids, { count: 2, recovery, hold: true });
+        await start.evaluate((button) => { button.click(); button.click(); });
+        await arrival(repair.arrived[0]); releases.shift()();
+        await arrival(repair.arrived[1]);
+        assert.match(await page.getByTestId('auto-plan').innerText(), /작업 계획을 다시 정리하고 있습니다/);
+        assert.equal(await page.getByTestId('step').count(), 0);
+        assert.equal(await page.getByTestId('final-result').count(), 0);
+        assert.equal(await page.locator('#execution-mode').isDisabled(), true);
+        await goConnections(); await goLoop();
+        await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(860, 640));
+        await page.getByTestId('auto-plan').scrollIntoViewIfNeeded();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth
+          || [...document.querySelectorAll('.card, .execution-actions button')].some((el) => el.scrollWidth > el.clientWidth + 1)), false);
+        await noSecrets(page);
+        if (ids.length === 2) await page.screenshot({ path: path.join(artifacts, `${mode}-recovery-${recovery}.png`), fullPage: true });
+        if (recovery === 'cancel') {
+          await page.getByRole('button', { name: '작업 중지', exact: true }).click();
+          await page.locator('[data-testid="loop"][data-status="cancelled"]').waitFor({ timeout: 5000 });
+          await arrival(repair.aborted); // Real server observes client HTTP abort.
+          releases.shift()(); // Late valid reply cannot revive the cancelled Loop.
+          await new Promise((resolve) => setImmediate(resolve));
+          assert.equal(await page.getByTestId('loop').getAttribute('data-status'), 'cancelled');
+          assert.equal(await page.getByRole('alert').count(), 0);
+        } else {
+          releases.shift()();
+          if (recovery === 'success') {
+            for (let index = 2; index < 4; index++) {
+              await arrival(repair.arrived[index]);
+              const step = page.getByTestId('step').nth(index - 2);
+              await step.locator('.text-running').waitFor();
+              assert.equal(await step.getAttribute('data-provider-id'), repair.sequence[index]);
+              releases.shift()();
+            }
+            await page.locator('[data-testid="loop"][data-status="completed"]').waitFor();
+            assert.equal(await page.getByTestId('final-result').innerText(), repair.outputs.at(-1));
+          } else {
+            await page.locator('[data-testid="loop"][data-status="failed"]').waitFor();
+            assert.match(await page.getByRole('alert').innerText(), /작업 계획을 만들지 못했습니다/);
+          }
+        }
+        assert.equal(requests.length - before, recovery === 'success' ? 4 : 2);
+        assert.deepEqual(requests.slice(before, before + 2).map((r) => r.id), [ids[0], ids[0]]);
+        if (recovery !== 'success') {
+          assert.equal(await page.getByTestId('step').count(), 0); assert.equal(await page.getByTestId('final-result').count(), 0);
+        }
+        await noSecrets(page);
+      }
+      const beforeFresh = requests.length; const fresh = prepare(ids, { count: 2 });
+      await start.click(); await page.locator('[data-testid="loop"][data-status="completed"]').waitFor();
+      assert.equal(requests.length - beforeFresh, 3); assert.equal(await page.getByTestId('final-result').innerText(), fresh.outputs.at(-1));
       await desktop.close(); desktop = undefined;
     }
-    assert.equal(requests.length, 23); assert.deepEqual(errors, []);
+    assert.equal(requests.length, 57); assert.deepEqual(errors, []);
     await writeFile(path.join(artifacts, `${mode}-smoke.json`), JSON.stringify({ status: 'passed', mode, externalApi: false,
       localRequests: requests, checks: ['Auto default with hidden provider controls', 'planning visible', 'dynamic 2/5-step plans',
         'real Electron IPC and two local HTTP adapters', 'OpenAI+Claude', 'OpenAI alone', 'Claude alone', 'bounded call count',
         'duplicate Start guard during planning/execution', 'exact objectives and output context', 'role/provider/time records',
         'validated final result', 'planner HTTP/parse failure', 'all three step failures stop', 'state preserved across navigation',
+        'same-provider repair success and double-invalid failure', 'recovery UI at minimum window', 'three real recovery HTTP aborts',
+        'no work after repair failure/cancel', 'late reply ignored and fresh Auto succeeds', 'first valid plan spends one planner call',
         'no background requests', 'minimum window without overlap', 'restricted preload with scoped cancellation', 'no secrets in context/UI/logs'] }, null, 2));
-    console.log(`PASS: ${mode} — two-provider and both single-provider Auto, planning/step failures (23 local HTTP requests).`);
+    console.log(`PASS: ${mode} — Auto regressions and recovery success/failure/cancel for both adapters (57 local HTTP requests; 3 recovery aborts).`);
   }
 } catch (error) {
   const page = desktop?.windows()[0];

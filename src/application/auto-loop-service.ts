@@ -52,7 +52,10 @@ export class AutoLoopService {
       onUpdate(loop);
       throwIfCancelled(options.signal);
       failure = '작업 계획을 만들지 못했습니다.';
-      const plan = await new TaskPlanner(planner).plan(request, { signal: options.signal, executionId: loop.id });
+      const plan = await new TaskPlanner(planner).plan(request, { signal: options.signal, executionId: loop.id }, () => {
+        loop = { ...loop, auto: { ...loop.auto!, phase: 'recovering' } };
+        onUpdate(loop);
+      });
       throwIfCancelled(options.signal);
       failure = '작업을 맡을 AI를 배정하지 못했습니다.';
       const assigned = assignAutoProviders(plan, pool);

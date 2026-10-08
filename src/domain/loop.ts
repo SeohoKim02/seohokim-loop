@@ -40,7 +40,7 @@ export interface Loop {
   readonly userRequest: string;
   readonly mode: LoopMode;
   readonly collaboration?: CollaborationConfiguration;
-  readonly auto?: { readonly phase: 'planning' | 'executing'; readonly title?: string;
+  readonly auto?: { readonly phase: 'planning' | 'recovering' | 'executing'; readonly title?: string;
     readonly planner?: { readonly id: string; readonly displayName: string } };
   readonly status: LoopStatus;
   readonly createdAt: string;

@@ -19,10 +19,12 @@ const formatTime = (iso: string): string => new Date(iso).toLocaleTimeString('ko
 export function LoopProgress({ loop }: { loop: Loop }) {
   const completed = loop.steps.filter((step) => step.status === 'completed').length;
   const activeStep = loop.steps.find((step) => step.status === 'running');
+  const planning = !!loop.auto && loop.auto.phase !== 'executing';
+  const planningMessage = loop.auto?.phase === 'recovering' ? '작업 계획을 다시 정리하고 있습니다.' : '작업 계획 준비';
   const announcement = loop.status === 'completed' ? 'Loop 완료. 최종 결과가 준비되었습니다.'
     : loop.status === 'cancelled' ? '작업이 중지되었습니다.'
     : loop.status === 'failed' ? 'Loop 실패. 오류 내용을 확인해주세요.'
-      : loop.auto?.phase === 'planning' ? '작업 계획 준비' : activeStep ? `${activeStep.title} 진행 중` : 'Loop를 준비하고 있습니다.';
+      : planning ? planningMessage : activeStep ? `${activeStep.title} 진행 중` : 'Loop를 준비하고 있습니다.';
 
   return (
     <div className="work-grid">
@@ -36,15 +38,15 @@ export function LoopProgress({ loop }: { loop: Loop }) {
         </div>
         <p className="request-preview" data-testid="loop-request">{loop.userRequest}</p>
         {loop.auto && <p className="provider-name" data-testid="auto-plan">
-          {loop.auto.phase === 'planning' ? loop.status !== 'running' ? '작업 계획 중단' : '작업 계획 준비' : loop.auto.title}
+          {planning ? loop.status !== 'running' ? '작업 계획 중단' : planningMessage : loop.auto.title}
           {loop.auto.planner && ` · 계획 AI: ${loop.auto.planner.displayName}`}
         </p>}
         <div className="progress-meta">
           <span>{loop.startedAt ? `${formatTime(loop.startedAt)} 시작` : '시작 준비 중'}</span>
-          <span>{loop.auto?.phase === 'planning' ? loop.status === 'running' ? '단계 구성 중' : '실행된 단계 없음' : `${completed} / ${loop.steps.length} 단계 완료`}</span>
+          <span>{planning ? loop.status === 'running' ? '단계 구성 중' : '실행된 단계 없음' : `${completed} / ${loop.steps.length} 단계 완료`}</span>
         </div>
         <progress aria-label="Loop 진행률" max={loop.steps.length || 1}
-          value={loop.auto?.phase === 'planning' && loop.status === 'running' ? undefined : completed} />
+          value={planning && loop.status === 'running' ? undefined : completed} />
         <p className="sr-only" role="status">{announcement}</p>
         <ol className="step-list" aria-label="작업 단계">
           {loop.steps.map((step, index) => (

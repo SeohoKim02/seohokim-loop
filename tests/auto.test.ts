@@ -171,7 +171,7 @@ for (const options of [{ failAt: 0 }, { planOutput: secrets[0] }, { planOutput: 
   test(`planner failure stops before steps: ${Object.keys(options)[0]} ${options.failAt ?? options.planOutput?.length}`, async () => {
     const { service, calls, replies } = integration(['openai-compatible'], options);
     const result = await service.run(userRequest);
-    assert.equal(result.status, 'failed'); assert.equal(result.steps.length, 0); assert.equal(calls.length, 1);
+    assert.equal(result.status, 'failed'); assert.equal(result.steps.length, 0); assert.equal(calls.length, options.failAt === 0 ? 1 : 2);
     assert.equal(result.error, '작업 계획을 만들지 못했습니다.'); safe(result); safe(replies);
   });
 }
