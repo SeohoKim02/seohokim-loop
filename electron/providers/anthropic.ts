@@ -1,4 +1,5 @@
-import type { AIProvider, ProviderRequest, ProviderResponse } from '../../src/providers/ai-provider.ts';
+import type { AIProvider, ProviderExecutionOptions, ProviderRequest, ProviderResponse } from '../../src/providers/ai-provider.ts';
+import { abortCode, throwIfCancelled } from '../../src/providers/cancellation.ts';
 import { ProviderError } from '../../src/providers/provider-error.ts';
 import type { ProviderErrorCode } from '../../src/providers/provider-error.ts';
 
@@ -29,20 +30,22 @@ export class AnthropicProvider implements AIProvider {
     catch (cause) { return cause instanceof ProviderError ? cause.code : 'CONFIG_MISSING'; }
   }
 
-  async execute(request: ProviderRequest): Promise<ProviderResponse> {
+  async execute(request: ProviderRequest, options?: ProviderExecutionOptions): Promise<ProviderResponse> {
     return this.message([
       request.userRequest, `현재 작업: ${request.stepTitle}`,
       ...(request.objective ? [`작업 목표: ${request.objective}`] : []),
       ...(request.previousOutputs.length ? [`이전 결과:\n${request.previousOutputs.join('\n\n')}`] : []),
       request.isFinalStep ? '요청에 대한 최종 결과를 작성해주세요.' : '현재 작업의 결과를 작성해주세요.',
-    ].join('\n\n'));
+    ].join('\n\n'), false, options?.signal);
   }
 
   async testConnection(): Promise<void> { await this.message('Reply with OK.', true); }
 
-  private async message(content: string, check = false): Promise<ProviderResponse> {
+  private async message(content: string, check = false, userSignal?: AbortSignal): Promise<ProviderResponse> {
+    throwIfCancelled(userSignal);
     const { model, apiKey } = this.settings();
-    const signal = AbortSignal.timeout(check ? 15_000 : 60_000);
+    const timeout = AbortSignal.timeout(check ? 15_000 : 60_000);
+    const signal = userSignal ? AbortSignal.any([userSignal, timeout]) : timeout;
     let response: Response;
     try {
       response = await this.#fetch('https://api.anthropic.com/v1/messages', {
@@ -50,7 +53,8 @@ export class AnthropicProvider implements AIProvider {
         headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
         body: JSON.stringify({ model, max_tokens: check ? 16 : 2048, stream: false, messages: [{ role: 'user', content }] }),
       });
-    } catch { throw new ProviderError(signal.aborted ? 'TIMEOUT' : 'NETWORK_ERROR'); }
+    } catch { throw new ProviderError(signal.aborted ? abortCode(signal, userSignal) : 'NETWORK_ERROR'); }
+    if (signal.aborted) throw new ProviderError(abortCode(signal, userSignal));
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
       throw new ProviderError('HTTP_ERROR', response.status);
@@ -58,8 +62,9 @@ export class AnthropicProvider implements AIProvider {
     let body: unknown;
     try { body = await response.json(); }
     catch (cause) {
-      throw new ProviderError(signal.aborted ? 'TIMEOUT' : cause instanceof SyntaxError ? 'RESPONSE_PARSE_ERROR' : 'NETWORK_ERROR');
+      throw new ProviderError(signal.aborted ? abortCode(signal, userSignal) : cause instanceof SyntaxError ? 'RESPONSE_PARSE_ERROR' : 'NETWORK_ERROR');
     }
+    if (signal.aborted) throw new ProviderError(abortCode(signal, userSignal));
     if (!body || typeof body !== 'object' || !('type' in body) || body.type !== 'message'
       || !('role' in body) || body.role !== 'assistant' || !('content' in body) || !Array.isArray(body.content)) {
       throw new ProviderError('RESPONSE_PARSE_ERROR');

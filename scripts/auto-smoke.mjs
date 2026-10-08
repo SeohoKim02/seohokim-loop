@@ -107,7 +107,7 @@ async function launch(ids, bases) {
   assert.equal(preferences.contextIsolation, true); assert.equal(preferences.nodeIntegration, false); assert.equal(preferences.sandbox, true);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined'); assert.equal(await page.evaluate(() => typeof window.process), 'undefined');
   assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()),
-    ['executeProvider', 'getConfiguration', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'testConnection']);
+    ['cancelExecution', 'executeProvider', 'getConfiguration', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'testConnection']);
   assert.equal(await page.locator('#execution-mode').inputValue(), 'auto');
   assert.equal(await page.locator('#provider, #reviewer').count(), 0);
   await page.getByRole('textbox', { name: '새 작업' }).fill(requestText);
@@ -220,7 +220,7 @@ try {
         'real Electron IPC and two local HTTP adapters', 'OpenAI+Claude', 'OpenAI alone', 'Claude alone', 'bounded call count',
         'duplicate Start guard during planning/execution', 'exact objectives and output context', 'role/provider/time records',
         'validated final result', 'planner HTTP/parse failure', 'all three step failures stop', 'state preserved across navigation',
-        'no background requests', 'minimum window without overlap', 'unchanged secure preload surface', 'no secrets in context/UI/logs'] }, null, 2));
+        'no background requests', 'minimum window without overlap', 'restricted preload with scoped cancellation', 'no secrets in context/UI/logs'] }, null, 2));
     console.log(`PASS: ${mode} — two-provider and both single-provider Auto, planning/step failures (23 local HTTP requests).`);
   }
 } catch (error) {

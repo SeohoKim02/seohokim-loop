@@ -1,9 +1,10 @@
-import { createLoop, normalizeRequest } from '../domain/loop.ts';
+import { cancelLoop, createLoop, normalizeRequest } from '../domain/loop.ts';
 import type { CollaborationConfiguration, Loop, LoopMode, LoopStep, PlannedStep } from '../domain/loop.ts';
 import type { AIProvider } from '../providers/ai-provider.ts';
 import type { ProviderRequest } from '../providers/ai-provider.ts';
 import type { ProviderRegistry } from '../providers/provider-registry.ts';
 import { toProviderFailure } from '../providers/provider-error.ts';
+import { isCancellation, throwIfCancelled } from '../providers/cancellation.ts';
 
 export interface LoopPlanner {
   plan(userRequest: string): readonly PlannedStep[];
@@ -38,7 +39,7 @@ export class LoopService {
     return createLoop(request, this.planner.plan(request), (id) => this.provider(id), { mode, collaboration: this.planner.collaboration });
   }
 
-  async run(initial: Loop, onUpdate: LoopObserver = () => {}): Promise<Loop> {
+  async run(initial: Loop, onUpdate: LoopObserver = () => {}, options: { signal?: AbortSignal } = {}): Promise<Loop> {
     if (this.active) throw new Error('현재 작업이 끝난 뒤 새 Loop를 시작해주세요.');
     if (initial.status !== 'pending' || initial.steps.length === 0
       || initial.steps.some((step) => step.status !== 'pending')) {
@@ -65,26 +66,34 @@ export class LoopService {
     const updateStep = (id: string, changes: Partial<LoopStep>): void => {
       loop = { ...loop, steps: loop.steps.map((step) => step.id === id ? { ...step, ...changes } : step) };
     };
+    const cancelled = (): Loop => { loop = cancelLoop(loop); onUpdate(loop); return loop; };
 
     try {
       onUpdate(loop);
       for (const [index, step] of initial.steps.entries()) {
+        if (options.signal?.aborted) return cancelled();
         updateStep(step.id, { status: 'running', startedAt: new Date().toISOString() });
         onUpdate(loop);
 
         let output: string;
         try {
+          throwIfCancelled(options.signal);
           const request: ProviderRequest = {
             userRequest: loop.userRequest,
             stepTitle: step.title,
             previousOutputs: [...previousOutputs],
             isFinalStep: step.isFinal ?? index === initial.steps.length - 1,
           };
-          const response = await providers[index]!.execute(this.planner.buildRequest?.(request, index) ?? request);
+          const executionRequest = this.planner.buildRequest?.(request, index) ?? request;
+          throwIfCancelled(options.signal);
+          const response = await providers[index]!.execute(executionRequest,
+            { signal: options.signal, executionId: loop.id });
+          throwIfCancelled(options.signal);
           output = response.output;
           this.planner.validateOutput?.(output);
           if (!output.trim()) throw new Error('AI가 비어 있는 결과를 반환했습니다.');
         } catch (cause: unknown) {
+          if (isCancellation(cause, options.signal)) return cancelled();
           const error = initial.collaboration || initial.auto
             ? `${step.assignedProvider.displayName} ${step.title} 단계에서 작업을 완료하지 못했습니다. ${toProviderFailure(cause).message}`
             : cause instanceof Error ? cause.message : '작업 중 알 수 없는 오류가 발생했습니다.';
@@ -99,6 +108,8 @@ export class LoopService {
         updateStep(step.id, { status: 'completed', completedAt: new Date().toISOString(), output });
         onUpdate(loop);
       }
+
+      if (options.signal?.aborted) return cancelled();
 
       loop = {
         ...loop,

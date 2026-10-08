@@ -9,6 +9,7 @@ const statusLabels: Record<LoopStatus, string> = {
   running: '진행 중',
   completed: '완료',
   failed: '실패',
+  cancelled: '중지됨',
 };
 
 const formatTime = (iso: string): string => new Date(iso).toLocaleTimeString('ko-KR', {
@@ -19,6 +20,7 @@ export function LoopProgress({ loop }: { loop: Loop }) {
   const completed = loop.steps.filter((step) => step.status === 'completed').length;
   const activeStep = loop.steps.find((step) => step.status === 'running');
   const announcement = loop.status === 'completed' ? 'Loop 완료. 최종 결과가 준비되었습니다.'
+    : loop.status === 'cancelled' ? '작업이 중지되었습니다.'
     : loop.status === 'failed' ? 'Loop 실패. 오류 내용을 확인해주세요.'
       : loop.auto?.phase === 'planning' ? '작업 계획 준비' : activeStep ? `${activeStep.title} 진행 중` : 'Loop를 준비하고 있습니다.';
 
@@ -34,12 +36,12 @@ export function LoopProgress({ loop }: { loop: Loop }) {
         </div>
         <p className="request-preview" data-testid="loop-request">{loop.userRequest}</p>
         {loop.auto && <p className="provider-name" data-testid="auto-plan">
-          {loop.auto.phase === 'planning' ? loop.status === 'failed' ? '작업 계획 중단' : '작업 계획 준비' : loop.auto.title}
+          {loop.auto.phase === 'planning' ? loop.status !== 'running' ? '작업 계획 중단' : '작업 계획 준비' : loop.auto.title}
           {loop.auto.planner && ` · 계획 AI: ${loop.auto.planner.displayName}`}
         </p>}
         <div className="progress-meta">
           <span>{loop.startedAt ? `${formatTime(loop.startedAt)} 시작` : '시작 준비 중'}</span>
-          <span>{loop.auto?.phase === 'planning' ? '단계 구성 중' : `${completed} / ${loop.steps.length} 단계 완료`}</span>
+          <span>{loop.auto?.phase === 'planning' ? loop.status === 'running' ? '단계 구성 중' : '실행된 단계 없음' : `${completed} / ${loop.steps.length} 단계 완료`}</span>
         </div>
         <progress aria-label="Loop 진행률" max={loop.steps.length || 1}
           value={loop.auto?.phase === 'planning' && loop.status === 'running' ? undefined : completed} />
@@ -49,12 +51,12 @@ export function LoopProgress({ loop }: { loop: Loop }) {
             <li className={`step step-${step.status}`} key={step.id} data-testid="step" data-status={step.status}
               data-provider-id={step.assignedProvider.id} data-role={step.role}>
               <span className="step-number" aria-hidden="true">
-                {step.status === 'completed' ? '✓' : step.status === 'failed' ? '!' : index + 1}
+                {step.status === 'completed' ? '✓' : step.status === 'failed' ? '!' : step.status === 'cancelled' ? '−' : index + 1}
               </span>
               <div className="step-content">
                 <div className="step-heading">
                   <h3>{step.title}</h3>
-                  <span className={`step-state text-${step.status}`}>{statusLabels[step.status]}</span>
+                  <span className={`step-state text-${step.status}`}>{loop.status === 'cancelled' && step.status === 'pending' ? '실행되지 않음' : statusLabels[step.status]}</span>
                 </div>
                 <p className="provider-name">{step.role && `${roleLabels[step.role]} · `}{step.assignedProvider.displayName}</p>
                 {step.role && step.startedAt && <p className="step-time">{formatTime(step.startedAt)} 시작{step.completedAt && ` · ${formatTime(step.completedAt)} 종료`}</p>}
@@ -72,6 +74,7 @@ export function LoopProgress({ loop }: { loop: Loop }) {
         {loop.status === 'failed' && (
           <p className="error-message" role="alert">작업을 완료하지 못했습니다. {loop.error} 입력 내용을 확인하고 새 Loop를 시작해주세요.</p>
         )}
+        {loop.status === 'cancelled' && <p className="cancellation-message">작업이 중지되었습니다. 완료된 결과는 단계 기록에서 확인할 수 있습니다.</p>}
       </section>
 
       <section className="card result-card" aria-labelledby="result-title">
@@ -92,8 +95,8 @@ export function LoopProgress({ loop }: { loop: Loop }) {
         ) : (
           <div className="result-placeholder">
             <span className="result-placeholder-icon" aria-hidden="true">{loop.status === 'failed' ? '!' : '…'}</span>
-            <h3>{loop.status === 'failed' ? '결과를 만들지 못했습니다' : '결과가 모이는 곳'}</h3>
-            <p>{loop.status === 'failed' ? '작업 진행 카드에서 실패한 단계를 확인할 수 있습니다.' : '모든 단계가 끝나면 이곳에서\n최종 결과를 확인할 수 있습니다.'}</p>
+            <h3>{loop.status === 'cancelled' ? '작업이 중지되었습니다' : loop.status === 'failed' ? '결과를 만들지 못했습니다' : '결과가 모이는 곳'}</h3>
+            <p>{loop.status === 'cancelled' ? '완성된 최종 결과는 없습니다. 새 Loop를 시작할 수 있습니다.' : loop.status === 'failed' ? '작업 진행 카드에서 실패한 단계를 확인할 수 있습니다.' : '모든 단계가 끝나면 이곳에서\n최종 결과를 확인할 수 있습니다.'}</p>
           </div>
         )}
       </section>

@@ -1,5 +1,5 @@
 export type LoopMode = 'auto' | 'manual';
-export type LoopStatus = 'pending' | 'running' | 'completed' | 'failed';
+export type LoopStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
 export type StepStatus = LoopStatus;
 export type CollaborationRole = 'primary' | 'reviewer';
 export type AutoRole = 'analyze' | 'write' | 'review' | 'improve' | 'deliver';
@@ -55,6 +55,18 @@ export function normalizeRequest(userRequest: string): string {
   const trimmed = userRequest.trim();
   if (!trimmed) throw new Error('작업 내용을 입력해주세요.');
   return trimmed;
+}
+
+export function isTerminalLoop(loop: Loop): boolean {
+  return loop.status === 'completed' || loop.status === 'failed' || loop.status === 'cancelled';
+}
+
+export function cancelLoop(loop: Loop): Loop {
+  if (isTerminalLoop(loop)) return loop;
+  const completedAt = new Date().toISOString();
+  return { ...loop, status: 'cancelled', completedAt, finalResult: undefined, error: undefined,
+    steps: loop.steps.map((step) => step.status === 'running'
+      ? { ...step, status: 'cancelled', completedAt } : step) };
 }
 
 export function createLoop(

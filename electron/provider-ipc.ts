@@ -16,6 +16,7 @@ export function registerProviderIpc(
   const forbidden = () => ({ ok: false, error: toProviderFailure(new ProviderError('IPC_FORBIDDEN')) });
   ipc.handle('seohokim-loop:providers:list', (event) => trusted(event) ? gateway.listProviders() : forbidden());
   ipc.handle('seohokim-loop:providers:execute', (event, input) => trusted(event) ? gateway.executeProvider(input) : forbidden());
+  ipc.handle('seohokim-loop:execution:cancel', (event, executionId) => trusted(event) ? gateway.cancelExecution(executionId) : forbidden());
   ipc.handle('seohokim-loop:providers:test-connection', (event, providerId) => trusted(event)
     ? gateway.testConnection(providerId) : connectionCheckFailure(new ProviderError('IPC_FORBIDDEN')));
   ipc.handle('seohokim-loop:connections:get', (event, providerId) => trusted(event) ? gateway.getConfiguration(providerId) : forbidden());
@@ -24,6 +25,7 @@ export function registerProviderIpc(
   return () => {
     ipc.removeHandler('seohokim-loop:providers:list');
     ipc.removeHandler('seohokim-loop:providers:execute');
+    ipc.removeHandler('seohokim-loop:execution:cancel');
     ipc.removeHandler('seohokim-loop:providers:test-connection');
     ipc.removeHandler('seohokim-loop:connections:get');
     ipc.removeHandler('seohokim-loop:connections:save');

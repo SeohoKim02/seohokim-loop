@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LoopService } from '../application/loop-service.ts';
 import { MockPlanner } from '../application/mock-planner.ts';
 import { DraftReviewImprove } from '../application/draft-review-improve.ts';
@@ -8,6 +8,7 @@ import { IpcProvider } from '../providers/ipc-provider.ts';
 import { ProviderError } from '../providers/provider-error.ts';
 import type { ProviderConnection } from '../providers/provider-registry.ts';
 import type { Loop } from '../domain/loop.ts';
+import { isTerminalLoop } from '../domain/loop.ts';
 
 export function useLoop(providers: readonly ProviderConnection[]) {
   const [providerId, setProviderId] = useState('mock');
@@ -16,11 +17,27 @@ export function useLoop(providers: readonly ProviderConnection[]) {
   const [loop, setLoop] = useState<Loop>();
   const [error, setError] = useState<string>();
   const [isRunning, setIsRunning] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const controller = useRef<AbortController | undefined>(undefined);
+  const currentLoop = useRef<Loop | undefined>(undefined);
   const busy = useRef(false);
+  useEffect(() => () => controller.current?.abort(), []);
+
+  function update(loop: Loop): void { currentLoop.current = loop; setLoop(loop); }
+
+  function cancel(): void {
+    if (!busy.current || !controller.current || controller.current.signal.aborted
+      || (currentLoop.current && isTerminalLoop(currentLoop.current))) return;
+    setIsCancelling(true);
+    controller.current.abort();
+  }
 
   async function start(userRequest: string): Promise<void> {
     if (busy.current) return;
     busy.current = true;
+    const execution = new AbortController();
+    controller.current = execution;
+    setIsCancelling(false);
     setError(undefined);
     try {
       if (!window.seohoKimLoop) throw new ProviderError('IPC_UNAVAILABLE');
@@ -29,7 +46,7 @@ export function useLoop(providers: readonly ProviderConnection[]) {
       for (const summary of providers) registry.register(new IpcProvider(summary, window.seohoKimLoop), summary);
       if (executionMode === 'auto') {
         setIsRunning(true);
-        await new AutoLoopService(registry).run(userRequest, setLoop);
+        await new AutoLoopService(registry).run(userRequest, update, { signal: execution.signal });
         return;
       }
       const connection = providers.find((provider) => provider.id === providerId);
@@ -39,16 +56,18 @@ export function useLoop(providers: readonly ProviderConnection[]) {
         ? new LoopService(new DraftReviewImprove(providerId, reviewerId), registry)
         : new LoopService(new MockPlanner(connection.type === 'mock' ? 'demo' : 'single-work'), registry.get(providerId));
       const created = service.create(userRequest, 'manual');
-      setLoop(created);
+      update(created);
       setIsRunning(true);
-      await service.run(created, setLoop);
+      await service.run(created, update, { signal: execution.signal });
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : 'Loop를 시작하지 못했습니다. 다시 시도해주세요.');
     } finally {
       busy.current = false;
+      controller.current = undefined;
+      setIsCancelling(false);
       setIsRunning(false);
     }
   }
 
-  return { loop, error, isRunning, start, providerId, setProviderId, reviewerId, setReviewerId, executionMode, setExecutionMode };
+  return { loop, error, isRunning, isCancelling, start, cancel, providerId, setProviderId, reviewerId, setReviewerId, executionMode, setExecutionMode };
 }

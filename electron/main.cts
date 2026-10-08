@@ -43,8 +43,15 @@ async function createWindow(): Promise<void> {
     },
   });
 
-  const removeProviderIpc = registerProviderIpc(ipcMain, window.webContents, rendererUrl, createProviderGateway(runtime.registry, runtime));
-  window.once('closed', removeProviderIpc);
+  const gateway = createProviderGateway(runtime.registry, runtime);
+  const removeProviderIpc = registerProviderIpc(ipcMain, window.webContents, rendererUrl, gateway);
+  const disposeExecution = () => gateway.dispose();
+  app.once('before-quit', disposeExecution);
+  window.once('closed', () => {
+    gateway.dispose();
+    removeProviderIpc();
+    app.removeListener('before-quit', disposeExecution);
+  });
 
   Menu.setApplicationMenu(null);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -54,6 +61,7 @@ async function createWindow(): Promise<void> {
   });
   window.webContents.session.setPermissionCheckHandler(() => false);
   window.webContents.on('render-process-gone', (_event, details) => {
+    gateway.dispose();
     console.error('[desktop] Renderer stopped:', details.reason);
   });
   window.webContents.on('did-fail-load', (_event, code, description) => {

@@ -5,6 +5,7 @@ import { ProviderError, toProviderFailure } from '../src/providers/provider-erro
 import { connectionCheckFailure } from '../src/providers/connection-check.ts';
 import type { ProviderRuntime } from './provider-runtime.ts';
 import type { ConnectionConfiguration } from '../src/providers/connection-configuration.ts';
+import { abortable, throwIfCancelled } from '../src/providers/cancellation.ts';
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -19,7 +20,8 @@ function text(value: unknown, limit: number): value is string {
 }
 
 export function validateExecution(value: unknown): ProviderExecution {
-  if (!record(value) || !exactKeys(value, ['providerId', 'request']) || !text(value.providerId, 100)
+  if (!record(value) || !exactKeys(value, ['providerId', 'request', ...(Object.hasOwn(value, 'executionId') ? ['executionId'] : [])])
+    || (Object.hasOwn(value, 'executionId') && !validExecutionId(value.executionId)) || !text(value.providerId, 100)
     || !record(value.request)) throw new ProviderError('INVALID_REQUEST');
   const request = value.request;
   if (!exactKeys(request, ['userRequest', 'stepTitle', 'previousOutputs', 'isFinalStep', ...(Object.hasOwn(request, 'objective') ? ['objective'] : [])])
@@ -31,6 +33,7 @@ export function validateExecution(value: unknown): ProviderExecution {
     || request.previousOutputs.join('').length > 200_000) throw new ProviderError('INVALID_REQUEST');
   return {
     providerId: value.providerId,
+    ...(Object.hasOwn(value, 'executionId') ? { executionId: value.executionId as string } : {}),
     request: {
       userRequest: request.userRequest, stepTitle: request.stepTitle,
       previousOutputs: [...request.previousOutputs] as ProviderRequest['previousOutputs'],
@@ -40,9 +43,17 @@ export function validateExecution(value: unknown): ProviderExecution {
   };
 }
 
+function validExecutionId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+export interface ProviderGateway extends ProviderBridge { dispose(): void }
+
 // Transport-independent handler so hostile payloads and error sanitization are testable.
-export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick<ProviderRuntime, 'getConfiguration' | 'saveConfiguration' | 'removeConfiguration'>): ProviderBridge {
+export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick<ProviderRuntime, 'getConfiguration' | 'saveConfiguration' | 'removeConfiguration'>): ProviderGateway {
   let busy = false;
+  let active: { id?: string; controller: AbortController } | undefined;
+  let disposed = false;
   let configuring = false;
   // Health checks never acquire or change the Loop execution lock.
   const checking = new Set<string>();
@@ -58,6 +69,17 @@ export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick
     return runtime;
   }
   return {
+    dispose() {
+      disposed = true;
+      active?.controller.abort();
+      active = undefined;
+    },
+    async cancelExecution(executionId: unknown) {
+      if (!validExecutionId(executionId)) return { ok: false, error: toProviderFailure(new ProviderError('INVALID_REQUEST')) };
+      if (!active || active.id !== executionId) return { ok: true, value: { cancelled: false } };
+      active.controller.abort();
+      return { ok: true, value: { cancelled: true } };
+    },
     async getConfiguration(providerId) {
       try { return { ok: true, value: configurationRuntime().getConfiguration(providerId) }; }
       catch (cause) { return { ok: false, error: toProviderFailure(cause) }; }
@@ -89,18 +111,22 @@ export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick
     async executeProvider(value: unknown): Promise<ProviderReply<ProviderResponse>> {
       let acquired = false;
       try {
-        const { providerId, request } = validateExecution(value);
+        const { providerId, request, executionId } = validateExecution(value);
+        if (disposed) throw new ProviderError('IPC_UNAVAILABLE');
         if (busy || configuring) throw new ProviderError('BUSY');
         const provider = registry.get(providerId);
         busy = true;
         acquired = true;
-        const response = await provider.execute(request);
+        const controller = new AbortController();
+        active = { id: executionId, controller };
+        const response = await abortable(() => provider.execute(request, { signal: controller.signal }), controller.signal);
+        throwIfCancelled(controller.signal);
         if (!response || !text(response.output, 200_000)) throw new ProviderError('EXECUTION_FAILED');
         return { ok: true, value: { output: response.output } };
       } catch (cause) {
         return { ok: false, error: toProviderFailure(cause) };
       } finally {
-        if (acquired) busy = false;
+        if (acquired) { busy = false; active = undefined; }
       }
     },
   };

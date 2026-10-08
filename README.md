@@ -15,6 +15,20 @@
 
 현재 화면에는 마지막 Loop 하나만 보관하며 앱을 닫거나 창을 다시 로드하면 사라집니다. Connections의 새로고침은 작업을 유지합니다. 자동 실행은 `auto`, 단일 AI와 직접 협업은 `manual`로 기록합니다.
 
+## Loop 중지 v0.1
+
+**Auto / 단일 AI / 직접 협업** 실행 중에는 Start Loop 옆에 **작업 중지**가 표시됩니다. Auto의 계획 준비 중에도 중지할 수 있습니다. 클릭 직후 중지 버튼을 비활성화하고 정리되는 동안 **중지 중…**을 표시합니다. Connections로 이동했다 돌아와도 실행과 중지 상태를 유지하며 중지 후 새 Loop를 시작할 수 있습니다.
+
+사용자 중지는 일반 실패와 다른 **`cancelled` / 중지됨** 상태입니다. 진행 중이던 Step만 cancelled로 바꾸고, 완료된 단계의 output은 보존합니다. 이후 단계는 pending으로 남겨 화면에서 **실행되지 않음**으로 표시하며 추가 AI 요청을 시작하지 않습니다. 취소된 Loop에는 완성된 Final Result가 없습니다. 재시도·자동 재실행·pause/resume·취소된 Loop 재개는 지원하지 않습니다.
+
+취소 경로는 `작업 중지 → 실행별 AbortSignal → IpcProvider → cancelExecution(Loop ID) → main gateway의 해당 AbortController → Provider fetch abort`입니다. 기존 Loop UUID를 계획부터 최종 단계까지 재사용하며 별도 job/queue 체계를 만들지 않았습니다. `AIProvider.execute(request, { signal?, executionId? })`의 실행 메타데이터는 모델 prompt에 포함하지 않습니다. signal/controller 자체를 IPC로 직렬화하지 않고 실행 ID만 전송합니다. 기존 직접 호출과의 호환을 위해 실행 payload의 ID는 선택적이지만 앱의 모든 Loop 요청에는 ID가 붙습니다.
+
+main은 한 번에 하나인 진행 중 실행의 ID·AbortController만 보관합니다. 성공·실패·취소의 `finally`에서 참조와 실행 잠금을 정리하며, 창 닫기·앱 종료·renderer 종료 시 진행 중 작업을 abort합니다. 취소 IPC는 정확한 UUID 문자열과 기존 window/main-frame/URL 검증을 통과해야 합니다. 존재하지 않거나 끝난 ID는 no-op, 중복 취소는 안전하게 처리합니다. `Test Connection`은 별도 요청이며 Loop 중지로 취소되지 않습니다. 설정 저장·삭제도 취소 대상이 아닙니다.
+
+OpenAI-compatible과 Claude 모두 사용자 signal과 기존 timeout signal을 합쳐 실제 `fetch`에 전달합니다. 응답 헤더 대기뿐 아니라 본문 읽기도 중단할 수 있습니다. Mock은 대기 타이머를 지우고 종료합니다. 사용자 취소는 `CANCELLED`, timeout은 `TIMEOUT`으로 구분하며 기존 작업 **60초**, 연결 확인 **15초** 제한은 유지합니다. timeout·네트워크·Provider 오류는 계속 failed입니다. HTTP 연결 중단이 원격 서버의 계산이나 이미 발생한 사용 요금까지 취소함을 보장하지는 않습니다.
+
+상태 경합은 **terminal 상태를 확정하기 전에 취소 신호가 관찰되면 cancelled, 이미 completed/failed/cancelled로 확정했으면 변경하지 않음**으로 처리합니다. 계획 전후, 각 Step 호출 전후와 최종 결과 확정 전에 신호를 확인합니다. 취소 요청 이후 도착한 응답은 완료나 다음 호출로 이어지지 않습니다. IPC 실행 정리까지 기다린 뒤 새 실행을 허용하며, 취소 신호 listener도 성공·실패·취소 시 제거합니다.
+
 ## Auto Mode v0.1
 
 **자동**에서는 Provider·역할·Workflow 선택 없이 텍스트 요청만 입력합니다. **Start Loop**를 누르면 `AutoLoopService → TaskPlanner → plan 검증 → Auto Router → 기존 LoopService` 순서로 실행합니다. 계획 준비 중에는 계획 AI를, 검증 후에는 요청에 맞게 생성된 단계·역할·담당 AI·상태·시각·결과를 표시합니다. 계획의 raw JSON은 화면에 표시하지 않습니다. 계획 중과 실행 중 모두 중복 시작과 연결 설정 변경을 막으며 화면을 전환해도 상태를 유지합니다.
@@ -44,7 +58,7 @@ Auto 한 번은 **계획 1회 + 작업 2~5회, 총 3~6회 API 요청**이며 요
 
 검토·개선은 정확히 **1회**, 두 실제 AI를 쓰면 **총 3회 API 요청**입니다. 화면 진입·AI 선택·새로고침으로 자동 실행하지 않습니다. Mock이 맡은 단계는 외부 요청을 보내지 않습니다. 병렬 실행·자동 retry·fallback·반복 검토는 없습니다. 각 단계의 역할, 담당 AI, 상태, 시작/종료 시각을 표시하며 초안·검토 의견·개선본을 접어서 확인할 수 있습니다. 실패하면 해당 AI와 단계를 안내하고 이후 호출을 멈춥니다. 실패한 Loop에는 최종 결과를 표시하지 않습니다.
 
-실행 서비스는 기존 순차 엔진을 재사용합니다. strategy는 단계·역할 배정과 provider-neutral 요청만 구성하며 회사별 API 형식은 알지 않습니다. WORK→REVIEW→IMPROVE는 이 strategy의 계획이며 모든 Loop의 고정 단계가 아닙니다. 다른 계획도 같은 엔진으로 실행할 수 있습니다. Provider 간에는 원래 요청과 필요한 단계 output만 전달하며 credential·설정·로그·전체 앱 상태를 넣지 않습니다. 기존 여섯 IPC와 main의 HTTP·암호화 경계는 그대로 유지합니다.
+실행 서비스는 기존 순차 엔진을 재사용합니다. strategy는 단계·역할 배정과 provider-neutral 요청만 구성하며 회사별 API 형식은 알지 않습니다. WORK→REVIEW→IMPROVE는 이 strategy의 계획이며 모든 Loop의 고정 단계가 아닙니다. 다른 계획도 같은 엔진으로 실행할 수 있습니다. Provider 간에는 원래 요청과 필요한 단계 output만 전달하며 credential·설정·로그·전체 앱 상태를 넣지 않습니다. 기존 실행·설정 IPC와 main의 HTTP·암호화 경계는 그대로 유지합니다.
 
 ## AI 연결 화면
 
@@ -151,15 +165,17 @@ npm.cmd run test:settings
 npm.cmd run test:anthropic
 npm.cmd run test:collaboration
 npm.cmd run test:auto
+npm.cmd run test:cancellation
 ```
 
 개발 모드의 동일한 흐름도 검사하려면, 빌드 후 실행 중인 개발 서버를 닫고 `node scripts/smoke.mjs --dev`, `node scripts/provider-smoke.mjs --dev`, `node scripts/settings-smoke.mjs --dev`, `node scripts/anthropic-smoke.mjs --dev`, `node scripts/collaboration-smoke.mjs --dev`를 각각 실행합니다.
 
 - `test`: Node 기본 테스트 러너로 빈 요청, 초기 상태, 계획 생성·교체, 순차 상태 전이, 완료 결과, Provider 실패, 중복 실행 방지를 검증합니다. 지연 함수를 주입하므로 실제 타이머를 기다리지 않습니다.
 - `test:desktop`: 빌드 후 `playwright-core`로 **실제 Electron 창**을 열고 입력 → 시작 → 단계 진행 → 완료를 확인합니다. 빈 입력, 새 Loop, 최소 창 크기·긴 텍스트, 렌더러 오류와 Connections 이동·새로고침·조회 실패 복구도 검사합니다. 별도 브라우저 다운로드나 E2E 프레임워크 설정은 필요 없습니다. GUI 사용 가능한 Windows 세션이 필요합니다.
-- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 107개를 유지하고 Auto 계획·검증·라우팅·조합·context 제한·실패·중복·보안 검증 43개를 추가해 총 150개를 검증합니다. 저장 단위 테스트는 주입된 테스트 암호화 구현과 임시 폴더를 사용하며 OS 키 저장소나 실제 credential에 의존하지 않습니다.
+- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 150개를 유지하고 취소 상태·세 모드의 모든 취소 위치·실제 signal 전달·timeout 구분·ID 검증·경합·정리·연결 확인 분리 테스트 31개를 추가해 총 181개를 검증합니다. 저장 단위 테스트는 주입된 테스트 암호화 구현과 임시 폴더를 사용하며 OS 키 저장소나 실제 credential에 의존하지 않습니다.
 - `test:provider`: 실제 Electron과 임시 loopback HTTP 서버로 설정 완료된 Connections 카드·키 비노출, Provider 선택 → preload → main → HTTP → 최종 결과, HTTP/파싱 실패, 실패 후 재실행, Mock 복귀를 검사합니다. 연결 확인의 성공·401·500·잘못된 JSON/응답 형식·네트워크 실패, 중복 클릭과 IPC 차단, 최소 창 크기, 화면 전환·새로고침·Loop 보존도 검증합니다. 테스트용 가짜 키만 사용합니다. 기본 자동 테스트와 두 desktop 테스트는 외부 AI 서버를 호출하지 않습니다.
 - 실행 캡처와 검증 기록은 Git에서 제외한 `artifacts/`에 저장됩니다.
+- `test:cancellation`: 실제 Electron과 두 느린 로컬 HTTP 서버로 Auto Planner·각 Step, Single OpenAI/Claude, Manual 각 위치의 취소를 검증합니다. 헤더 대기·부분 본문 읽기 도중 취소와 앱 종료에서 **서버 측 client 연결 종료 10건**을 확인합니다. Mock 취소·정상 재실행, 완료된 중간 결과 보존, 후속 호출 없음, 늦은 응답, 화면 전환, 중복 중지, 최소 창 크기, 동시에 진행하던 연결 확인의 독립성도 검사합니다. 개발 검증은 빌드 후 `node scripts/cancellation-smoke.mjs --dev`입니다. 가짜 키·임시 프로필·로컬 HTTP만 사용하며 외부 유료 지연 요청은 만들지 않습니다.
 - `test:auto`: 실제 Electron과 두 로컬 HTTP 서버로 Auto 전체 경로를 검증합니다. 두 AI를 사용하는 동적 5단계와 각각의 단독 AI 2단계, 계획 HTTP/JSON 실패, 모든 단계 위치의 실패 중단, 중복 Start, 화면 전환·최소 창 크기, secret 비노출을 검사합니다. production은 `npm.cmd run test:auto`, development는 빌드 후 `node scripts/auto-smoke.mjs --dev`입니다. 테스트는 임시 프로필·가짜 키만 사용하며 실제 사용자 설정과 외부 서버에 접근하지 않습니다.
 - `test:collaboration`: 실제 Electron과 두 로컬 HTTP 서버로 OpenAI→Claude→OpenAI 및 Claude→OpenAI→Claude를 검증합니다. 두 서버가 초안·검토 의견의 실제 요청 포함 여부를 검사합니다. 단계별 진행·역할·output, 최종 개선본, 세 위치의 실패 중단, 빠른 중복 클릭, 화면 전환, 최소 창 크기, 단일 AI 복귀를 검증하며 실제 credential이나 외부 API는 사용하지 않습니다.
 - `test:anthropic`: 실제 Electron과 임시 사용자 프로필로 세 카드, Claude 저장·수정·키 유지/교체, Windows 암호화, 재시작 복원, 설정 우선순위, 양방향 삭제 분리, Claude/OpenAI/Mock Loop를 검증합니다. 로컬 HTTP 서버가 성공·인증·서버·파싱·네트워크 오류를 재현합니다. 공식 Claude 주소를 로컬 서버에 연결하는 transport 대체는 Playwright의 main 테스트 경계에만 있으며 제품의 UI·환경 변수·IPC에 테스트 endpoint를 추가하지 않았습니다.
@@ -195,7 +211,7 @@ electron/preload.cts           고정 Provider/연결 설정 작업만 노출하
 electron/provider-runtime.ts   저장 설정 우선순위, 안전한 공개 정보, 해당 Provider 교체
 electron/connection-store.ts   main 전용 검증·암호화 저장·읽기·삭제
 electron/provider-gateway.ts   요청 검증, 단일 실행, 안전한 오류 응답
-electron/provider-ipc.ts       main frame·window·URL 검증과 여섯 IPC handler
+electron/provider-ipc.ts       main frame·window·URL 검증과 취소를 포함한 일곱 IPC handler
 electron/providers/openai-compatible.ts  main 전용 Chat Completions 어댑터
 electron/providers/anthropic.ts  main 전용 공식 Messages 어댑터
 src/App.tsx, src/ui/           입력·진행·결과 화면, React 상태 연결
@@ -218,6 +234,7 @@ src/providers/provider-registry.ts  Provider 등록·조회·공개 연결 상�
 src/providers/provider-ipc.ts   공유 IPC 타입(키는 저장 요청에만 허용)
 src/providers/ipc-provider.ts   renderer에서 AIProvider를 구현하는 IPC 어댑터
 src/providers/provider-error.ts  안전한 오류 코드와 안내문
+src/providers/cancellation.ts  취소 판별·선행 확인·대기 중단과 listener 정리
 tests/loop.test.ts           실행 코어 테스트
 tests/providers.test.ts, tests/provider-ipc.test.ts  Provider·IPC 테스트
 tests/connections.test.ts      연결 표시 상태·공개 데이터 경계·조회 실패 테스트
@@ -226,6 +243,7 @@ tests/connection-settings.test.ts  저장·암호화·수정·삭제·runtime �
 tests/anthropic.test.ts       Claude API·연결 분리·기존 파일 호환·Loop 통합 테스트
 tests/collaboration.test.ts   협업 조합·context·상태·실패·중복·계약 독립성 테스트
 tests/auto.test.ts            Auto 계획·라우팅·실행·조합·문맥 제한·보안 테스트
+tests/cancellation.test.ts    모든 실행 위치의 취소·signal·경합·ID·정리·연결 확인 분리
 scripts/                    데스크톱 실행 및 스모크 검증
 ```
 
@@ -239,10 +257,10 @@ Loop domain, Loop Service의 기존 구조를 유지합니다. Loop 상태·순�
 
 설정 없음, API Key 없음, 잘못된 URL, 네트워크 실패, HTTP 실패, 파싱 실패, 실행 실패를 고정 오류 코드로 구분합니다. 원격 오류 본문·예외 stack을 IPC로 보내지 않습니다. main에서 한 번에 한 Loop 작업 요청만 실행하고 최대 60초 기다립니다. IPC 입력은 작업 요청 20,000자, 단계 제목 200자, 이전 결과 최대 20개/합계 200,000자로 제한합니다. 작업 실패 시 기존 Step/Loop의 `failed` 상태로 표시하며 자동 retry나 Mock fallback은 없습니다. 연결 확인의 실패는 Connections에만 표시합니다.
 
-Auto도 기존 여섯 IPC와 HTTP·credential 경계를 재사용합니다. `ProviderRequest`에 선택적인 목표 문자열 `objective`(최대 2,000자)만 추가했습니다. main gateway는 이 필드를 검증하고 추가 필드·URL·명령·헤더를 거부합니다. 새 IPC channel이나 범용 실행 API는 없습니다. API Key는 main의 비공개 adapter 설정과 OS 암호화 저장에만 유지하며 Planner·단계 문맥·공개 응답·renderer 저장소·번들로 보내지 않습니다. 기존 Connections의 password 입력은 저장 직후 지우는 write-only 경로를 유지합니다.
+Auto도 기존 실행 IPC와 HTTP·credential 경계를 재사용합니다. `ProviderRequest`의 선택적인 목표 문자열 `objective`(최대 2,000자)는 그대로 유지합니다. 취소를 위해 `window.seohoKimLoop.cancelExecution(executionId)`와 `seohokim-loop:execution:cancel` 하나만 추가해 총 일곱 IPC를 제공합니다. 취소 응답에는 성공 여부와 취소 대상 존재 여부만 있고 controller·키·URL·원격 요청은 없습니다. main gateway는 필드와 길이를 검증하고 추가 필드·URL·명령·헤더를 거부합니다. 범용 실행 API는 없습니다. API Key는 main의 비공개 adapter 설정과 OS 암호화 저장에만 유지하며 Planner·단계 문맥·공개 응답·renderer 저장소·번들로 보내지 않습니다. 기존 Connections의 password 입력은 저장 직후 지우는 write-only 경로를 유지합니다.
 
-현재 제한: OpenAI-compatible과 Claude 각각 연결 하나, Windows OS 사용자에 묶인 로컬 암호화 저장, 텍스트 비스트리밍 호출입니다. Auto의 2~5단계 순차 실행, 단일 AI, 두 Provider의 수동 협업을 지원합니다. 성능·가격·지연 기반 ranking, 병렬 실행·DAG·자동 재시도·반복 개선은 없습니다. 여러 프로필·계정, credential 동기화·공유, OAuth, 다른 OS의 앱 내 키 저장은 지원하지 않습니다. 연결 확인은 마지막 요청 시점의 결과이며 이후 상태를 자동 감시하지 않습니다. `max_completion_tokens` 미지원 서버에는 연결 확인이 실패할 수 있고 자동 호환 fallback은 없습니다. 취소와 스트리밍도 아직 없습니다. 기존 Single/Manual의 IPC context 제한(이전 결과 각각 100,000자·합계 200,000자)은 유지하며 Auto에는 위의 더 작은 output/context 상한을 적용합니다.
+현재 제한: OpenAI-compatible과 Claude 각각 연결 하나, Windows OS 사용자에 묶인 로컬 암호화 저장, 텍스트 비스트리밍 호출입니다. Auto의 2~5단계 순차 실행, 단일 AI, 두 Provider의 수동 협업 및 세 모드의 실행 중지를 지원합니다. 성능·가격·지연 기반 ranking, 병렬 실행·DAG·자동 재시도·반복 개선은 없습니다. 여러 프로필·계정, credential 동기화·공유, OAuth, 다른 OS의 앱 내 키 저장은 지원하지 않습니다. 연결 확인은 마지막 요청 시점의 결과이며 이후 상태를 자동 감시하지 않습니다. `max_completion_tokens` 미지원 서버에는 연결 확인이 실패할 수 있고 자동 호환 fallback은 없습니다. 중지한 실행의 재개와 스트리밍은 없습니다. 기존 Single/Manual의 IPC context 제한(이전 결과 각각 100,000자·합계 200,000자)은 유지하며 Auto에는 위의 더 작은 output/context 상한을 적용합니다.
 
 ## 다음 단계
 
-실행 중인 Loop와 해당 Provider 요청을 함께 중단하는 취소 기능을 추가합니다.
+완료된 Loop의 최종 결과를 Markdown 파일로 내보내는 기능을 추가합니다.

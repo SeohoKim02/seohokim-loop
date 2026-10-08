@@ -1,4 +1,5 @@
-import { normalizeRequest } from '../domain/loop.ts';
+import { cancelLoop, normalizeRequest } from '../domain/loop.ts';
+import { isCancellation, throwIfCancelled } from '../providers/cancellation.ts';
 import type { Loop } from '../domain/loop.ts';
 import { ProviderError } from '../providers/provider-error.ts';
 import { LoopService } from './loop-service.ts';
@@ -33,7 +34,7 @@ export class AutoLoopService {
     this.allowTestMock = options.allowTestMock ?? false;
   }
 
-  async run(userRequest: string, onUpdate: LoopObserver = () => {}): Promise<Loop> {
+  async run(userRequest: string, onUpdate: LoopObserver = () => {}, options: { signal?: AbortSignal } = {}): Promise<Loop> {
     if (this.active) throw new Error('현재 작업이 끝난 뒤 새 Loop를 시작해주세요.');
     const request = normalizeRequest(userRequest);
     if (request.length > 20_000) throw new Error('작업 요청은 20,000자 이하로 입력해주세요.');
@@ -44,12 +45,15 @@ export class AutoLoopService {
     let failure = '먼저 사용할 AI를 연결해주세요.';
     try {
       onUpdate(loop);
+      throwIfCancelled(options.signal);
       const pool = autoProviderPool(this.registry, this.allowTestMock);
       const planner = pool[0]!;
       loop = { ...loop, auto: { phase: 'planning', planner: { id: planner.id, displayName: planner.displayName } } };
       onUpdate(loop);
+      throwIfCancelled(options.signal);
       failure = '작업 계획을 만들지 못했습니다.';
-      const plan = await new TaskPlanner(planner).plan(request);
+      const plan = await new TaskPlanner(planner).plan(request, { signal: options.signal, executionId: loop.id });
+      throwIfCancelled(options.signal);
       failure = '작업을 맡을 AI를 배정하지 못했습니다.';
       const assigned = assignAutoProviders(plan, pool);
       // Recheck availability after planning before any work request is spent.
@@ -73,9 +77,10 @@ export class AutoLoopService {
       const created = service.create(request, 'auto');
       loop = { ...created, id: loop.id, createdAt: loop.createdAt, startedAt: loop.startedAt,
         auto: { ...loop.auto!, phase: 'executing', title: plan.title } };
-      return await service.run(loop, onUpdate);
-    } catch {
-      loop = { ...loop, status: 'failed', completedAt: new Date().toISOString(), error: failure };
+      return await service.run(loop, onUpdate, options);
+    } catch (cause) {
+      loop = isCancellation(cause, options.signal) ? cancelLoop(loop)
+        : { ...loop, status: 'failed', completedAt: new Date().toISOString(), error: failure };
       onUpdate(loop); return loop;
     } finally { this.active = false; }
   }

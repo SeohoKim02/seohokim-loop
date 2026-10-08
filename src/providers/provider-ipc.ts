@@ -7,6 +7,7 @@ import type { ConnectionConfiguration, SaveConnectionConfiguration } from './con
 export type ProviderReply<T> = { ok: true; value: T } | { ok: false; error: ProviderFailure };
 
 export interface ProviderExecution {
+  executionId?: string;
   providerId: string;
   request: ProviderRequest;
 }
@@ -14,6 +15,7 @@ export interface ProviderExecution {
 export interface ProviderBridge {
   listProviders(): Promise<ProviderReply<ProviderConnection[]>>;
   executeProvider(input: ProviderExecution): Promise<ProviderReply<ProviderResponse>>;
+  cancelExecution(executionId: string): Promise<ProviderReply<{ cancelled: boolean }>>;
   testConnection(providerId: string): Promise<ConnectionCheckResult>;
   getConfiguration(providerId: string): Promise<ProviderReply<ConnectionConfiguration>>;
   saveConfiguration(input: SaveConnectionConfiguration): Promise<ProviderReply<ConnectionConfiguration>>;

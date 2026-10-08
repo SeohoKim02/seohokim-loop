@@ -138,7 +138,7 @@ async function noSecrets(page) {
   for (const key of [secret, replacement, openaiSecret, fallback]) assert.ok(!text.includes(key), 'No credentials in public objects, DOM or logs.');
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
   assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()),
-    ['executeProvider', 'getConfiguration', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'testConnection']);
+    ['cancelExecution', 'executeProvider', 'getConfiguration', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'testConnection']);
 }
 async function loop(page, id, expected) {
   await page.getByRole('navigation').getByRole('button', { name: 'Loop', exact: true }).click();
@@ -230,7 +230,7 @@ try {
       ['three cards', 'official transport mapped only in test main', 'Windows encrypted separate files', 'blank key retention and replacement',
         'explicit check success/auth/server/parse/network failures', 'other check state retained', 'one-provider Loop for Claude and OpenAI',
         'offline Mock', 'minimum editor', 'restart DPAPI restore', 'saved priority and environment fallback', 'delete isolation both ways',
-        'no secrets in summaries/logs/bundle', 'unchanged six IPC methods'] }, null, 2));
+        'no secrets in summaries/logs/bundle', 'seven restricted IPC methods including scoped cancellation'] }, null, 2));
   console.log(`PASS: ${mode} — ${live ? 'one external connection check' : 'local HTTP and encrypted independent connections'}.`);
 } finally {
   await desktop?.close(); await vite?.close();

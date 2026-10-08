@@ -1,4 +1,5 @@
-import type { AIProvider, ProviderRequest, ProviderResponse } from '../../src/providers/ai-provider.ts';
+import type { AIProvider, ProviderExecutionOptions, ProviderRequest, ProviderResponse } from '../../src/providers/ai-provider.ts';
+import { abortCode, throwIfCancelled } from '../../src/providers/cancellation.ts';
 import { ProviderError } from '../../src/providers/provider-error.ts';
 import type { ProviderErrorCode } from '../../src/providers/provider-error.ts';
 
@@ -52,14 +53,14 @@ export class OpenAICompatibleProvider implements AIProvider {
     catch (cause) { return cause instanceof ProviderError ? cause.code : 'CONFIG_MISSING'; }
   }
 
-  async execute(request: ProviderRequest): Promise<ProviderResponse> {
+  async execute(request: ProviderRequest, options?: ProviderExecutionOptions): Promise<ProviderResponse> {
     return this.completion([
       request.userRequest,
       `현재 작업: ${request.stepTitle}`,
       ...(request.objective ? [`작업 목표: ${request.objective}`] : []),
       ...(request.previousOutputs.length ? [`이전 결과:\n${request.previousOutputs.join('\n\n')}`] : []),
       request.isFinalStep ? '요청에 대한 최종 결과를 작성해주세요.' : '현재 작업의 결과를 작성해주세요.',
-    ].join('\n\n'));
+    ].join('\n\n'), false, options?.signal);
   }
 
   async testConnection(): Promise<void> {
@@ -67,9 +68,11 @@ export class OpenAICompatibleProvider implements AIProvider {
     await this.completion('Reply with OK.', true);
   }
 
-  private async completion(content: string, connectionCheck = false): Promise<ProviderResponse> {
+  private async completion(content: string, connectionCheck = false, userSignal?: AbortSignal): Promise<ProviderResponse> {
+    throwIfCancelled(userSignal);
     const { endpoint, model, apiKey } = this.settings();
-    const signal = AbortSignal.timeout(connectionCheck ? 15_000 : 60_000);
+    const timeout = AbortSignal.timeout(connectionCheck ? 15_000 : 60_000);
+    const signal = userSignal ? AbortSignal.any([userSignal, timeout]) : timeout;
     let response: Response;
     try {
       response = await this.#fetch(endpoint, {
@@ -86,8 +89,9 @@ export class OpenAICompatibleProvider implements AIProvider {
         }),
       });
     } catch {
-      throw new ProviderError(signal.aborted ? 'TIMEOUT' : 'NETWORK_ERROR');
+      throw new ProviderError(signal.aborted ? abortCode(signal, userSignal) : 'NETWORK_ERROR');
     }
+    if (signal.aborted) throw new ProviderError(abortCode(signal, userSignal));
     if (!response.ok) {
       // Do not read or log a remote error body/statusText: it may echo secrets.
       await response.body?.cancel().catch(() => {});
@@ -97,9 +101,10 @@ export class OpenAICompatibleProvider implements AIProvider {
     let body: unknown;
     try { body = await response.json(); }
     catch (cause) {
-      throw new ProviderError(signal.aborted ? 'TIMEOUT'
+      throw new ProviderError(signal.aborted ? abortCode(signal, userSignal)
         : cause instanceof SyntaxError ? 'RESPONSE_PARSE_ERROR' : 'NETWORK_ERROR');
     }
+    if (signal.aborted) throw new ProviderError(abortCode(signal, userSignal));
     if (!body || typeof body !== 'object' || !('choices' in body) || !Array.isArray(body.choices)) {
       throw new ProviderError('RESPONSE_PARSE_ERROR');
     }

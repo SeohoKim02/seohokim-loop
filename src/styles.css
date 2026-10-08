@@ -154,3 +154,10 @@ summary { cursor: pointer; width: fit-content; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+/* Loop cancellation shares the existing card/button layout. */
+.execution-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.stop-button { padding: 12px 18px; border: 1px solid #d5dae5; border-radius: 10px; background: #fff; color: #475569; font: inherit; cursor: pointer; white-space: nowrap; }
+.stop-button:disabled { opacity: .55; cursor: default; }
+.status-cancelled { color: #475569; background: #edf0f5; }
+.text-cancelled, .cancellation-message { color: #64748b; }
+.step-cancelled .step-number { color: #475569; background: #edf0f5; }

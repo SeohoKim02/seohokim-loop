@@ -11,7 +11,7 @@ export function App() {
   const [page, setPage] = useState<'loop' | 'connections'>('loop');
   const connections = useConnections();
   const { providers } = connections;
-  const { loop, error, isRunning, start, providerId, setProviderId, reviewerId, setReviewerId, executionMode, setExecutionMode } = useLoop(providers);
+  const { loop, error, isRunning, isCancelling, start, cancel, providerId, setProviderId, reviewerId, setReviewerId, executionMode, setExecutionMode } = useLoop(providers);
   const selectedProvider = providers.find((provider) => provider.id === providerId);
   const selectedReviewer = providers.find((provider) => provider.id === reviewerId);
   const collaboration = executionMode === 'collaboration';
@@ -108,10 +108,15 @@ export function App() {
               : !selectedProvider ? 'AI 연결 상태를 확인하고 있습니다.' : selectedProvider.type === 'mock'
                 ? <><strong>Mock AI</strong>로 5단계 예시를 체험합니다.<br />Connections에서 사용할 AI를 확인하세요.</>
                 : <>선택한 AI로 초안을 생성합니다.<br />요청을 외부 API에 한 번 전송하며 사용 요금이 발생할 수 있습니다.</>}</p>
+            <div className="execution-actions">
             <button className="primary-button" type="submit" disabled={selectionDisabled || !request.trim() || !validSelection}>
               {isRunning ? 'Loop 진행 중' : 'Start Loop'}
               {isRunning ? <span className="spinner" aria-hidden="true" /> : <span aria-hidden="true">→</span>}
             </button>
+            {isRunning && <button className="stop-button" type="button" disabled={isCancelling} onClick={cancel}>
+              {isCancelling ? '중지 중…' : '작업 중지'}
+            </button>}
+            </div>
           </div>
           {error && <p className="error-message" role="alert">{error}</p>}
           {connections.error && <p className="error-message" role="alert">{connections.error}</p>}

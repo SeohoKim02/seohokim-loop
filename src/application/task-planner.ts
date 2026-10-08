@@ -1,4 +1,6 @@
-import type { AIProvider } from '../providers/ai-provider.ts';
+import type { AIProvider, ProviderExecutionOptions } from '../providers/ai-provider.ts';
+import { isCancellation, throwIfCancelled } from '../providers/cancellation.ts';
+import { ProviderError } from '../providers/provider-error.ts';
 import type { AutoRole } from '../domain/loop.ts';
 
 export interface TaskStep {
@@ -52,11 +54,16 @@ export function parseTaskPlan(output: string): TaskPlan {
 export class TaskPlanner {
   private readonly provider: AIProvider;
   constructor(provider: AIProvider) { this.provider = provider; }
-  async plan(userRequest: string): Promise<TaskPlan> {
+  async plan(userRequest: string, options?: ProviderExecutionOptions): Promise<TaskPlan> {
     try {
+      throwIfCancelled(options?.signal);
       const response = await this.provider.execute({ userRequest, stepTitle: '작업 계획 준비', objective: instructions,
-        previousOutputs: [], isFinalStep: false });
+        previousOutputs: [], isFinalStep: false }, options);
+      throwIfCancelled(options?.signal);
       return parseTaskPlan(response.output);
-    } catch { return invalid(); }
+    } catch (cause) {
+      if (isCancellation(cause, options?.signal)) throw new ProviderError('CANCELLED');
+      return invalid();
+    }
   }
 }

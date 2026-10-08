@@ -128,7 +128,7 @@ test('Electron IPC accepts only the owning window main frame with the exact rend
   const contents = { mainFrame: frame, isDestroyed: () => false } as unknown as WebContents;
   const { gateway } = setup();
   const dispose = registerProviderIpc(ipc, contents, frame.url, gateway);
-  assert.deepEqual([...handlers.keys()], ['seohokim-loop:providers:list', 'seohokim-loop:providers:execute', 'seohokim-loop:providers:test-connection',
+  assert.deepEqual([...handlers.keys()], ['seohokim-loop:providers:list', 'seohokim-loop:providers:execute', 'seohokim-loop:execution:cancel', 'seohokim-loop:providers:test-connection',
     'seohokim-loop:connections:get', 'seohokim-loop:connections:save', 'seohokim-loop:connections:remove']);
   const event = { sender: contents, senderFrame: frame } as IpcMainInvokeEvent;
   const call = async (candidate: IpcMainInvokeEvent): Promise<ProviderReply<unknown>> =>
@@ -141,6 +141,9 @@ test('Electron IPC accepts only the owning window main frame with the exact rend
     const reply = await call(candidate as IpcMainInvokeEvent);
     assert.equal(reply.ok, false);
     if (!reply.ok) assert.equal(reply.error.code, 'IPC_FORBIDDEN');
+    const deniedCancel = await handlers.get('seohokim-loop:execution:cancel')!(candidate as IpcMainInvokeEvent, crypto.randomUUID()) as ProviderReply<unknown>;
+    assert.equal(deniedCancel.ok, false);
+    if (!deniedCancel.ok) assert.equal(deniedCancel.error.code, 'IPC_FORBIDDEN');
     const checkReply = await handlers.get('seohokim-loop:providers:test-connection')!(candidate as IpcMainInvokeEvent, 'stub') as Awaited<ReturnType<ProviderBridge['testConnection']>>;
     assert.equal(checkReply.ok, false);
     if (!checkReply.ok) assert.equal(checkReply.code, 'unavailable');

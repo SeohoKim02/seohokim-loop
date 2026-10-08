@@ -1,7 +1,14 @@
-import type { AIProvider, ProviderRequest, ProviderResponse } from './ai-provider.ts';
+import type { AIProvider, ProviderExecutionOptions, ProviderRequest, ProviderResponse } from './ai-provider.ts';
+import { abortable, throwIfCancelled } from './cancellation.ts';
+import { ProviderError } from './provider-error.ts';
 
-type Delay = (milliseconds: number) => Promise<void>;
-const delay: Delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+type Delay = (milliseconds: number, signal?: AbortSignal) => Promise<void>;
+const delay: Delay = (milliseconds, signal) => new Promise((resolve, reject) => {
+  throwIfCancelled(signal);
+  const cancel = () => { clearTimeout(timer); reject(new ProviderError('CANCELLED')); };
+  const timer = setTimeout(() => { signal?.removeEventListener('abort', cancel); resolve(); }, milliseconds);
+  signal?.addEventListener('abort', cancel, { once: true });
+});
 
 export class MockProvider implements AIProvider {
   readonly id = 'mock';
@@ -12,8 +19,8 @@ export class MockProvider implements AIProvider {
     this.wait = wait;
   }
 
-  async execute(request: ProviderRequest): Promise<ProviderResponse> {
-    await this.wait(750);
+  async execute(request: ProviderRequest, options?: ProviderExecutionOptions): Promise<ProviderResponse> {
+    await abortable(() => this.wait(750, options?.signal), options?.signal);
 
     if (request.isFinalStep) {
       return {

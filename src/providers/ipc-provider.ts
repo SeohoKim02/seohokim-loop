@@ -1,4 +1,5 @@
-import type { AIProvider, ProviderRequest, ProviderResponse } from './ai-provider.ts';
+import type { AIProvider, ProviderExecutionOptions, ProviderRequest, ProviderResponse } from './ai-provider.ts';
+import { throwIfCancelled } from './cancellation.ts';
 import type { ProviderBridge } from './provider-ipc.ts';
 import type { ProviderConnection } from './provider-registry.ts';
 import { ProviderError } from './provider-error.ts';
@@ -15,11 +16,28 @@ export class IpcProvider implements AIProvider {
     this.bridge = bridge;
   }
 
-  async execute(request: ProviderRequest): Promise<ProviderResponse> {
-    let reply;
-    try { reply = await this.bridge.executeProvider({ providerId: this.id, request }); }
-    catch { throw new ProviderError('IPC_UNAVAILABLE'); }
-    if (!reply.ok) throw new ProviderError(reply.error.code, reply.error.httpStatus);
-    return reply.value;
+  async execute(request: ProviderRequest, options?: ProviderExecutionOptions): Promise<ProviderResponse> {
+    const signal = options?.signal;
+    throwIfCancelled(signal);
+    const executionId = options?.executionId ?? crypto.randomUUID();
+    let cancellation: Promise<unknown> | undefined;
+    const cancel = () => {
+      cancellation ??= this.bridge.cancelExecution(executionId).catch(() => undefined);
+    };
+    try {
+      // Queue execution before its cancellation. No signal/controller crosses IPC.
+      const pending = this.bridge.executeProvider({ providerId: this.id, request, executionId });
+      signal?.addEventListener('abort', cancel, { once: true });
+      if (signal?.aborted) cancel();
+      const reply = await pending;
+      await cancellation;
+      throwIfCancelled(signal);
+      if (!reply.ok) throw new ProviderError(reply.error.code, reply.error.httpStatus);
+      return reply.value;
+    } catch (cause) {
+      throwIfCancelled(signal);
+      if (cause instanceof ProviderError) throw cause;
+      throw new ProviderError('IPC_UNAVAILABLE');
+    } finally { signal?.removeEventListener('abort', cancel); }
   }
 }

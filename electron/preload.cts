@@ -5,6 +5,7 @@ import type { ProviderBridge } from '../src/providers/provider-ipc.ts';
 const bridge: ProviderBridge = {
   listProviders: () => ipcRenderer.invoke('seohokim-loop:providers:list'),
   executeProvider: (input) => ipcRenderer.invoke('seohokim-loop:providers:execute', input),
+  cancelExecution: (executionId) => ipcRenderer.invoke('seohokim-loop:execution:cancel', executionId),
   testConnection: (providerId) => ipcRenderer.invoke('seohokim-loop:providers:test-connection', providerId),
   getConfiguration: (providerId) => ipcRenderer.invoke('seohokim-loop:connections:get', providerId),
   saveConfiguration: (input) => ipcRenderer.invoke('seohokim-loop:connections:save', input),
