@@ -19,12 +19,14 @@ const formatTime = (iso: string): string => new Date(iso).toLocaleTimeString('ko
 export function LoopProgress({ loop }: { loop: Loop }) {
   const completed = loop.steps.filter((step) => step.status === 'completed').length;
   const activeStep = loop.steps.find((step) => step.status === 'running');
+  const activeSteps = loop.steps.filter((step) => step.status === 'running');
   const planning = !!loop.auto && loop.auto.phase !== 'executing';
   const planningMessage = loop.auto?.phase === 'recovering' ? '작업 계획을 다시 정리하고 있습니다.' : '작업 계획 준비';
   const announcement = loop.status === 'completed' ? 'Loop 완료. 최종 결과가 준비되었습니다.'
     : loop.status === 'cancelled' ? '작업이 중지되었습니다.'
     : loop.status === 'failed' ? 'Loop 실패. 오류 내용을 확인해주세요.'
-      : planning ? planningMessage : activeStep ? `${activeStep.title} ${activeStep.fallbackCount ? '다른 AI가 이어가는 중' : activeStep.retryPending || activeStep.retryCount ? '다시 시도하는 중' : '진행 중'}` : 'Loop를 준비하고 있습니다.';
+      : planning ? planningMessage : activeSteps.length > 1 ? `${activeSteps.map((step) => step.title).join(', ')} 진행 중`
+        : activeStep ? `${activeStep.title} ${activeStep.fallbackCount ? '다른 AI가 이어가는 중' : activeStep.retryPending || activeStep.retryCount ? '다시 시도하는 중' : '진행 중'}` : 'Loop를 준비하고 있습니다.';
 
   return (
     <div className="work-grid">

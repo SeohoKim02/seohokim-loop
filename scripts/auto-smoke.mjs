@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { _electron } from 'playwright-core';
+import { launchDesktop, captureDesktop } from './smoke-window.mjs';
 import { TaskPlanner } from '../src/application/task-planner.ts';
 import { IpcProvider } from '../src/providers/ipc-provider.ts';
 
@@ -99,7 +99,7 @@ async function launch(ids, bases) {
     if (ids.includes('openai-compatible')) Object.assign(env, { [names[0]]: secrets[0], [names[1]]: `${bases[0]}/v1`, [names[2]]: 'test-openai' });
     if (ids.includes('anthropic')) Object.assign(env, { [names[3]]: secrets[1], [names[4]]: 'test-claude' });
   }
-  desktop = await _electron.launch({ executablePath: electronPath, args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`],
+  desktop = await launchDesktop({ executablePath: electronPath, args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`],
     cwd: root, env, timeout: 30_000 });
   desktop.process().stdout?.on('data', (data) => logs.push(data.toString()));
   desktop.process().stderr?.on('data', (data) => logs.push(data.toString()));
@@ -169,7 +169,7 @@ try {
         if (index === 0) {
           assert.match(await page.getByTestId('auto-plan').innerText(), /작업 계획 준비/);
           assert.equal(await page.getByTestId('step').count(), 0);
-          await page.screenshot({ path: path.join(artifacts, `${mode}-${ids.length}-${ids[0]}-planning.png`), fullPage: true });
+          await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-${ids.length}-${ids[0]}-planning.png`), fullPage: true });
         } else {
           const step = page.getByTestId('step').nth(index - 1);
           await step.locator('.text-running').waitFor();
@@ -194,7 +194,7 @@ try {
       }
       await goConnections(); await goLoop(); assert.equal(await page.getByTestId('final-result').innerText(), current.outputs.at(-1));
       await noSecrets(page);
-      await page.screenshot({ path: path.join(artifacts, `${mode}-${ids.length}-${ids[0]}-completed.png`), fullPage: true });
+      await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-${ids.length}-${ids[0]}-completed.png`), fullPage: true });
       if (ids.length === 2) {
         await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(860, 640));
         await page.getByTestId('auto-plan').scrollIntoViewIfNeeded();
@@ -206,7 +206,7 @@ try {
           overlap: rects.some((a, i) => rects.slice(i + 1).some((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)) };
         });
         assert.deepEqual(layout, { overflow: false, overlap: false });
-        await page.screenshot({ path: path.join(artifacts, `${mode}-minimum.png`), fullPage: false });
+        await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-minimum.png`), fullPage: false });
         for (const options of [{ failAt: 0 }, { malformed: true }, { failAt: 1 }, { failAt: 2 }, { failAt: 3 }]) {
           const before = requests.length; prepare(ids, options);
           await start.click(); await page.locator('[data-testid="loop"][data-status="failed"]').waitFor();
@@ -220,7 +220,7 @@ try {
           }
           await noSecrets(page);
         }
-        await page.screenshot({ path: path.join(artifacts, `${mode}-failed.png`), fullPage: true });
+        await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-failed.png`), fullPage: true });
       }
       // Recovery uses the same planner through the real preload/main/HTTP path.
       for (const recovery of ['success', 'failure', 'cancel']) {
@@ -239,7 +239,7 @@ try {
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth
           || [...document.querySelectorAll('.card, .execution-actions button')].some((el) => el.scrollWidth > el.clientWidth + 1)), false);
         await noSecrets(page);
-        if (ids.length === 2) await page.screenshot({ path: path.join(artifacts, `${mode}-recovery-${recovery}.png`), fullPage: true });
+        if (ids.length === 2) await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-recovery-${recovery}.png`), fullPage: true });
         if (recovery === 'cancel') {
           await page.getByRole('button', { name: '작업 중지', exact: true }).click();
           await page.locator('[data-testid="loop"][data-status="cancelled"]').waitFor({ timeout: 5000 });
@@ -290,7 +290,7 @@ try {
   }
 } catch (error) {
   const page = desktop?.windows()[0];
-  if (page && !page.isClosed()) await page.screenshot({ path: path.join(artifacts, `${mode}-failure.png`), fullPage: true }).catch(() => {});
+  if (page && !page.isClosed()) await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-failure.png`), fullPage: true }).catch(() => {});
   // Live failures must not echo generated text or a credential-bearing assertion value.
   if (live) throw new Error('External Auto planner smoke failed; check the configured connection.');
   throw error;

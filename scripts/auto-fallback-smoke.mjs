@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { _electron } from 'playwright-core';
+import { launchDesktop, captureDesktop } from './smoke-window.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const artifacts = path.join(root, 'artifacts');
@@ -99,22 +99,9 @@ async function noSecrets(page) {
 }
 async function launch(both, bases) {
   const profile = await mkdtemp(path.join(tmpdir(), 'seohokim-fallback-smoke-')); profiles.push(profile);
-  let entry = root;
-  if (background) {
-    // Test-only bootstrap: the product already creates hidden windows, then calls show().
-    // Suppress activation before loading main; keep real preload, IPC and HTTP unchanged.
-    entry = path.join(profile, 'background-smoke.cjs');
-    await writeFile(entry, `const { app, BrowserWindow } = require('electron');
-BrowserWindow.prototype.show = function () {};
-BrowserWindow.prototype.showInactive = function () {};
-BrowserWindow.prototype.focus = function () {};
-app.on('browser-window-created', (_event, window) => window.webContents.setBackgroundThrottling(false));
-require(${JSON.stringify(path.join(root, 'dist-electron/electron/main.cjs'))});
-`);
-  }
   const env = { ...environment, SEOHOKIM_LOOP_OPENAI_API_KEY: keys[0], SEOHOKIM_LOOP_OPENAI_BASE_URL: `${bases[0]}/v1`, SEOHOKIM_LOOP_OPENAI_MODEL: 'test-openai' };
   if (both) Object.assign(env, { SEOHOKIM_LOOP_ANTHROPIC_API_KEY: keys[1], SEOHOKIM_LOOP_ANTHROPIC_MODEL: 'test-claude' });
-  desktop = await _electron.launch({ executablePath: electronPath, args: [entry, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`], cwd: root, env, timeout: 30000 });
+  desktop = await launchDesktop({ executablePath: electronPath, args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`], cwd: root, env, timeout: 30000 });
   desktop.process().stdout?.on('data', (d) => logs.push(d.toString())); desktop.process().stderr?.on('data', (d) => logs.push(d.toString()));
   const page = await desktop.firstWindow(); page.on('pageerror', () => errors.push('Renderer error.'));
   page.on('console', (entry) => { if (entry.type() === 'error') errors.push('Renderer console error.'); });
@@ -169,9 +156,7 @@ try {
           overlap: rects.some((a, i) => rects.slice(i + 1).some((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)) };
         }); assert.deepEqual(layout, { overflow: false, overlap: false });
         await noSecrets(page);
-        // Hidden Windows surfaces cannot reliably produce Playwright screenshots.
-        // DOM/layout checks still run; visible-mode captures are preserved separately.
-        if (!background) await page.screenshot({ path: path.join(artifacts, `${mode}-${kind}.png`), fullPage: true });
+        await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-${kind}.png`), fullPage: true });
         if (kind === 'cancel') {
           await stop.click(); await page.locator('[data-testid="loop"][data-status="cancelled"]').waitFor(); await deadline(current.aborted.promise);
           current.release.resolve(); await new Promise((resolve) => setImmediate(resolve));

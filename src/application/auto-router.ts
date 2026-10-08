@@ -32,14 +32,17 @@ export function autoProviderPool(registry: AutoRegistry, allowTestMock = false):
 export function assignAutoProviders(plan: TaskPlan, pool: readonly AIProvider[]): readonly PlannedStep[] {
   if (!pool.length) throw new Error('작업을 맡을 AI를 배정하지 못했습니다.');
   const counts = new Map(pool.map((provider) => [provider.id, 0]));
+  const assigned: string[] = [];
   let previous: string | undefined;
   return plan.steps.map((step) => {
+    const producer = step.dependsOn ? assigned[(step.dependsOn.at(-1) ?? 0) - 1] : previous;
     const candidates = step.role === 'review' && pool.length > 1
-      ? pool.filter((provider) => provider.id !== previous) : pool;
+      ? pool.filter((provider) => provider.id !== producer) : pool;
     // Least used within this plan; ties keep registry order. No vendor ranking.
     const selected = candidates.reduce((best, candidate) => counts.get(candidate.id)! < counts.get(best.id)! ? candidate : best);
     counts.set(selected.id, counts.get(selected.id)! + 1);
     previous = selected.id;
+    assigned.push(selected.id);
     return { ...step, providerId: selected.id };
   });
 }

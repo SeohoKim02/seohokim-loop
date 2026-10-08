@@ -7,6 +7,9 @@ import { ProviderError, toProviderFailure } from '../providers/provider-error.ts
 import { abortable, isCancellation, throwIfCancelled } from '../providers/cancellation.ts';
 import { canRetryAutoTextStep, waitForAutoStepRetry } from './auto-step-retry.ts';
 import type { RetryWait } from './auto-step-retry.ts';
+import { dependencyIssue } from '../domain/step-dependencies.ts';
+import { MAX_CONCURRENT_STEPS } from '../providers/execution-limits.ts';
+import { ProviderSlots } from './provider-slots.ts';
 
 export interface LoopPlanner {
   plan(userRequest: string): readonly PlannedStep[];
@@ -72,108 +75,147 @@ export class LoopService {
     } else if (initial.collaboration) throw new Error('대기 중인 유효한 Loop만 시작할 수 있습니다.');
     // Resolve all assignments before spending on the first step. Keep this run's adapters stable.
     const providers = initial.steps.map((step) => this.provider(step.assignedProvider.id));
+    const automatic = initial.mode === 'auto' && !!initial.auto && !initial.collaboration;
+    if (automatic && dependencyIssue(initial.steps)) throw new ProviderError('INVALID_REQUEST');
+    const parallel = automatic && initial.steps.every((step) => step.dependsOn !== undefined);
 
     this.active = true;
     let loop: Loop = { ...initial, status: 'running', startedAt: initial.startedAt ?? new Date().toISOString() };
     const previousOutputs: string[] = [];
     let retryAvailable = !!this.autoTextRetry && initial.mode === 'auto' && !!initial.auto && !initial.collaboration;
-    const automatic = initial.mode === 'auto' && !!initial.auto && !initial.collaboration;
     let fallbackAvailable = automatic && !!this.autoTextFallback;
+    const stop = new AbortController();
+    const signal = options.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal;
+    const slots = new ProviderSlots();
+    let failure: string | undefined;
     const updateStep = (id: string, changes: Partial<LoopStep>): void => {
       loop = { ...loop, steps: loop.steps.map((step) => step.id === id ? { ...step, ...changes } : step) };
     };
     const cancelled = (): Loop => { loop = cancelLoop(loop); onUpdate(loop); return loop; };
 
-    try {
+    const executeStep = async (index: number): Promise<void> => {
+      const step = initial.steps[index]!;
+      if (signal.aborted) return;
+      updateStep(step.id, { status: 'running', startedAt: new Date().toISOString() });
       onUpdate(loop);
-      for (const [index, step] of initial.steps.entries()) {
-        if (options.signal?.aborted) return cancelled();
-        updateStep(step.id, { status: 'running', startedAt: new Date().toISOString() });
-        onUpdate(loop);
 
-        let output: string;
-        try {
-          throwIfCancelled(options.signal);
-          let provider = providers[index]!;
-          const previous = loop.steps[index - 1];
-          // Adjust only a conflicting review after an actual assignment change.
-          // Keep all other planned assignments and completed steps untouched.
-          if (automatic && this.autoTextFallback && step.role === 'review' && previous?.originalProvider
-            && previous.assignedProvider.id === provider.id) {
-            const reviewer = await this.autoTextFallback.select(previous.assignedProvider.id, options.signal);
-            throwIfCancelled(options.signal);
-            if (reviewer && reviewer.id !== previous.assignedProvider.id) {
-              provider = reviewer;
-              updateStep(step.id, { originalProvider: step.assignedProvider,
-                assignedProvider: { id: provider.id, displayName: provider.displayName } });
-              onUpdate(loop);
-              throwIfCancelled(options.signal);
-            }
-          }
-          const request: ProviderRequest = {
-            userRequest: loop.userRequest,
-            stepTitle: step.title,
-            previousOutputs: [...previousOutputs],
-            isFinalStep: step.isFinal ?? index === initial.steps.length - 1,
-          };
-          const builtRequest = this.planner.buildRequest?.(request, index) ?? request;
-          // Preserve the exact input across attempts, even with an injected adapter.
-          const executionRequest = Object.freeze({ ...builtRequest, previousOutputs: Object.freeze([...builtRequest.previousOutputs]) });
-          throwIfCancelled(options.signal);
-          let response: ProviderResponse;
-          try {
-            try {
-              response = await provider.execute(executionRequest, { signal: options.signal, executionId: loop.id });
-            } catch (cause) {
-              throwIfCancelled(options.signal);
-              if (!retryAvailable || !canRetryAutoTextStep(cause)) throw cause;
-              updateStep(step.id, { retryPending: true });
-              onUpdate(loop);
-              throwIfCancelled(options.signal);
-              await abortable(() => (this.autoTextRetry?.wait ?? waitForAutoStepRetry)(options.signal), options.signal);
-              throwIfCancelled(options.signal);
-              retryAvailable = false;
-              updateStep(step.id, { retryPending: false, retryCount: 1 });
-              const pending = provider.execute(executionRequest, { signal: options.signal, executionId: loop.id });
-              onUpdate(loop);
-              response = await pending;
-            }
-          } catch (cause) {
-            throwIfCancelled(options.signal);
-            if (!fallbackAvailable || !canRetryAutoTextStep(cause)) throw cause;
-            const alternative = await this.autoTextFallback!.select(provider.id, options.signal);
-            throwIfCancelled(options.signal);
-            if (!alternative || alternative.id === provider.id) throw new ProviderError('FALLBACK_UNAVAILABLE');
-            fallbackAvailable = false;
-            updateStep(step.id, { originalProvider: loop.steps[index]!.originalProvider ?? step.assignedProvider,
-              assignedProvider: { id: alternative.id, displayName: alternative.displayName }, fallbackCount: 1 });
-            // Deliberately outside the retry/fallback catches: exactly one alternative call.
-            const pending = alternative.execute(executionRequest, { signal: options.signal, executionId: loop.id });
+      let output: string;
+      try {
+        throwIfCancelled(signal);
+        let provider = providers[index]!;
+        const previous = loop.steps[parallel ? (step.dependsOn!.at(-1) ?? 0) - 1 : index - 1];
+        // Adjust only a conflicting review after an actual assignment change.
+        // Keep all other planned assignments and completed steps untouched.
+        if (automatic && this.autoTextFallback && step.role === 'review' && previous?.originalProvider
+          && previous.assignedProvider.id === provider.id) {
+          const reviewer = await this.autoTextFallback.select(previous.assignedProvider.id, signal);
+          throwIfCancelled(signal);
+          if (reviewer && reviewer.id !== previous.assignedProvider.id) {
+            provider = reviewer;
+            updateStep(step.id, { originalProvider: step.assignedProvider,
+              assignedProvider: { id: provider.id, displayName: provider.displayName } });
             onUpdate(loop);
-            response = await pending;
+            throwIfCancelled(signal);
           }
-          throwIfCancelled(options.signal);
-          output = response.output;
-          this.planner.validateOutput?.(output);
-          if (!output.trim()) throw new Error('AI가 비어 있는 결과를 반환했습니다.');
-        } catch (cause: unknown) {
-          if (isCancellation(cause, options.signal)) return cancelled();
-          const error = initial.collaboration || initial.auto
-            ? `${loop.steps[index]!.assignedProvider.displayName} ${step.title} 단계에서 작업을 완료하지 못했습니다. ${toProviderFailure(cause).message}`
-            : cause instanceof Error ? cause.message : '작업 중 알 수 없는 오류가 발생했습니다.';
-          const completedAt = new Date().toISOString();
-          updateStep(step.id, { status: 'failed', completedAt, error, retryPending: false });
-          loop = { ...loop, status: 'failed', completedAt, error };
-          onUpdate(loop);
-          return loop;
         }
-
-        previousOutputs.push(output);
-        updateStep(step.id, { status: 'completed', completedAt: new Date().toISOString(), output });
+        const request: ProviderRequest = {
+          userRequest: loop.userRequest,
+          stepTitle: step.title,
+          previousOutputs: parallel ? step.dependsOn!.map((ref) => loop.steps[ref - 1]!.output!) : [...previousOutputs],
+          isFinalStep: step.isFinal ?? index === initial.steps.length - 1,
+        };
+        const builtRequest = this.planner.buildRequest?.(request, index) ?? request;
+        // Preserve the exact input across attempts, even with an injected adapter.
+        const executionRequest = Object.freeze({ ...builtRequest, previousOutputs: Object.freeze([...builtRequest.previousOutputs]) });
+        throwIfCancelled(signal);
+        const execute = (target: AIProvider, changes?: Partial<LoopStep>): Promise<ProviderResponse> =>
+          slots.run(target.id, signal, async () => {
+            throwIfCancelled(signal);
+            if (changes) updateStep(step.id, changes);
+            const pending = target.execute(executionRequest, { signal, executionId: loop.id });
+            if (changes) onUpdate(loop);
+            return pending;
+          });
+        let response: ProviderResponse;
+        try {
+          try {
+            response = await execute(provider);
+          } catch (cause) {
+            throwIfCancelled(signal);
+            if (!retryAvailable || !canRetryAutoTextStep(cause)) throw cause;
+            // Reserve synchronously before waiting so parallel failures cannot both retry.
+            retryAvailable = false;
+            updateStep(step.id, { retryPending: true });
+            onUpdate(loop);
+            throwIfCancelled(signal);
+            await abortable(() => (this.autoTextRetry?.wait ?? waitForAutoStepRetry)(signal), signal);
+            response = await execute(provider, { retryPending: false, retryCount: 1 });
+          }
+        } catch (cause) {
+          throwIfCancelled(signal);
+          if (!fallbackAvailable || !canRetryAutoTextStep(cause)) throw cause;
+          // Reserve before asynchronous lookup or provider-slot waiting.
+          fallbackAvailable = false;
+          const alternative = await this.autoTextFallback!.select(provider.id, signal);
+          throwIfCancelled(signal);
+          if (!alternative || alternative.id === provider.id) throw new ProviderError('FALLBACK_UNAVAILABLE');
+          // Deliberately outside the retry/fallback catches: exactly one alternative call.
+          response = await execute(alternative, { originalProvider: loop.steps[index]!.originalProvider ?? step.assignedProvider,
+            assignedProvider: { id: alternative.id, displayName: alternative.displayName }, fallbackCount: 1 });
+        }
+        throwIfCancelled(signal);
+        output = response.output;
+        this.planner.validateOutput?.(output);
+        if (!output.trim()) throw new Error('AI가 비어 있는 결과를 반환했습니다.');
+      } catch (cause: unknown) {
+        if (signal.aborted) return;
+        if (isCancellation(cause, options.signal)) { stop.abort(); return; }
+        const error = initial.collaboration || initial.auto
+          ? `${loop.steps[index]!.assignedProvider.displayName} ${step.title} 단계에서 작업을 완료하지 못했습니다. ${toProviderFailure(cause).message}`
+          : cause instanceof Error ? cause.message : '작업 중 알 수 없는 오류가 발생했습니다.';
+        const completedAt = new Date().toISOString();
+        updateStep(step.id, { status: 'failed', completedAt, error, retryPending: false });
+        failure = error;
+        // Internal sibling abort must not turn the failing Loop into user cancellation.
+        stop.abort();
         onUpdate(loop);
+        return;
       }
 
-      if (options.signal?.aborted) return cancelled();
+      previousOutputs[index] = output;
+      updateStep(step.id, { status: 'completed', completedAt: new Date().toISOString(), output });
+      onUpdate(loop);
+    };
+
+    try {
+      onUpdate(loop);
+      if (parallel) {
+        const active = new Map<number, Promise<void>>();
+        while (!signal.aborted) {
+          for (const [index, step] of loop.steps.entries()) {
+            if (signal.aborted || active.size >= MAX_CONCURRENT_STEPS) break;
+            if (step.status !== 'pending' || active.has(index) || slots.has(step.assignedProvider.id)
+              || !step.dependsOn!.every((ref) => loop.steps[ref - 1]!.status === 'completed')) continue;
+            const pending = executeStep(index).finally(() => active.delete(index));
+            active.set(index, pending);
+          }
+          if (!active.size) break;
+          await Promise.race(active.values());
+        }
+        // Wait for every IPC response/cancellation acknowledgement before allowing Start.
+        await Promise.allSettled(active.values());
+      } else {
+        for (const index of initial.steps.keys()) { if (signal.aborted) break; await executeStep(index); }
+      }
+
+      if (failure) {
+        const completedAt = new Date().toISOString();
+        loop = { ...loop, status: 'failed', completedAt, error: failure,
+          steps: loop.steps.map((step) => step.status === 'running'
+            ? { ...step, status: 'cancelled', completedAt, retryPending: false } : step) };
+        onUpdate(loop); return loop;
+      }
+      if (signal.aborted) return cancelled();
 
       loop = {
         ...loop,

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { _electron } from 'playwright-core';
+import { launchDesktop, captureDesktop, background } from './smoke-window.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const artifacts = path.join(root, 'artifacts');
@@ -18,7 +18,7 @@ const development = process.argv.includes('--dev');
 const mode = development ? 'development' : 'production';
 const server = development ? await (await import('vite')).createServer() : undefined;
 await server?.listen();
-const desktop = await _electron.launch({
+const desktop = await launchDesktop({
   executablePath: electronPath,
   args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`],
   cwd: root,
@@ -46,7 +46,7 @@ try {
   // Reload after attaching listeners so initial render errors are also checked.
   await page.reload();
   await heading.waitFor();
-  await desktop.evaluate(async ({ BrowserWindow }) => {
+  if (!background) await desktop.evaluate(async ({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
     if (!window.isVisible()) {
       await new Promise((resolve, reject) => {
@@ -59,7 +59,7 @@ try {
     const window = BrowserWindow.getAllWindows()[0];
     return { visible: window.isVisible(), ...window.webContents.getLastWebPreferences() };
   });
-  assert.equal(preferences.visible, true, 'The real desktop window must be visible.');
+  assert.equal(preferences.visible, !background, 'The real desktop window must be visible.');
   assert.equal(preferences.contextIsolation, true);
   assert.equal(preferences.nodeIntegration, false);
   assert.equal(preferences.sandbox, true);
@@ -90,7 +90,7 @@ try {
   assert.equal(await start.isDisabled(), true, 'Whitespace requests must be disabled.');
   assert.equal(await page.getByTestId('loop').count(), 0);
   await input.fill('전기차 시장을 조사해서 간단한 보고서를 만들어줘.');
-  await page.screenshot({ path: path.join(artifacts, `${mode}-01-ready.png`), fullPage: true });
+  await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-01-ready.png`), fullPage: true });
 
   await page.evaluate(() => {
     window.__loopSmokeEvents = [];
@@ -109,7 +109,7 @@ try {
   assert.equal(await input.isDisabled(), true);
   assert.equal(await providerChoice.isDisabled(), true);
   assert.equal(await page.getByRole('button', { name: 'Loop 진행 중' }).isDisabled(), true);
-  await page.screenshot({ path: path.join(artifacts, `${mode}-02-running.png`), fullPage: true });
+  await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-02-running.png`), fullPage: true });
   await page.locator('[data-testid="loop"][data-status="completed"]').waitFor({ timeout: 15_000 });
   const result = await page.getByTestId('final-result').innerText();
   assert.match(result, /전기차 시장/);
@@ -127,7 +127,7 @@ try {
   }
   await page.getByText('단계 결과 보기', { exact: true }).first().click();
   assert.equal(await page.locator('details[open]').count(), 1);
-  await page.screenshot({ path: path.join(artifacts, `${mode}-03-completed.png`), fullPage: true });
+  await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-03-completed.png`), fullPage: true });
 
   const navigation = page.getByRole('navigation', { name: '주 메뉴' });
   const loopNavigation = navigation.getByRole('button', { name: 'Loop', exact: true });
@@ -155,7 +155,7 @@ try {
   await page.getByRole('button', { name: '새로고침', exact: true }).click();
   await page.getByRole('button', { name: '새로고침', exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.seohoKimLoop.listProviders()), connections);
-  await page.screenshot({ path: path.join(artifacts, `${mode}-05-connections.png`), fullPage: true });
+  await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-05-connections.png`), fullPage: true });
   await loopNavigation.click();
   assert.equal(await loopNavigation.getAttribute('aria-current'), 'page');
   assert.equal(await input.inputValue(), '전기차 시장을 조사해서 간단한 보고서를 만들어줘.');
@@ -171,7 +171,7 @@ try {
   await connectionsNavigation.click();
   await page.getByRole('button', { name: '새로고침', exact: true }).click();
   await page.getByRole('button', { name: '새로고침', exact: true }).waitFor();
-  await page.screenshot({ path: path.join(artifacts, `${mode}-06-connections-minimum.png`), fullPage: true });
+  await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-06-connections-minimum.png`), fullPage: true });
   const connectionsLayout = await page.evaluate(() => {
     const cards = [...document.querySelectorAll('[data-testid="connection-card"]')];
     const rectangles = cards.map((card) => card.getBoundingClientRect());
@@ -195,7 +195,7 @@ try {
   }));
   assert.ok(layout.contentWidth <= layout.width, 'The desktop must not overflow horizontally.');
   assert.deepEqual(layout.overflowing, []);
-  await page.screenshot({ path: path.join(artifacts, `${mode}-04-minimum-window.png`), fullPage: true });
+  await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-04-minimum-window.png`), fullPage: true });
 
   // Exercise both a failed IPC reply and a rejected invocation without adding app test APIs.
   for (const failure of ['reply', 'rejection']) {
@@ -233,7 +233,7 @@ try {
     mode,
     platform: process.platform,
     processId: desktop.process().pid,
-    checks: ['visible Electron window', 'renderer isolation', 'limited preload bridge', 'Auto default without implicit Mock', 'Single Mock and unconfigured provider disabled', 'empty input rejection', 'task entry', 'Start Loop', 'five sequential steps through IPC', 'final result', 'step output', 'second Loop', 'minimum window and long text', 'Connections cards and missing configuration', 'Mock has no check button', 'unconfigured check disabled and safely rejected by main', 'shared connection refresh', 'navigation preserves input and results', 'navigation during execution', 'Connections minimum window', 'safe lookup failure and recovery'],
+    checks: [background ? 'hidden Electron window' : 'visible Electron window', 'renderer isolation', 'limited preload bridge', 'Auto default without implicit Mock', 'Single Mock and unconfigured provider disabled', 'empty input rejection', 'task entry', 'Start Loop', 'five sequential steps through IPC', 'final result', 'step output', 'second Loop', 'minimum window and long text', 'Connections cards and missing configuration', 'Mock has no check button', 'unconfigured check disabled and safely rejected by main', 'shared connection refresh', 'navigation preserves input and results', 'navigation during execution', 'Connections minimum window', 'safe lookup failure and recovery'],
     transitions,
     layout,
     connectionsLayout,
@@ -244,7 +244,7 @@ try {
   console.log(`PASS: ${mode} desktop smoke — ${report.checks.join(', ')}`);
 } catch (error) {
   const page = desktop.windows()[0];
-  if (page && !page.isClosed()) await page.screenshot({ path: path.join(artifacts, `${mode}-failure.png`), fullPage: true }).catch(() => {});
+  if (page && !page.isClosed()) await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-failure.png`), fullPage: true }).catch(() => {});
   throw error;
 } finally {
   await desktop.close();

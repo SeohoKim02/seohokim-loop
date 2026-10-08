@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { _electron } from 'playwright-core';
+import { launchDesktop, captureDesktop } from './smoke-window.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const artifacts = path.join(root, 'artifacts');
@@ -103,7 +103,7 @@ async function launch(ids, bases) {
   const env = { ...environment };
   if (ids.includes('anthropic')) Object.assign(env, { SEOHOKIM_LOOP_ANTHROPIC_API_KEY: secrets[1], SEOHOKIM_LOOP_ANTHROPIC_MODEL: 'test-claude' });
   if (ids.includes('openai-compatible')) Object.assign(env, { SEOHOKIM_LOOP_OPENAI_API_KEY: secrets[0], SEOHOKIM_LOOP_OPENAI_BASE_URL: `${bases[0]}/v1`, SEOHOKIM_LOOP_OPENAI_MODEL: 'test-openai' });
-  desktop = await _electron.launch({ executablePath: electronPath, args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`], cwd: root, env, timeout: 30000 });
+  desktop = await launchDesktop({ executablePath: electronPath, args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`], cwd: root, env, timeout: 30000 });
   desktop.process().stdout?.on('data', (d) => logs.push(d.toString())); desktop.process().stderr?.on('data', (d) => logs.push(d.toString()));
   const page = await desktop.firstWindow(); page.on('pageerror', () => errors.push('Renderer error.'));
   page.on('console', (entry) => { if (entry.type() === 'error') errors.push('Renderer console error.'); });
@@ -149,7 +149,7 @@ try {
             || [...document.querySelectorAll('.card, .step-content, .execution-actions button')].some((e) => e.scrollWidth > e.clientWidth + 1),
           overlap: rects.some((a, i) => rects.slice(i + 1).some((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)) };
         }); assert.deepEqual(layout, { overflow: false, overlap: false });
-        await noSecrets(page); await page.screenshot({ path: path.join(artifacts, `${mode}-${ids.join('-')}-${kind}.png`), fullPage: true });
+        await noSecrets(page); await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-${ids.join('-')}-${kind}.png`), fullPage: true });
         if (kind === 'http-cancel') {
           await stop.click(); await page.locator('[data-testid="loop"][data-status="cancelled"]').waitFor(); await deadline(current.aborted.promise);
           current.release.resolve(); await new Promise((resolve) => setImmediate(resolve));

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { _electron } from 'playwright-core';
+import { launchDesktop, captureDesktop } from './smoke-window.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const development = process.argv.includes('--dev');
@@ -52,7 +52,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 let desktop;
 let vite;
 async function launch(env = environment) {
-  desktop = await _electron.launch({ executablePath: electronPath, args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`], cwd: root, env, timeout: 30_000 });
+  desktop = await launchDesktop({ executablePath: electronPath, args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`], cwd: root, env, timeout: 30_000 });
   desktop.process().stderr?.on('data', (data) => logs.push(data.toString()));
   desktop.process().stdout?.on('data', (data) => logs.push(data.toString()));
   const page = await desktop.firstWindow();
@@ -143,7 +143,7 @@ try {
   await page.getByRole('button', { name: '새로고침', exact: true }).click();
   await page.getByRole('button', { name: '새로고침', exact: true }).waitFor();
   assert.equal(calls, beforeRefresh);
-  await page.screenshot({ path: path.join(artifacts, `${mode}-saved.png`), fullPage: true });
+  await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-saved.png`), fullPage: true });
 
   await page.getByRole('navigation').getByRole('button', { name: 'Loop', exact: true }).click();
   const input = page.getByRole('textbox', { name: '새 작업' });
@@ -162,7 +162,7 @@ try {
   await page.getByRole('article', { name: 'OpenAI-compatible', exact: true }).getByRole('button', { name: '연결 수정', exact: true }).click();
   assert.equal(await password.inputValue(), '');
   await page.getByLabel('Model', { exact: true }).scrollIntoViewIfNeeded();
-  await page.screenshot({ path: path.join(artifacts, `${mode}-editor-minimum.png`), fullPage: false });
+  await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-editor-minimum.png`), fullPage: false });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth
     || [...document.querySelectorAll('.connection-card, .connection-editor')].some((element) => element.scrollWidth > element.clientWidth + 1)), false);
   await page.getByRole('button', { name: '취소', exact: true }).click();

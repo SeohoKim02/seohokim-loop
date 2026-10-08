@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { _electron } from 'playwright-core';
+import { launchDesktop, captureDesktop } from './smoke-window.mjs';
 
 const live = process.argv.includes('--live');
 const checkOnly = process.argv.includes('--check-only');
@@ -95,7 +95,7 @@ try {
     vite = await (await import('vite')).createServer();
     await vite.listen();
   }
-  desktop = await _electron.launch({ executablePath: electronPath, args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`], cwd: root, env: environment, timeout: 30_000 });
+  desktop = await launchDesktop({ executablePath: electronPath, args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`], cwd: root, env: environment, timeout: 30_000 });
   const page = await desktop.firstWindow();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   page.on('pageerror', () => errors.push('Renderer runtime error.'));
@@ -126,7 +126,7 @@ try {
   await page.getByRole('button', { name: '새로고침', exact: true }).click();
   await page.getByRole('button', { name: '새로고침', exact: true }).waitFor();
   assert.equal(calls, 0, 'Connections navigation and refresh must not call the AI.');
-  await page.screenshot({ path: path.join(artifacts, `${mode}-connections.png`), fullPage: true });
+  await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-connections.png`), fullPage: true });
   await navigation.getByRole('button', { name: 'Loop', exact: true }).click();
   assert.equal(await page.evaluate(() => typeof window.process), 'undefined');
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
@@ -152,7 +152,7 @@ try {
     assert.equal(await externalCard.getAttribute('data-state'), 'ready');
     assert.equal(await externalCard.locator('time').count(), 1);
     assert.ok(!(await page.locator('body').innerText()).includes(secret));
-    await page.screenshot({ path: path.join(artifacts, `${mode}-checked.png`), fullPage: true });
+    await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-checked.png`), fullPage: true });
   } else {
   await select.selectOption('openai-compatible');
   const input = page.getByRole('textbox', { name: '새 작업' });
@@ -169,7 +169,7 @@ try {
     assert.equal(calls, 1);
   }
   assert.ok(!(await page.locator('.demo-tag').innerText()).includes('예시 결과'));
-  await page.screenshot({ path: path.join(artifacts, `${mode}-completed.png`), fullPage: true });
+  await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-completed.png`), fullPage: true });
 
   if (!live) {
     for (const [nextMode, errorCode] of [['http-error', 'HTTP_ERROR'], ['parse-error', 'RESPONSE_PARSE_ERROR']]) {
@@ -181,7 +181,7 @@ try {
       assert.match(await page.getByRole('alert').innerText(), new RegExp(errorCode));
       assert.ok(!(await page.locator('body').innerText()).includes(secret));
     }
-    await page.screenshot({ path: path.join(artifacts, `${mode}-failed.png`), fullPage: true });
+    await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-failed.png`), fullPage: true });
     responseMode = 'success';
     await start.click();
     await page.locator('[data-testid="loop"][data-status="completed"]').waitFor();
@@ -212,7 +212,7 @@ try {
     await page.getByRole('button', { name: '새로고침', exact: true }).waitFor();
     assert.equal(await externalCard.locator('time').getAttribute('datetime'), checkedAt);
     assert.equal(checkCalls, 1, 'Refresh must retain check state without sending a check.');
-    await page.screenshot({ path: path.join(artifacts, `${mode}-check-success.png`), fullPage: true });
+    await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-check-success.png`), fullPage: true });
 
     for (const [nextMode, message] of [
       ['http-error', '인증 정보를 확인해주세요.'],
@@ -238,7 +238,7 @@ try {
       assert.equal(await externalCard.locator('[data-check-status]').getAttribute('data-check-status'), 'failed');
     }
     await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(860, 640));
-    await page.screenshot({ path: path.join(artifacts, `${mode}-check-failed-minimum.png`), fullPage: true });
+    await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-check-failed-minimum.png`), fullPage: true });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth
       || [...document.querySelectorAll('.connection-card, .connection-check')].some((element) => element.scrollWidth > element.clientWidth + 1)), false);
     responseMode = 'success';

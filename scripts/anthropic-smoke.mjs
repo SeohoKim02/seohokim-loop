@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { _electron } from 'playwright-core';
+import { launchDesktop, captureDesktop, background } from './smoke-window.mjs';
 
 const live = process.argv.includes('--live');
 const development = process.argv.includes('--dev');
@@ -72,7 +72,7 @@ const base = server ? `http://127.0.0.1:${server.address().port}` : undefined;
 let desktop;
 let vite;
 async function launch(env = environment) {
-  desktop = await _electron.launch({ executablePath: electronPath,
+  desktop = await launchDesktop({ executablePath: electronPath,
     args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`], cwd: root, env, timeout: 30_000 });
   desktop.process().stdout?.on('data', (data) => logs.push(data.toString()));
   desktop.process().stderr?.on('data', (data) => logs.push(data.toString()));
@@ -83,7 +83,7 @@ async function launch(env = environment) {
   await page.getByRole('heading', { name: '할 일을 적으면, Loop가 이어갑니다.' }).waitFor();
   assert.equal(await page.locator('#execution-mode').inputValue(), 'auto');
   await page.locator('#execution-mode').selectOption('single');
-  await desktop.evaluate(async ({ BrowserWindow }) => {
+  if (!background) await desktop.evaluate(async ({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
     if (!window.isVisible()) await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Desktop did not show.')), 5_000);
@@ -105,7 +105,7 @@ async function launch(env = environment) {
     const window = BrowserWindow.getAllWindows()[0];
     return { visible: window.isVisible(), ...window.webContents.getLastWebPreferences() };
   });
-  assert.equal(preferences.visible, true); assert.equal(preferences.contextIsolation, true);
+  assert.equal(preferences.visible, !background); assert.equal(preferences.contextIsolation, true);
   assert.equal(preferences.nodeIntegration, false); assert.equal(preferences.sandbox, true);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
   assert.equal(await page.evaluate(() => typeof window.process), 'undefined');
@@ -188,7 +188,7 @@ try {
     await page.getByRole('button', { name: '새로고침', exact: true }).click();
     await card(page).getByRole('button', { name: '연결 수정', exact: true }).waitFor();
     assert.equal(claudeCalls + openaiCalls, calls);
-    await page.screenshot({ path: path.join(artifacts, `${mode}-connections.png`), fullPage: true });
+    await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-connections.png`), fullPage: true });
     await loop(page, 'anthropic', /CLAUDE_DESKTOP_OK/);
     await loop(page, 'openai-compatible', /OPENAI_REGRESSION_OK/);
     const beforeMock = claudeCalls + openaiCalls;
@@ -197,7 +197,7 @@ try {
     await card(page).getByRole('button', { name: '연결 수정', exact: true }).click();
     assert.equal(await card(page).getByLabel('API Key', { exact: true }).inputValue(), '');
     await card(page).getByLabel('Model', { exact: true }).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: path.join(artifacts, `${mode}-minimum.png`), fullPage: false });
+    await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-minimum.png`), fullPage: false });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth
       || [...document.querySelectorAll('.connection-card, .connection-editor')].some((element) => element.scrollWidth > element.clientWidth + 1)), false);
     await card(page).getByRole('button', { name: '취소', exact: true }).click(); await noSecrets(page);

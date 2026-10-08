@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { _electron } from 'playwright-core';
+import { launchDesktop, captureDesktop } from './smoke-window.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const artifacts = path.join(root, 'artifacts');
@@ -83,7 +83,7 @@ try {
   Object.assign(environment, { SEOHOKIM_LOOP_OPENAI_API_KEY: secrets[0], SEOHOKIM_LOOP_OPENAI_BASE_URL: `${openaiBase}/v1`,
     SEOHOKIM_LOOP_OPENAI_MODEL: 'test-openai', SEOHOKIM_LOOP_ANTHROPIC_API_KEY: secrets[1], SEOHOKIM_LOOP_ANTHROPIC_MODEL: 'test-claude' });
   if (development) { vite = await (await import('vite')).createServer(); await vite.listen(); }
-  desktop = await _electron.launch({ executablePath: electronPath, args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`],
+  desktop = await launchDesktop({ executablePath: electronPath, args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`],
     cwd: root, env: environment, timeout: 30_000 });
   desktop.process().stdout?.on('data', (data) => logs.push(data.toString())); desktop.process().stderr?.on('data', (data) => logs.push(data.toString()));
   const page = await desktop.firstWindow();
@@ -129,7 +129,7 @@ try {
     }));
     assert.equal(buttons.length, 2); assert.ok(buttons.every((b) => b.content <= b.width + 1));
     const [a, b] = buttons; assert.equal(a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top, false);
-    if (kind === 'auto' && holdAt === 0) await page.screenshot({ path: path.join(artifacts, `${mode}-running-minimum.png`) });
+    if (kind === 'auto' && holdAt === 0) await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-running-minimum.png`) });
     const cancelStarted = Date.now();
     await stop.evaluate((button) => { button.click(); button.click(); button.click(); });
     await page.locator('[data-testid="loop"][data-status="cancelled"]').waitFor({ timeout: 5000 });
@@ -157,7 +157,7 @@ try {
     } else { await goConnections(); await goLoop(); }
     assert.equal(await page.getByTestId('loop').getAttribute('data-status'), 'cancelled');
     assert.equal(await page.getByTestId('final-result').count(), 0); await noSecrets(page);
-    await page.screenshot({ path: path.join(artifacts, `${mode}-${kind}-${holdAt}-${sequence[holdAt]}-cancelled.png`), fullPage: true });
+    await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-${kind}-${holdAt}-${sequence[holdAt]}-cancelled.png`), fullPage: true });
   }
   async function normalRun(kind, sequence) {
     const before = requests.length; const current = prepare(kind, sequence);
@@ -202,7 +202,7 @@ try {
   console.log(`PASS: ${mode} — 10 server-observed disconnects, all modes cancel and recover, connection check remains independent.`);
 } catch (error) {
   const page = desktop?.windows()[0];
-  if (page && !page.isClosed()) await page.screenshot({ path: path.join(artifacts, `${mode}-failure.png`), fullPage: true }).catch(() => {});
+  if (page && !page.isClosed()) await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-failure.png`), fullPage: true }).catch(() => {});
   throw error;
 } finally {
   checkResponse?.destroy(); await desktop?.close(); await vite?.close();

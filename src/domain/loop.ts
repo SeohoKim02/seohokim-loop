@@ -16,6 +16,7 @@ export interface PlannedStep {
   role?: CollaborationRole | AutoRole;
   objective?: string;
   usesPreviousOutputs?: boolean;
+  dependsOn?: readonly number[];
   isFinal?: boolean;
 }
 
@@ -29,6 +30,7 @@ export interface LoopStep {
   readonly role?: CollaborationRole | AutoRole;
   readonly objective?: string;
   readonly usesPreviousOutputs?: boolean;
+  readonly dependsOn?: readonly number[];
   readonly isFinal?: boolean;
   readonly startedAt?: string;
   readonly completedAt?: string;
@@ -98,6 +100,7 @@ export function createLoop(
         status: 'pending',
         assignedProvider: { id: assigned.id, displayName: assigned.displayName },
         ...(step.role ? { role: step.role } : {}),
+        ...(step.dependsOn !== undefined ? { dependsOn: Object.freeze([...step.dependsOn]) } : {}),
         ...(step.objective !== undefined ? { objective: step.objective, usesPreviousOutputs: step.usesPreviousOutputs, isFinal: step.isFinal } : {}),
         retryCount: 0,
         fallbackCount: 0,

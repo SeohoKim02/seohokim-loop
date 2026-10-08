@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { _electron } from 'playwright-core';
+import { launchDesktop, captureDesktop } from './smoke-window.mjs';
 
 const live = process.argv.includes('--live');
 const development = process.argv.includes('--dev');
@@ -94,7 +94,7 @@ try {
       SEOHOKIM_LOOP_OPENAI_MODEL: 'test-openai', SEOHOKIM_LOOP_ANTHROPIC_API_KEY: secrets[1], SEOHOKIM_LOOP_ANTHROPIC_MODEL: 'test-claude' });
   }
   if (development) { vite = await (await import('vite')).createServer(); await vite.listen(); }
-  desktop = await _electron.launch({ executablePath: electronPath, args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`],
+  desktop = await launchDesktop({ executablePath: electronPath, args: [root, ...(development ? ['--dev'] : []), `--user-data-dir=${profile}`],
     cwd: root, env: environment, timeout: 30_000 });
   desktop.process().stdout?.on('data', (data) => logs.push(data.toString()));
   desktop.process().stderr?.on('data', (data) => logs.push(data.toString()));
@@ -151,7 +151,7 @@ try {
           await goConnections();
           for (const button of await page.getByRole('button', { name: '연결 수정', exact: true }).all()) assert.equal(await button.isDisabled(), true);
           await goLoop(); assert.equal(await reviewerChoice.inputValue(), reviewer);
-          await page.screenshot({ path: path.join(artifacts, `${mode}-${primary}-reviewing.png`), fullPage: true });
+          await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-${primary}-reviewing.png`), fullPage: true });
         }
         releases.shift()();
       }
@@ -169,7 +169,7 @@ try {
     }
     await goConnections(); await goLoop(); assert.equal(await page.getByTestId('final-result').innerText(), result);
     await noSecrets(page);
-    if (!live) await page.screenshot({ path: path.join(artifacts, `${mode}-${primary}-completed.png`), fullPage: true });
+    if (!live) await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-${primary}-completed.png`), fullPage: true });
   }
   if (!live) {
     await primaryChoice.selectOption('openai-compatible'); await reviewerChoice.selectOption('anthropic');
@@ -184,7 +184,7 @@ try {
     }
     await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(860, 640));
     await primaryChoice.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: path.join(artifacts, `${mode}-minimum.png`), fullPage: false });
+    await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-minimum.png`), fullPage: false });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth
       || [...document.querySelectorAll('.card, .step-content, .provider-choice')].some((element) => element.scrollWidth > element.clientWidth + 1)), false);
     await modeChoice.selectOption('single');

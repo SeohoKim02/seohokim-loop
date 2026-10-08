@@ -6,6 +6,7 @@ import { connectionCheckFailure } from '../src/providers/connection-check.ts';
 import type { ProviderRuntime } from './provider-runtime.ts';
 import type { ConnectionConfiguration } from '../src/providers/connection-configuration.ts';
 import { abortable, throwIfCancelled } from '../src/providers/cancellation.ts';
+import { MAX_CONCURRENT_STEPS } from '../src/providers/execution-limits.ts';
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -51,14 +52,13 @@ export interface ProviderGateway extends ProviderBridge { dispose(): void }
 
 // Transport-independent handler so hostile payloads and error sanitization are testable.
 export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick<ProviderRuntime, 'getConfiguration' | 'saveConfiguration' | 'removeConfiguration'>): ProviderGateway {
-  let busy = false;
-  let active: { id?: string; controller: AbortController } | undefined;
+  const active = new Set<{ id?: string; providerId: string; controller: AbortController }>();
   let disposed = false;
   let configuring = false;
   // Health checks never acquire or change the Loop execution lock.
   const checking = new Set<string>();
   async function change(action: () => Promise<ConnectionConfiguration>): Promise<ProviderReply<ConnectionConfiguration>> {
-    if (busy || checking.size || configuring) return { ok: false, error: toProviderFailure(new ProviderError('CONFIG_BUSY')) };
+    if (active.size || checking.size || configuring) return { ok: false, error: toProviderFailure(new ProviderError('CONFIG_BUSY')) };
     configuring = true;
     try { return { ok: true, value: await action() }; }
     catch (cause) { return { ok: false, error: toProviderFailure(cause) }; }
@@ -71,14 +71,13 @@ export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick
   return {
     dispose() {
       disposed = true;
-      active?.controller.abort();
-      active = undefined;
+      for (const request of active) request.controller.abort();
     },
     async cancelExecution(executionId: unknown) {
       if (!validExecutionId(executionId)) return { ok: false, error: toProviderFailure(new ProviderError('INVALID_REQUEST')) };
-      if (!active || active.id !== executionId) return { ok: true, value: { cancelled: false } };
-      active.controller.abort();
-      return { ok: true, value: { cancelled: true } };
+      const matching = [...active].filter((request) => request.id === executionId);
+      for (const request of matching) request.controller.abort();
+      return { ok: true, value: { cancelled: matching.length > 0 } };
     },
     async getConfiguration(providerId) {
       try { return { ok: true, value: configurationRuntime().getConfiguration(providerId) }; }
@@ -109,16 +108,19 @@ export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick
       }
     },
     async executeProvider(value: unknown): Promise<ProviderReply<ProviderResponse>> {
-      let acquired = false;
+      let acquired: { id?: string; providerId: string; controller: AbortController } | undefined;
       try {
         const { providerId, request, executionId } = validateExecution(value);
         if (disposed) throw new ProviderError('IPC_UNAVAILABLE');
-        if (busy || configuring) throw new ProviderError('BUSY');
+        // Only requests in the same identified Loop may overlap. Legacy callers
+        // without an ID retain exclusive execution. No new IPC capability is needed.
+        if (configuring || active.size >= MAX_CONCURRENT_STEPS || [...active].some((request) =>
+          !executionId || request.id !== executionId || request.providerId === providerId || request.controller.signal.aborted))
+          throw new ProviderError('BUSY');
         const provider = registry.get(providerId);
-        busy = true;
-        acquired = true;
         const controller = new AbortController();
-        active = { id: executionId, controller };
+        acquired = { id: executionId, providerId, controller };
+        active.add(acquired);
         const response = await abortable(() => provider.execute(request, { signal: controller.signal }), controller.signal);
         throwIfCancelled(controller.signal);
         if (!response || !text(response.output, 200_000)) throw new ProviderError('EXECUTION_FAILED');
@@ -126,7 +128,7 @@ export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick
       } catch (cause) {
         return { ok: false, error: toProviderFailure(cause) };
       } finally {
-        if (acquired) { busy = false; active = undefined; }
+        if (acquired) active.delete(acquired);
       }
     },
   };
