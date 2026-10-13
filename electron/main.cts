@@ -8,6 +8,8 @@ import { createProviderGateway } from './provider-gateway.ts';
 import { registerProviderIpc } from './provider-ipc.ts';
 import { createResultExporter } from './result-export.ts';
 import { registerResultExportIpc } from './result-export-ipc.ts';
+import { LoopHistoryStore } from './history-store.ts';
+import { registerHistoryIpc } from './history-ipc.ts';
 
 const isDevelopment = process.argv.includes('--dev') && !app.isPackaged;
 app.setName('SeohoKim Loop');
@@ -46,6 +48,16 @@ async function createWindow(): Promise<void> {
   });
 
   const gateway = createProviderGateway(runtime.registry, runtime);
+  const history = new LoopHistoryStore(app.getPath('userData'), encryption);
+  const removeHistoryIpc = registerHistoryIpc(ipcMain, window.webContents, rendererUrl, history);
+  let drainingHistory = false;
+  app.on('before-quit', (event) => {
+    if (!history.pending) return;
+    event.preventDefault();
+    if (drainingHistory) return;
+    drainingHistory = true;
+    void history.close().finally(() => app.quit());
+  });
   const removeProviderIpc = registerProviderIpc(ipcMain, window.webContents, rendererUrl, gateway);
   const removeResultExportIpc = registerResultExportIpc(ipcMain, window.webContents, rendererUrl,
     createResultExporter((options) => dialog.showSaveDialog(window, options)));
@@ -55,6 +67,7 @@ async function createWindow(): Promise<void> {
     gateway.dispose();
     removeProviderIpc();
     removeResultExportIpc();
+    removeHistoryIpc();
     app.removeListener('before-quit', disposeExecution);
   });
 

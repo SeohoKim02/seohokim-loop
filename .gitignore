@@ -11,5 +11,6 @@ openai-compatible-connection.json
 openai-compatible-connection.json.tmp
 anthropic-connection.json
 anthropic-connection.json.tmp
+loop-history/
 .DS_Store
 Thumbs.db

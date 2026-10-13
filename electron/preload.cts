@@ -1,9 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ProviderBridge } from '../src/providers/provider-ipc.ts';
 import type { ResultExportBridge } from '../src/application/result-export.ts';
+import type { HistoryBridge } from '../src/application/history-ipc.ts';
 
 // Sandboxed preload: fixed operations only; no generic IPC, filesystem or credential read API.
-const bridge: ProviderBridge & ResultExportBridge = {
+const bridge: ProviderBridge & ResultExportBridge & HistoryBridge = {
+  saveHistory: (input) => ipcRenderer.invoke('seohokim-loop:history:save', input),
+  listHistory: () => ipcRenderer.invoke('seohokim-loop:history:list'),
+  getHistory: (id) => ipcRenderer.invoke('seohokim-loop:history:get', id),
+  deleteHistory: (id) => ipcRenderer.invoke('seohokim-loop:history:delete', id),
   exportMarkdown: (input) => ipcRenderer.invoke('seohokim-loop:result:export-markdown', input),
   listProviders: () => ipcRenderer.invoke('seohokim-loop:providers:list'),
   executeProvider: (input) => ipcRenderer.invoke('seohokim-loop:providers:execute', input),

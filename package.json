@@ -22,6 +22,7 @@
     "test:auto-fallback": "npm run build && node scripts/auto-fallback-smoke.mjs",
     "test:parallel": "npm run build && node scripts/parallel-smoke.mjs --background",
     "test:export": "npm run build && node scripts/export-smoke.mjs --background",
+    "test:history": "npm run build && node scripts/history-smoke.mjs --background",
     "test:cancellation": "npm run build && node scripts/cancellation-smoke.mjs",
     "smoke:auto": "npm run build && node scripts/auto-smoke.mjs --live",
     "smoke:collaboration": "npm run build && node scripts/collaboration-smoke.mjs --live",

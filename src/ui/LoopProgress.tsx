@@ -17,7 +17,7 @@ const formatTime = (iso: string): string => new Date(iso).toLocaleTimeString('ko
   hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
 });
 
-export function LoopProgress({ loop }: { loop: Loop }) {
+export function LoopProgress({ loop, idPrefix = '' }: { loop: Loop; idPrefix?: string }) {
   const completed = loop.steps.filter((step) => step.status === 'completed').length;
   const activeStep = loop.steps.find((step) => step.status === 'running');
   const activeSteps = loop.steps.filter((step) => step.status === 'running');
@@ -31,11 +31,11 @@ export function LoopProgress({ loop }: { loop: Loop }) {
 
   return (
     <div className="work-grid">
-      <section className="card progress-card" aria-labelledby="progress-title" data-testid="loop" data-status={loop.status}>
+      <section className="card progress-card" aria-labelledby={`${idPrefix}progress-title`} data-testid="loop" data-status={loop.status}>
         <div className="section-heading">
           <div>
             <p className="eyebrow">CURRENT LOOP</p>
-            <h2 id="progress-title">작업 진행</h2>
+            <h2 id={`${idPrefix}progress-title`}>작업 진행</h2>
           </div>
           <span className={`status status-${loop.status}`} data-testid="loop-status">{statusLabels[loop.status]}</span>
         </div>
@@ -72,7 +72,8 @@ export function LoopProgress({ loop }: { loop: Loop }) {
                   && <p className="provider-name" data-testid="step-fallback">다른 AI로 작업을 이어가고 있습니다.</p>}
                 {step.status === 'running' && !step.fallbackCount && (step.retryPending || step.retryCount > 0)
                   && <p className="provider-name" data-testid="step-retry">일시적인 오류가 발생해 다시 시도하고 있습니다.</p>}
-                {step.role && step.startedAt && <p className="step-time">{formatTime(step.startedAt)} 시작{step.completedAt && ` · ${formatTime(step.completedAt)} 종료`}</p>}
+                {step.startedAt && <p className="step-time">{formatTime(step.startedAt)} 시작{step.completedAt && ` · ${formatTime(step.completedAt)} 종료`}</p>}
+                {step.status === 'completed' && (step.retryCount > 0 || !!step.fallbackCount) && <p className="provider-name">재시도 {step.retryCount}회 · 다른 AI 전환 {step.fallbackCount ?? 0}회</p>}
                 {step.output && (
                   <details>
                     <summary>단계 결과 보기</summary>
@@ -90,11 +91,11 @@ export function LoopProgress({ loop }: { loop: Loop }) {
         {loop.status === 'cancelled' && <p className="cancellation-message">작업이 중지되었습니다. 완료된 결과는 단계 기록에서 확인할 수 있습니다.</p>}
       </section>
 
-      <section className="card result-card" aria-labelledby="result-title">
+      <section className="card result-card" aria-labelledby={`${idPrefix}result-title`}>
         <div className="section-heading">
           <div>
             <p className="eyebrow">FINAL RESULT</p>
-            <h2 id="result-title">최종 결과</h2>
+            <h2 id={`${idPrefix}result-title`}>최종 결과</h2>
           </div>
           {loop.status === 'completed' && <span className="result-check" aria-label="결과 준비 완료">✓</span>}
         </div>

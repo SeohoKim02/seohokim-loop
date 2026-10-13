@@ -5,14 +5,17 @@ import { useLoop } from './ui/use-loop.ts';
 import { Connections } from './ui/Connections.tsx';
 import { useConnections } from './ui/use-connections.ts';
 import { connectionStatus } from './ui/connection-status.ts';
+import { History } from './ui/History.tsx';
+import { useHistorySave } from './ui/use-history-save.ts';
 
 export function App() {
   const [request, setRequest] = useState('');
-  const [page, setPage] = useState<'loop' | 'connections'>('loop');
+  const [page, setPage] = useState<'loop' | 'connections' | 'history'>('loop');
   const connections = useConnections();
   const { providers } = connections;
   const { loop, error, isRunning, isCancelling, start, cancel, providerId, setProviderId, reviewerId, setReviewerId, executionMode, setExecutionMode } = useLoop(providers);
   const selectedProvider = providers.find((provider) => provider.id === providerId);
+  const historyNotice = useHistorySave(loop);
   const selectedReviewer = providers.find((provider) => provider.id === reviewerId);
   const collaboration = executionMode === 'collaboration';
   const automatic = executionMode === 'auto';
@@ -42,6 +45,7 @@ export function App() {
       <nav className="app-navigation" aria-label="주 메뉴">
         <button type="button" aria-current={page === 'loop' ? 'page' : undefined} onClick={() => setPage('loop')}>Loop</button>
         <button type="button" aria-current={page === 'connections' ? 'page' : undefined} onClick={() => setPage('connections')}>Connections</button>
+        <button type="button" aria-current={page === 'history' ? 'page' : undefined} onClick={() => setPage('history')}>기록</button>
       </nav>
 
       <main>
@@ -122,6 +126,7 @@ export function App() {
           {connections.error && <p className="error-message" role="alert">{connections.error}</p>}
         </form>
 
+        {historyNotice && <p className={historyNotice.failed ? 'error-message' : 'history-save-notice'} role={historyNotice.failed ? 'alert' : 'status'}>{historyNotice.message}</p>}
         {loop ? <LoopProgress loop={loop} /> : (
           <section className="empty-state" aria-labelledby="empty-title">
             <span className="empty-mark" aria-hidden="true">↗</span>
@@ -133,6 +138,7 @@ export function App() {
         )}
         </div>
         {page === 'connections' && <Connections {...connections} isLoopRunning={isRunning} />}
+        {page === 'history' && <History />}
       </main>
       <footer className="app-footer">하나의 요청, 차근차근 완성되는 결과.</footer>
     </div>

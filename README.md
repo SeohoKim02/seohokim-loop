@@ -13,7 +13,7 @@
 
 **기본 실행 방식은 자동입니다.** 사용할 실제 AI를 Connections에 연결하거나 환경 변수로 설정한 뒤 요청과 **Start Loop**만으로 실행합니다. 실제 AI가 없으면 연결 안내를 표시하며 Mock으로 자동 대체하지 않습니다. **단일 AI**로 전환하면 처음에는 Mock AI가 선택됩니다. Mock은 실제 조사·분석이나 API 호출 없이 다섯 예시 단계를 실행합니다. 단계당 750ms, 한 Loop는 약 4초입니다. 단일 AI에서 OpenAI-compatible 또는 Claude를 직접 선택하면 기존 Mock Planner의 `초안 생성` 한 단계만 실제 API를 호출하며, output이 최종 결과가 됩니다.
 
-현재 화면에는 마지막 Loop 하나만 보관하며 앱을 닫거나 창을 다시 로드하면 사라집니다. Connections의 새로고침은 작업을 유지합니다. 자동 실행은 `auto`, 단일 AI와 직접 협업은 `manual`로 기록합니다.
+작업 화면에는 마지막 Loop 하나가 표시됩니다. 완료 후 보관에 성공한 결과는 앱 재시작 뒤에도 **기록** 화면에서 볼 수 있습니다. 진행 중·실패·취소된 실행은 영구 보관하지 않으며 앱을 닫으면 사라집니다. Connections의 새로고침은 작업을 유지합니다. 기존 domain의 실행 모드는 자동 `auto`, 단일 AI와 직접 협업 `manual`을 유지합니다.
 
 ## Final Result Markdown Export v0.1
 
@@ -27,7 +27,31 @@
 
 새 경로는 `ResultExport → exportCompletedResult → preload.exportMarkdown → seohokim-loop:result:export-markdown → main exporter`입니다. 요청은 `{ status: 'completed', finalResult: string }`, 응답은 `{ status: 'saved' | 'cancelled' | 'failed' }`뿐입니다. main에서 owning window/main frame/URL, 인자 개수, 필드·타입·길이를 검증합니다. Renderer는 경로를 전달하거나 파일을 읽고 삭제할 수 없고, 응답에 경로·raw 오류·stack·credential을 넣지 않습니다. 기존 7개 Provider/Connections/취소 IPC와 분리된 8번째 작업이며 실행 엔진을 변경하지 않습니다.
 
-Markdown 파일은 **일반 텍스트**이며 Connections의 Windows 암호화 credential 저장과 별개입니다. 결과에 사용자가 포함한 민감한 내용이 있다면 저장 파일에도 그대로 포함됩니다. API Key 등 앱 내부 설정은 내보내기에 추가하지 않습니다. PDF/DOCX Export, 자동 저장, 클라우드 동기화, Loop History 영구 저장은 아직 지원하지 않습니다.
+Markdown 파일은 **일반 텍스트**이며 Connections 및 아래 History의 암호화 저장과 별개입니다. 결과에 사용자가 포함한 민감한 내용이 있다면 저장 파일에도 그대로 포함됩니다. API Key 등 앱 내부 설정은 내보내기에 추가하지 않습니다. PDF/DOCX Export, Markdown 자동 저장, 클라우드 동기화는 아직 지원하지 않습니다.
+
+## Local Loop History v0.1
+
+**Auto / Single / Manual**에서 유효한 최종 결과와 ID가 있는 Loop가 `completed`가 되면 한 번 자동 보관합니다. 실행 서비스는 변경하지 않고 App의 별도 저장 hook이 완료 상태를 관찰합니다. “기록을 보관하는 중…” 다음에 main의 저장 완료 응답을 받은 뒤 “기록에 보관되었습니다.”를 표시합니다. 화면 이동·재렌더링으로 같은 Loop를 다시 저장하지 않으며, main에서도 같은 ID·같은 스냅샷의 저장은 멱등 처리합니다. 같은 ID에 다른 내용을 덮어쓰지 않습니다.
+
+**기록** 메뉴에서 최근 완료 순으로 제목·완료 시각·실행 방식·담당 AI·단계 수를 확인합니다. **기록 열기**는 해당 기록 하나를 읽어 원래 요청, 단계별 결과·담당 AI·시각·재시도/전환 횟수와 최종 결과를 표시합니다. 목록 API는 요약만 반환하며 큰 출력과 요청 본문은 상세 API에서만 반환합니다. 현재 최대 100개 파일을 main에서 순차 복호화해 요약하며 평문 인덱스는 만들지 않습니다. 목록은 화면 진입이나 **기록 새로고침** 때 갱신됩니다. 빈 목록은 “아직 저장된 작업이 없습니다.”로 안내합니다.
+
+상세는 기존 `LoopProgress`와 Markdown Export를 재사용하는 읽기 전용 화면입니다. Start Loop·작업 중지·재실행 기능이 없고, 기록에서 **Markdown 저장**을 눌러 과거 최종 결과를 그대로 내보낼 수 있습니다. 현재 실행 중인 Loop와 과거 상세는 별도 상태이며, Auto 실행 중 기록을 열어도 실행 ID·AbortController·작업 진행은 유지합니다. 저장·목록·상세·삭제·재시작 복원·과거 결과 Export 자체의 **AI 요청은 모두 0회**입니다.
+
+저장 위치는 main이 결정하는 `app.getPath('userData')/loop-history/<Loop UUID>.loop`입니다. 실제 사용자 기록을 프로젝트 안에 쓰지 않으며 `.gitignore`도 `loop-history/`를 제외합니다. Connections 파일을 읽거나 수정하는 기능은 History Store에 없습니다. 전체 스냅샷을 JSON으로 직렬화한 후 기존 main의 비동기 **Electron safeStorage / Windows DPAPI** 경계로 암호화해 바이너리 파일로 기록합니다. 제목·요청·output을 평문 JSON이나 로그에 따로 남기지 않습니다. 암호화가 불가능하거나 실패하면 저장을 거부하며 평문 fallback은 없습니다.
+
+스키마는 `schemaVersion: 1`이며 전용 DTO에 ID, 제목, 원래 요청, `executionMode: auto | single | manual`, 생성/시작/완료 시각, completed 상태, 최종 결과와 단계 목록을 저장합니다. 단계에는 ID·제목·역할(있는 경우)·실제/원래 Provider ID와 표시 이름·시작/완료 시각·completed 상태·output·retryCount·fallbackCount를 보존합니다. Auto 제목은 기존 계획 제목을 사용하고 나머지는 요청의 짧은 첫 부분에서 제목만 만듭니다. 요청·결과 원문은 바꾸지 않습니다. Credential, Header, 설정 객체, HTTP 객체, 환경 변수, stack, controller, React 상태 전체는 스냅샷에 복사하지 않습니다.
+
+정상 기록은 **최대 100개**, 스냅샷의 UTF-8 JSON은 **기록당 2MiB**, Step은 기존 최대 5개로 제한합니다. 각 output/최종 결과는 기존 200,000자, 요청은 20,000자 제한을 유지하며 전체 크기 상한이 추가 적용됩니다. 초과분을 자르거나 오래된 기록을 조용히 삭제하지 않고 안전한 안내를 표시합니다. main의 작업 큐는 최대 8개이며 한 Store의 작업을 순서대로 처리합니다. 암호화 결과도 읽기/쓰기 크기 상한을 적용합니다.
+
+저장은 검증·직렬화·암호화 → 같은 폴더의 고유 임시 파일 기록·동기화·닫기 → 최종 ID 파일의 배타적 생성 → 임시 파일 정리 순서입니다. 최종 생성에는 같은 파일 시스템의 hard link를 사용해 이미 있는 파일을 덮어쓰지 않습니다. 지원하지 않는 파일 시스템에서는 안전하게 실패합니다. 앱 정상 종료 시 main이 이미 접수한 기록 작업을 마칠 때까지 기다립니다. 완료 상태가 renderer에서 main으로 전달되기 전의 강제 종료, 전원 장애, OS/디스크 오류까지 복구하거나 완전한 원자성을 보장하지는 않습니다.
+
+**기록 삭제** 후 별도의 **삭제 확인**을 눌러야 해당 기록만 삭제합니다. 취소하면 유지하며 다른 History, 현재 Loop, Connections는 바뀌지 않습니다. 삭제 상태도 재시작 후 유지됩니다. 전체 일괄 삭제는 없습니다. 손상·복호화 불가·알 수 없는 버전의 파일은 정상 기록으로 반환하지 않고, 목록에 “일부 기록을 불러오지 못했습니다.”를 표시하면서 정상 기록은 계속 제공합니다. 해당 파일을 자동 삭제하거나 덮어쓰지 않으며, v0.1 UI에서는 손상/미지원 기록의 복구·삭제를 제공하지 않습니다.
+
+저장 실패는 **Loop completed와 Final Result를 유지**하며 짧은 안내만 추가합니다. 현재 결과를 Markdown으로 저장할 수 있습니다. 자동 재시도나 기록 저장의 수동 재시도는 아직 없으므로 저장 실패한 기록은 앱 종료 후 복원되지 않습니다. pending/running/failed/cancelled 기록 보관, 실행 체크포인트·재개, 클라우드 동기화·백업도 이번 버전의 범위 밖입니다.
+
+새 IPC는 `saveHistory(snapshot)`, `listHistory()`, `getHistory(id)`, `deleteHistory(id)` 네 개이며 채널은 `seohokim-loop:history:save|list|get|delete`입니다. 기존 8개와 합쳐 고정 작업 12개만 노출합니다. main은 소유 창·main frame·URL·인자 개수·UUID·허용 필드·날짜·문자열·카운트·전체 크기를 다시 검증합니다. 경로·임의 파일명·명령은 받지 않습니다. 오류는 고정 코드로만 반환합니다. 복호화 후에도 스키마와 파일명/ID 일치를 검사하며 디렉터리·파일의 심볼릭 링크를 거부합니다. 실행 이력의 진위를 암호학적으로 증명하는 기능은 아닙니다.
+
+보호 수준: DPAPI는 해당 Windows 사용자 환경에 묶인 로컬 암호화이며, **같은 Windows 사용자 권한의 다른 프로그램이나 계정 침해까지 격리하지는 않습니다**. 사용자 요청/AI 결과에 민감한 내용이 있으면 그대로 암호화해 보관합니다. 기록 삭제는 저장 장치에서 복구 불가능한 완전 삭제를 보장하지 않습니다. History 텍스트의 코드·HTML·명령·링크·이미지는 자동 실행하거나 가져오지 않습니다.
 
 ## Loop 중지 v0.1
 
@@ -242,14 +266,16 @@ npm.cmd run test:auto-fallback
 npm.cmd run test:parallel
 npm.cmd run test:cancellation
 npm.cmd run test:export
+npm.cmd run test:history
 ```
 
 개발 모드의 동일한 흐름도 검사하려면, 빌드 후 실행 중인 개발 서버를 닫고 `node scripts/smoke.mjs --dev --background`, `node scripts/provider-smoke.mjs --dev --background`, `node scripts/settings-smoke.mjs --dev --background`, `node scripts/anthropic-smoke.mjs --dev --background`, `node scripts/collaboration-smoke.mjs --dev --background`를 순차 실행합니다.
 
 - `test`: Node 기본 테스트 러너로 빈 요청, 초기 상태, 계획 생성·교체, 순차 상태 전이, 완료 결과, Provider 실패, 중복 실행 방지를 검증합니다. 지연 함수를 주입하므로 실제 타이머를 기다리지 않습니다.
+- `test:history`: 격리 임시 프로필과 숨긴 실제 Electron으로 Windows 암호화 파일, 완료 시 자동 보관, 정상 종료/재시작 복원, 삭제 확인·취소·재시작 후 삭제 유지, 진행 중 화면 이동, Auto/Single/Manual, 암호화 불가, 손상/미지원 버전, 보안 및 과거 Markdown 저장을 검증합니다. 개발 모드는 빌드 후 `node scripts/history-smoke.mjs --dev --background`로 실행합니다. 실제 사용자 기록이나 외부 AI를 사용하지 않습니다. Markdown 저장 창의 선택 결과만 테스트에서 대체하며 네이티브 Windows 저장창 직접 조작은 기존처럼 별도 미검증입니다.
 - `test:export`: 기본적으로 숨긴 Electron 창에서 실행합니다. 개발 모드는 빌드 후 `node scripts/export-smoke.mjs --dev --background`로 별도 실행합니다. 세 모드의 실제 임시 Markdown 파일·UTF-8 바이트 비교, 상태 전체 보존, 추가 API 요청 0회, 취소·쓰기 실패·재시도·중복 방지·최소 창 크기·보안 경계를 검증합니다. 실제 저장 handler와 파일 writer는 그대로 사용하고 **네이티브 대화상자의 선택 결과만 main 테스트 경계에서 대체**합니다. Windows 대화상자의 실제 화면 조작과 덮어쓰기 확인창 클릭은 이 자동 검증에 포함되지 않습니다. 외부 유료 API와 사용자 문서 대신 격리 임시 경로·가짜 키·로컬 HTTP 서버를 사용합니다.
 - `test:desktop`: 빌드 후 `playwright-core`로 **실제 Electron 창**을 열고 입력 → 시작 → 단계 진행 → 완료를 확인합니다. 빈 입력, 새 Loop, 최소 창 크기·긴 텍스트, 렌더러 오류와 Connections 이동·새로고침·조회 실패 복구도 검사합니다. 별도 브라우저 다운로드나 E2E 프레임워크 설정은 필요 없습니다. GUI 사용 가능한 Windows 세션이 필요합니다.
-- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 368개 테스트를 변경 없이 유지하고 Final Result Export의 입력·상태·파일·IPC·원문 보존 테스트 24개를 추가해 총 392개를 검증합니다. 저장 단위 테스트는 주입된 테스트 암호화 구현과 임시 폴더를 사용하며 OS 키 저장소나 실제 credential에 의존하지 않습니다.
+- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 392개 테스트를 변경 없이 유지하고 History의 스냅샷·암호화·복원·삭제·동시 저장·오류·IPC·실행 독립성 테스트 40개를 추가해 총 432개를 검증합니다. 저장 단위 테스트는 주입된 테스트 암호화 구현과 임시 폴더를 사용하며 OS 키 저장소나 실제 credential에 의존하지 않습니다.
 - `test:provider`: 실제 Electron과 임시 loopback HTTP 서버로 설정 완료된 Connections 카드·키 비노출, Provider 선택 → preload → main → HTTP → 최종 결과, HTTP/파싱 실패, 실패 후 재실행, Mock 복귀를 검사합니다. 연결 확인의 성공·401·500·잘못된 JSON/응답 형식·네트워크 실패, 중복 클릭과 IPC 차단, 최소 창 크기, 화면 전환·새로고침·Loop 보존도 검증합니다. 테스트용 가짜 키만 사용합니다. 기본 자동 테스트와 두 desktop 테스트는 외부 AI 서버를 호출하지 않습니다.
 - 실행 캡처와 검증 기록은 Git에서 제외한 `artifacts/`에 저장됩니다.
 - `test:cancellation`: 실제 Electron과 두 느린 로컬 HTTP 서버로 Auto Planner·각 Step, Single OpenAI/Claude, Manual 각 위치의 취소를 검증합니다. 헤더 대기·부분 본문 읽기 도중 취소와 앱 종료에서 **서버 측 client 연결 종료 10건**을 확인합니다. Mock 취소·정상 재실행, 완료된 중간 결과 보존, 후속 호출 없음, 늦은 응답, 화면 전환, 중복 중지, 최소 창 크기, 동시에 진행하던 연결 확인의 독립성도 검사합니다. 개발 검증은 빌드 후 `node scripts/cancellation-smoke.mjs --dev`입니다. 가짜 키·임시 프로필·로컬 HTTP만 사용하며 외부 유료 지연 요청은 만들지 않습니다.
@@ -295,6 +321,15 @@ electron/provider-gateway.ts   요청 검증, Loop별 최대 두 활성 요청, 
 electron/provider-ipc.ts       main frame·window·URL 검증과 취소를 포함한 일곱 IPC handler
 electron/result-export-ipc.ts  최종 결과 저장 전용 여덟 번째 IPC와 sender 검증
 electron/result-export.ts      Windows 저장 대화상자 옵션·검증·UTF-8 파일 교체
+electron/history-store.ts      완료 스냅샷 전용 암호화 파일·개수/크기 제한·저장/조회/삭제
+electron/history-ipc.ts        History 4개 작업의 호출자·인자 검증과 안전한 오류
+src/domain/loop-history.ts     버전 1 DTO·명시적 필드 선택·검증·요약/읽기 전용 변환
+src/application/history-ipc.ts History 전용 계약과 안전한 저장 안내
+src/application/save-history.ts 실행과 독립적인 완료 스냅샷 전달
+src/ui/use-history-save.ts     완료 후 한 번 자동 보관·완료 응답 안내
+src/ui/History.tsx             기록 목록·상세·개별 삭제 확인
+tests/history.test.ts          암호화 저장·복원·오류·입력 경계·독립성 검증
+scripts/history-smoke.mjs      실제 DPAPI 파일·재시작·삭제·과거 Export 검증
 src/application/result-export.ts  공통 완료 결과 조건과 최소 export 계약
 src/ui/ResultExport.tsx        결과 카드 저장 버튼·중복 방지·결과 안내
 tests/result-export.test.ts    저장·취소·오류·원문·IPC·Loop 보존 테스트
@@ -354,10 +389,10 @@ Loop domain, Loop Service의 기존 구조를 유지합니다. Loop 상태·의�
 
 설정 없음, API Key 없음, 잘못된 URL, 네트워크 실패, HTTP 실패, 파싱 실패, 실행 실패를 고정 오류 코드로 구분합니다. 원격 오류 본문·예외 stack을 IPC로 보내지 않습니다. main은 같은 Loop의 서로 다른 Provider 작업 요청을 최대 2개 실행하며 각 요청의 60초 timeout을 유지합니다. 다른 실행 ID의 요청과 동일 Provider 중복 요청은 BUSY로 거부합니다. IPC 입력은 작업 요청 20,000자, 단계 제목 200자, 이전 결과 최대 20개/합계 200,000자로 제한합니다. 허용된 Retry/Fallback으로도 복구하지 못하면 기존 Step/Loop의 `failed` 상태로 표시하며 Mock fallback은 없습니다. 연결 확인의 실패는 Connections에만 표시합니다.
 
-Auto도 기존 실행 IPC와 HTTP·credential 경계를 재사용합니다. `ProviderRequest`의 선택적인 목표 문자열 `objective`(최대 2,000자)는 그대로 유지합니다. 취소를 위해 `window.seohoKimLoop.cancelExecution(executionId)`와 `seohokim-loop:execution:cancel` 하나를 추가한 기존 일곱 IPC를 유지하며, 위 Markdown export 전용 작업을 포함하면 총 여덟 개입니다. 취소 응답에는 성공 여부와 취소 대상 존재 여부만 있고 controller·키·URL·원격 요청은 없습니다. main gateway는 필드와 길이를 검증하고 추가 필드·URL·명령·헤더를 거부합니다. 범용 실행 API는 없습니다. API Key는 main의 비공개 adapter 설정과 OS 암호화 저장에만 유지하며 Planner·단계 문맥·공개 응답·renderer 저장소·번들로 보내지 않습니다. 기존 Connections의 password 입력은 저장 직후 지우는 write-only 경로를 유지합니다.
+Auto도 기존 실행 IPC와 HTTP·credential 경계를 재사용합니다. `ProviderRequest`의 선택적인 목표 문자열 `objective`(최대 2,000자)는 그대로 유지합니다. 취소를 위해 `window.seohoKimLoop.cancelExecution(executionId)`와 `seohokim-loop:execution:cancel` 하나를 추가한 기존 일곱 IPC를 유지하며, Markdown export까지 여덟 개이며, 위 History 작업 네 개를 포함하면 총 열두 개입니다. 취소 응답에는 성공 여부와 취소 대상 존재 여부만 있고 controller·키·URL·원격 요청은 없습니다. main gateway는 필드와 길이를 검증하고 추가 필드·URL·명령·헤더를 거부합니다. 범용 실행 API는 없습니다. API Key는 main의 비공개 adapter 설정과 OS 암호화 저장에만 유지하며 Planner·단계 문맥·공개 응답·renderer 저장소·번들로 보내지 않습니다. 기존 Connections의 password 입력은 저장 직후 지우는 write-only 경로를 유지합니다.
 
 현재 제한: OpenAI-compatible과 Claude 각각 연결 하나, Windows OS 사용자에 묶인 로컬 암호화 저장, 텍스트 비스트리밍 호출입니다. Auto의 2~5단계 순차/명시적 의존성 병렬 실행, 단일 AI, 두 Provider의 수동 협업 및 세 모드의 실행 중지를 지원합니다. 성능·가격·지연 기반 ranking, 범용 DAG 편집기·무제한 병렬·Single/Manual 병렬 실행 및 자동 재시도·반복 개선은 없습니다. 여러 프로필·계정, credential 동기화·공유, OAuth, 다른 OS의 앱 내 키 저장은 지원하지 않습니다. 연결 확인은 마지막 요청 시점의 결과이며 이후 상태를 자동 감시하지 않습니다. `max_completion_tokens` 미지원 서버에는 연결 확인이 실패할 수 있고 자동 호환 fallback은 없습니다. 중지한 실행의 재개와 스트리밍은 없습니다. 기존 Single/Manual의 IPC context 제한(이전 결과 각각 100,000자·합계 200,000자)은 유지하며 Auto에는 위의 더 작은 output/context 상한을 적용합니다.
 
 ## 다음 단계
 
-완료된 Loop를 앱 재시작 후에도 다시 볼 수 있는 로컬 기록 보관 기능을 추가합니다.
+기록 저장에 실패한 완료 Loop를 사용자가 수동으로 다시 보관하는 기능을 추가합니다.

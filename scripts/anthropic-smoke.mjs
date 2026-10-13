@@ -138,7 +138,7 @@ async function noSecrets(page) {
   for (const key of [secret, replacement, openaiSecret, fallback]) assert.ok(!text.includes(key), 'No credentials in public objects, DOM or logs.');
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
   assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()),
-    ['cancelExecution', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'testConnection']);
+    ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'saveHistory', 'testConnection']);
 }
 async function loop(page, id, expected) {
   await page.getByRole('navigation').getByRole('button', { name: 'Loop', exact: true }).click();
