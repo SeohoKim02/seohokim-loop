@@ -51,6 +51,106 @@ async function setup(t: TestContext, cipher = encryption, files?: ConstructorPar
   return { directory, folder: path.join(directory, HISTORY_DIRECTORY), store: new LoopHistoryStore(directory, cipher, files) };
 }
 const fails = (code: string) => (cause: unknown) => cause instanceof HistoryError && cause.code === code;
+function storeBridge(store: LoopHistoryStore): HistoryBridge {
+  return { saveHistory: async (data) => ({ ok: true, value: await store.save(data) }),
+    listHistory: async () => ({ ok: true, value: await store.list() }),
+    getHistory: async (id) => ({ ok: true, value: await store.get(id) }),
+    deleteHistory: async (id) => ({ ok: true, value: await store.remove(id) }) };
+}
+
+test('manual re-save recovers encryption failure using the exact completed Loop with zero AI requests', async (t) => {
+  let available = false; let saves = 0;
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { assert.fail('Re-save must never call AI'); });
+  const { store, directory, folder } = await setup(t, { ...encryption, isAvailable: async () => available });
+  const bridge = storeBridge(store); const original = bridge.saveHistory;
+  bridge.saveHistory = (data) => { saves++; return original(data); };
+  const loop = historyLoop(record()); const before = structuredClone(loop);
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await saveCompletedHistory(loop, bridge), { ok: false, code: 'encryption' });
+    assert.deepEqual(loop, before); assert.deepEqual(await fs.readdir(directory), []);
+  }
+  available = true;
+  assert.equal((await saveCompletedHistory(loop, bridge)).ok, true);
+  assert.equal(saves, 3); assert.deepEqual(loop, before);
+  assert.deepEqual(await store.get(loop.id), historySnapshot(loop));
+  assert.deepEqual(await fs.readdir(folder), [`${loop.id}.loop`]);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('a lost success acknowledgement re-saves without rewriting ciphertext or damaging another record', async (t) => {
+  const { store, folder } = await setup(t); const other = record(); await store.save(other);
+  const loop = historyLoop(record()); const bridge = storeBridge(store);
+  const lostReply = { ...bridge, saveHistory: async (data: LoopHistory) => {
+    await store.save(data); throw new Error('private path Authorization fake-key stack');
+  } };
+  assert.deepEqual(await saveCompletedHistory(loop, lostReply), { ok: false, code: 'unavailable' });
+  const bytes = await fs.readFile(path.join(folder, `${loop.id}.loop`));
+  assert.equal((await saveCompletedHistory(loop, bridge)).ok, true);
+  assert.deepEqual(await fs.readFile(path.join(folder, `${loop.id}.loop`)), bytes);
+  assert.deepEqual(await store.get(other.id), other); assert.equal((await store.list()).items.length, 2);
+});
+
+test('overlapping automatic and manual save paths publish only the original ID', async (t) => {
+  const { store, folder } = await setup(t); const loop = historyLoop(record()); const bridge = storeBridge(store);
+  const replies = await Promise.all([saveCompletedHistory(loop, bridge), saveCompletedHistory(loop, bridge)]);
+  assert.ok(replies.every((reply) => reply.ok));
+  assert.deepEqual(await fs.readdir(folder), [`${loop.id}.loop`]);
+});
+
+for (const operation of ['open', 'link'] as const) {
+  test(`manual re-save recovers ${operation} failure without mutating completed fields`, async (t) => {
+    let broken = true;
+    const files = { ...fs, [operation]: async (...args: unknown[]) => {
+      if (broken) throw new Error('private disk path stack');
+      return (fs[operation] as (...args: unknown[]) => unknown)(...args);
+    } } as ConstructorParameters<typeof LoopHistoryStore>[2];
+    const { store, folder } = await setup(t, encryption, files);
+    const loop = historyLoop(record()); const before = structuredClone(loop); const bridge = storeBridge(store);
+    assert.deepEqual(await saveCompletedHistory(loop, bridge), { ok: false, code: 'unavailable' });
+    assert.deepEqual(await fs.readdir(folder), []); broken = false;
+    assert.equal((await saveCompletedHistory(loop, bridge)).ok, true); assert.deepEqual(loop, before);
+    assert.deepEqual(await store.get(loop.id), historySnapshot(loop));
+  });
+}
+
+test('manual re-save cannot bypass the record count limit; removing one record permits recovery', async (t) => {
+  const { store } = await setup(t); const first = record(); await store.save(first);
+  for (let i = 1; i < HISTORY_LIMIT; i++) await store.save(record());
+  const loop = historyLoop(record()); const bridge = storeBridge(store);
+  for (let i = 0; i < 2; i++) assert.deepEqual(await saveCompletedHistory(loop, bridge), { ok: false, code: 'limit' });
+  assert.equal((await store.list()).items.length, HISTORY_LIMIT);
+  await store.remove(first.id); assert.equal((await saveCompletedHistory(loop, bridge)).ok, true);
+  assert.equal((await store.list()).items.length, HISTORY_LIMIT);
+});
+
+test('oversized re-save remains rejected without truncation or plaintext while Markdown export stays available', async (t) => {
+  const { store, directory } = await setup(t); const input = record(); input.finalResult = '한'.repeat(200_000);
+  input.steps = Array.from({ length: 5 }, () => ({ ...input.steps[1]!, id: randomUUID(), output: input.finalResult }));
+  const loop = historyLoop(input); const before = structuredClone(loop);
+  for (let i = 0; i < 2; i++) assert.deepEqual(await saveCompletedHistory(loop, storeBridge(store)), { ok: false, code: 'too_large' });
+  assert.deepEqual(await fs.readdir(directory), []); assert.deepEqual(loop, before);
+  assert.deepEqual(await exportCompletedResult(loop, { exportMarkdown: async () => ({ status: 'saved' }) }), { status: 'saved' });
+});
+
+test('failed encryption creates nothing that a restarted store can restore', async (t) => {
+  const { store, directory } = await setup(t, { ...encryption, isAvailable: async () => false });
+  const loop = historyLoop(record());
+  assert.deepEqual(await saveCompletedHistory(loop, storeBridge(store)), { ok: false, code: 'encryption' });
+  await store.close(); const restarted = new LoopHistoryStore(directory, encryption);
+  assert.deepEqual(await restarted.list(), { items: [], partial: false });
+  await assert.rejects(restarted.get(loop.id), fails('missing'));
+});
+
+for (const code of ['invalid', 'conflict', 'corrupt', 'version'] as const) {
+  test(`re-save ${code} preserves the error code and offers a safe Markdown alternative`, async () => {
+    const unexpected = async (): Promise<never> => { throw new Error('Unexpected history operation'); };
+    const bridge: HistoryBridge = { saveHistory: async () => ({ ok: false, code }),
+      listHistory: unexpected, getHistory: unexpected, deleteHistory: unexpected };
+    assert.deepEqual(await saveCompletedHistory(historyLoop(record()), bridge), { ok: false, code });
+    assert.match(historySaveMessage(code), /Markdown/);
+    assert.doesNotMatch(historySaveMessage(code), /Authorization|apiKey|stack|C:\\/);
+  });
+}
 
 test('completed snapshot persists exact fields, outputs, providers, counts, dates and survives a new store instance', async (t) => {
   const { directory, folder, store } = await setup(t); const input = record();

@@ -7,6 +7,7 @@ import { useConnections } from './ui/use-connections.ts';
 import { connectionStatus } from './ui/connection-status.ts';
 import { History } from './ui/History.tsx';
 import { useHistorySave } from './ui/use-history-save.ts';
+import { historySaveMessage } from './application/history-ipc.ts';
 
 export function App() {
   const [request, setRequest] = useState('');
@@ -15,7 +16,9 @@ export function App() {
   const { providers } = connections;
   const { loop, error, isRunning, isCancelling, start, cancel, providerId, setProviderId, reviewerId, setReviewerId, executionMode, setExecutionMode } = useLoop(providers);
   const selectedProvider = providers.find((provider) => provider.id === providerId);
-  const historyNotice = useHistorySave(loop);
+  const historySave = useHistorySave(loop);
+  const historyNotice = historySave.notice;
+  const [replaceUnsavedId, setReplaceUnsavedId] = useState<string>();
   const selectedReviewer = providers.find((provider) => provider.id === reviewerId);
   const collaboration = executionMode === 'collaboration';
   const automatic = executionMode === 'auto';
@@ -25,7 +28,9 @@ export function App() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (connections.isSaving) return;
+    if (selectionDisabled || !request.trim() || !validSelection || historySave.startProtection() === 'saving') return;
+    if (historySave.startProtection() === 'unsaved') { setReplaceUnsavedId(loop!.id); return; }
+    setReplaceUnsavedId(undefined);
     void start(request);
   }
 
@@ -113,7 +118,7 @@ export function App() {
                 ? <><strong>Mock AI</strong>로 5단계 예시를 체험합니다.<br />Connections에서 사용할 AI를 확인하세요.</>
                 : <>선택한 AI로 초안을 생성합니다.<br />요청을 외부 API에 한 번 전송하며 사용 요금이 발생할 수 있습니다.</>}</p>
             <div className="execution-actions">
-            <button className="primary-button" type="submit" disabled={selectionDisabled || !request.trim() || !validSelection}>
+            <button className="primary-button" type="submit" disabled={selectionDisabled || historySave.saving || !request.trim() || !validSelection}>
               {isRunning ? 'Loop 진행 중' : 'Start Loop'}
               {isRunning ? <span className="spinner" aria-hidden="true" /> : <span aria-hidden="true">→</span>}
             </button>
@@ -124,9 +129,30 @@ export function App() {
           </div>
           {error && <p className="error-message" role="alert">{error}</p>}
           {connections.error && <p className="error-message" role="alert">{connections.error}</p>}
+          {replaceUnsavedId === loop?.id && historyNotice?.phase === 'failed' && <div className="history-confirm" data-testid="unsaved-confirm">
+            <p role="alert">이전 결과가 아직 기록에 저장되지 않았습니다. 다시 저장하거나 Markdown으로 보관해주세요. 새 작업을 시작하면 이전 결과를 이 화면에서 다시 저장할 수 없습니다.</p>
+            <div className="connection-actions">
+              <button className="secondary-button" type="button" onClick={() => setReplaceUnsavedId(undefined)}>이전 결과 유지</button>
+              <button className="secondary-button" type="button" disabled={selectionDisabled || !request.trim() || !validSelection} onClick={() => {
+                if (selectionDisabled || !request.trim() || !validSelection || replaceUnsavedId !== loop?.id
+                  || historySave.startProtection() !== 'unsaved') return;
+                setReplaceUnsavedId(undefined); void start(request);
+              }}>저장하지 않고 새 작업 시작</button>
+            </div>
+          </div>}
         </form>
 
-        {historyNotice && <p className={historyNotice.failed ? 'error-message' : 'history-save-notice'} role={historyNotice.failed ? 'alert' : 'status'}>{historyNotice.message}</p>}
+        {historyNotice && <div className="history-save" data-testid="history-save" data-phase={historyNotice.phase}>
+          <p className={historyNotice.phase === 'failed' ? 'error-message' : 'history-save-notice'} role={historyNotice.phase === 'failed' ? 'alert' : 'status'}>{historyNotice.message}</p>
+          {historyNotice.phase === 'failed' && <>
+            {historyNotice.message !== historySaveMessage(historyNotice.code) && <p className="history-save-help">{historySaveMessage(historyNotice.code)}</p>}
+            <p className="history-save-help">저장되지 않은 결과는 앱 종료 후 복원을 보장할 수 없습니다. 다시 저장하거나 최종 결과를 Markdown으로 보관해주세요.</p>
+          </>}
+          {(historyNotice.phase === 'failed' || historyNotice.phase === 'resaving') && <button className="secondary-button" type="button"
+            disabled={historyNotice.phase === 'resaving'} onClick={() => { setReplaceUnsavedId(undefined); historySave.retry(); }}>
+            {historyNotice.phase === 'resaving' ? '재저장 중…' : '다시 저장'}
+          </button>}
+        </div>}
         {loop ? <LoopProgress loop={loop} /> : (
           <section className="empty-state" aria-labelledby="empty-title">
             <span className="empty-mark" aria-hidden="true">↗</span>

@@ -23,6 +23,7 @@
     "test:parallel": "npm run build && node scripts/parallel-smoke.mjs --background",
     "test:export": "npm run build && node scripts/export-smoke.mjs --background",
     "test:history": "npm run build && node scripts/history-smoke.mjs --background",
+    "test:history-resave": "npm run build && node scripts/history-resave-smoke.mjs --background",
     "test:cancellation": "npm run build && node scripts/cancellation-smoke.mjs",
     "smoke:auto": "npm run build && node scripts/auto-smoke.mjs --live",
     "smoke:collaboration": "npm run build && node scripts/collaboration-smoke.mjs --live",

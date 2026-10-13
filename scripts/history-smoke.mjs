@@ -215,7 +215,12 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 600)); return encrypt(text);
     };
   });
-  await run('single'); await page.getByText('기록을 보관하는 중…', { exact: true }).waitFor();
+  await run('single');
+  // Task 16 requires an explicit acknowledgement before replacing an unsaved result.
+  await page.getByTestId('unsaved-confirm').waitFor();
+  assert.deepEqual(await liveLoop(), failedSaveLoop);
+  await page.getByRole('button', { name: '저장하지 않고 새 작업 시작', exact: true }).click();
+  await page.getByText('기록을 보관하는 중…', { exact: true }).waitFor();
   const closingLoop = await liveLoop();
   await desktop.evaluate(async () => { while (!globalThis.historyEncryptionStarted) await new Promise((resolve) => setTimeout(resolve, 10)); });
   await desktop.close(); desktop = undefined; await launch();

@@ -106,6 +106,8 @@ summary { cursor: pointer; width: fit-content; }
 .result-export .export-note { color: #69758a; }
 .result-export [role="alert"] { color: #a43b3b; }
 .history-save-notice { margin-top: 16px; color: #64748b; font-size: 14px; }
+.history-save-help { margin-top: 10px; color: #64748b; font-size: 14px; overflow-wrap: anywhere; }
+.history-save > button { margin-top: 12px; }
 .history-list { display: grid; gap: 16px; }
 .history-card, .history-empty { padding: 24px; overflow-wrap: anywhere; }
 .history-card h2 { font-size: 21px; }
