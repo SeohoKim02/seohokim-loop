@@ -3,6 +3,7 @@ import type { ProviderConnection } from './provider-registry.ts';
 import type { ProviderFailure } from './provider-error.ts';
 import type { ConnectionCheckResult } from './connection-check.ts';
 import type { ConnectionConfiguration, SaveConnectionConfiguration } from './connection-configuration.ts';
+import type { ResultExportBridge } from '../application/result-export.ts';
 
 export type ProviderReply<T> = { ok: true; value: T } | { ok: false; error: ProviderFailure };
 
@@ -24,6 +25,6 @@ export interface ProviderBridge {
 
 declare global {
   interface Window {
-    readonly seohoKimLoop?: ProviderBridge;
+    readonly seohoKimLoop?: ProviderBridge & ResultExportBridge;
   }
 }

@@ -101,6 +101,10 @@ summary { cursor: pointer; width: fit-content; }
 .secondary-button { border: 1px solid #d4ddec; border-radius: 9px; padding: 9px 16px; background: #fff; color: #4263d6; font-weight: 600; white-space: nowrap; }
 .secondary-button:hover:enabled { background: #edf2ff; }
 .secondary-button:disabled { color: #748096; background: #f1f3f7; }
+.result-export { margin-top: 20px; }
+.result-export p { margin-top: 10px; font-size: 14px; overflow-wrap: anywhere; }
+.result-export .export-note { color: #69758a; }
+.result-export [role="alert"] { color: #a43b3b; }
 .connections-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 .connection-card { padding: 24px; overflow-wrap: anywhere; }
 .connection-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 14px; }

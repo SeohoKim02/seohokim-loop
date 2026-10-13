@@ -65,7 +65,7 @@ try {
   assert.equal(preferences.sandbox, true);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
   assert.equal(await page.evaluate(() => typeof window.process), 'undefined');
-  assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()), ['cancelExecution', 'executeProvider', 'getConfiguration', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'testConnection']);
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()), ['cancelExecution', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'testConnection']);
   const connections = await page.evaluate(() => window.seohoKimLoop.listProviders());
   assert.equal(connections.ok, true);
   assert.equal(connections.value.find((provider) => provider.id === 'openai-compatible').configured, false);

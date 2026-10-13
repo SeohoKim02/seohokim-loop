@@ -1,8 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ProviderBridge } from '../src/providers/provider-ipc.ts';
+import type { ResultExportBridge } from '../src/application/result-export.ts';
 
 // Sandboxed preload: fixed operations only; no generic IPC, filesystem or credential read API.
-const bridge: ProviderBridge = {
+const bridge: ProviderBridge & ResultExportBridge = {
+  exportMarkdown: (input) => ipcRenderer.invoke('seohokim-loop:result:export-markdown', input),
   listProviders: () => ipcRenderer.invoke('seohokim-loop:providers:list'),
   executeProvider: (input) => ipcRenderer.invoke('seohokim-loop:providers:execute', input),
   cancelExecution: (executionId) => ipcRenderer.invoke('seohokim-loop:execution:cancel', executionId),

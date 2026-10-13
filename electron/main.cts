@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, safeStorage } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ProviderRuntime } from './provider-runtime.ts';
@@ -6,6 +6,8 @@ import { ConnectionStore } from './connection-store.ts';
 import type { SecretEncryption } from './connection-store.ts';
 import { createProviderGateway } from './provider-gateway.ts';
 import { registerProviderIpc } from './provider-ipc.ts';
+import { createResultExporter } from './result-export.ts';
+import { registerResultExportIpc } from './result-export-ipc.ts';
 
 const isDevelopment = process.argv.includes('--dev') && !app.isPackaged;
 app.setName('SeohoKim Loop');
@@ -45,11 +47,14 @@ async function createWindow(): Promise<void> {
 
   const gateway = createProviderGateway(runtime.registry, runtime);
   const removeProviderIpc = registerProviderIpc(ipcMain, window.webContents, rendererUrl, gateway);
+  const removeResultExportIpc = registerResultExportIpc(ipcMain, window.webContents, rendererUrl,
+    createResultExporter((options) => dialog.showSaveDialog(window, options)));
   const disposeExecution = () => gateway.dispose();
   app.once('before-quit', disposeExecution);
   window.once('closed', () => {
     gateway.dispose();
     removeProviderIpc();
+    removeResultExportIpc();
     app.removeListener('before-quit', disposeExecution);
   });
 

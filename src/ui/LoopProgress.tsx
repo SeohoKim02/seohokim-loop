@@ -1,4 +1,5 @@
 import type { AutoRole, CollaborationRole, Loop, LoopStatus } from '../domain/loop.ts';
+import { ResultExport } from './ResultExport.tsx';
 
 const roleLabels: Record<AutoRole | CollaborationRole, string> = {
   primary: '작업 AI', reviewer: '검토 AI', analyze: '분석', write: '작성', review: '검토', improve: '개선', deliver: '최종 정리',
@@ -97,6 +98,7 @@ export function LoopProgress({ loop }: { loop: Loop }) {
           </div>
           {loop.status === 'completed' && <span className="result-check" aria-label="결과 준비 완료">✓</span>}
         </div>
+        <ResultExport loop={loop} />
         {loop.status === 'completed' && loop.finalResult ? (
           <>
             <span className="demo-tag">{loop.steps.at(-1)?.assignedProvider.id === 'mock'
