@@ -6,7 +6,8 @@ import type { HistoryBridge } from '../src/application/history-ipc.ts';
 // Sandboxed preload: fixed operations only; no generic IPC, filesystem or credential read API.
 const bridge: ProviderBridge & ResultExportBridge & HistoryBridge = {
   saveHistory: (input) => ipcRenderer.invoke('seohokim-loop:history:save', input),
-  listHistory: () => ipcRenderer.invoke('seohokim-loop:history:list'),
+  listHistory: (search) => search === undefined ? ipcRenderer.invoke('seohokim-loop:history:list')
+    : ipcRenderer.invoke('seohokim-loop:history:list', search),
   getHistory: (id) => ipcRenderer.invoke('seohokim-loop:history:get', id),
   deleteHistory: (id) => ipcRenderer.invoke('seohokim-loop:history:delete', id),
   exportMarkdown: (input) => ipcRenderer.invoke('seohokim-loop:result:export-markdown', input),

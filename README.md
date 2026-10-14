@@ -53,9 +53,21 @@ Markdown 파일은 **일반 텍스트**이며 Connections 및 아래 History의 
 
 Connections/기록 화면을 왕복해도 저장 실패와 재저장 버튼을 유지합니다. 저장 응답 대기 중에는 새 Loop 시작을 막고, 실패한 결과가 남아 있으면 **이전 결과 유지** 또는 **저장하지 않고 새 작업 시작**을 명시적으로 선택하게 합니다. 뒤의 선택은 현재 결과를 교체하므로 먼저 재저장하거나 Markdown으로 보관해주세요. **아직 저장되지 않은 결과는 앱 종료 후 복원을 보장하지 않습니다.** 영구 실패 큐는 없으며 Markdown은 최종 결과만 보관합니다. pending/running/failed/cancelled 기록 보관, 실행 체크포인트·재개, 클라우드 동기화·백업도 이번 버전의 범위 밖입니다.
 
-새 IPC는 `saveHistory(snapshot)`, `listHistory()`, `getHistory(id)`, `deleteHistory(id)` 네 개이며 채널은 `seohokim-loop:history:save|list|get|delete`입니다. 기존 8개와 합쳐 고정 작업 12개만 노출합니다. main은 소유 창·main frame·URL·인자 개수·UUID·허용 필드·날짜·문자열·카운트·전체 크기를 다시 검증합니다. 경로·임의 파일명·명령은 받지 않습니다. 오류는 고정 코드로만 반환합니다. 복호화 후에도 스키마와 파일명/ID 일치를 검사하며 디렉터리·파일의 심볼릭 링크를 거부합니다. 실행 이력의 진위를 암호학적으로 증명하는 기능은 아닙니다.
+History IPC는 `saveHistory(snapshot)`, `listHistory()`, `getHistory(id)`, `deleteHistory(id)` 네 개이며 채널은 `seohokim-loop:history:save|list|get|delete`입니다. 검색은 기존 `listHistory({ query })` 옵션을 사용하며 새 채널 없이 고정 작업 12개를 유지합니다. 검색 옵션은 `query` 문자열 하나(최대 200 UTF-16 code unit)만 허용합니다. main은 소유 창·main frame·URL·인자 개수·UUID·허용 필드·날짜·문자열·카운트·전체 크기를 다시 검증합니다. 경로·임의 파일명·명령은 받지 않습니다. 오류는 고정 코드로만 반환합니다. 복호화 후에도 스키마와 파일명/ID 일치를 검사하며 디렉터리·파일의 심볼릭 링크를 거부합니다. 실행 이력의 진위를 암호학적으로 증명하는 기능은 아닙니다.
 
 보호 수준: DPAPI는 해당 Windows 사용자 환경에 묶인 로컬 암호화이며, **같은 Windows 사용자 권한의 다른 프로그램이나 계정 침해까지 격리하지는 않습니다**. 사용자 요청/AI 결과에 민감한 내용이 있으면 그대로 암호화해 보관합니다. 기록 삭제는 저장 장치에서 복구 불가능한 완전 삭제를 보장하지 않습니다. History 텍스트의 코드·HTML·명령·링크·이미지는 자동 실행하거나 가져오지 않습니다.
+
+## Local History Search v0.1
+
+**기록** 목록 위의 **제목 또는 요청 검색**에 입력하면 Enter 없이 검색합니다. **제목 또는 원래 사용자 요청**의 부분 문자열이 일치하는 기록을 찾으며, 앞뒤 공백을 제거하고 대소문자를 구분하지 않습니다. 한국어·영어·숫자·특수문자를 지원하고 정규식으로 실행하지 않습니다. 입력을 150ms 모아 처리하며 이전 검색의 늦은 응답은 무시합니다. 최근 완료 순과 동일 시각의 ID 순 정렬을 유지합니다.
+
+기록 자체가 없으면 “아직 저장된 작업이 없습니다.”, 정상 기록은 있지만 일치하지 않으면 “검색 결과가 없습니다.”를 표시합니다. **검색어 지우기**는 전체 목록으로 돌아갑니다. 검색된 카드의 상세·Markdown Export·삭제 확인/취소는 기존 기능을 재사용합니다. 삭제 후에도 검색 조건을 적용하며 다른 기록은 유지합니다. 검색어를 바꾸면 이전 상세와 삭제 확인은 닫힙니다.
+
+기존 목록은 사용자 요청 원문을 renderer에 공개하지 않으므로 **main process 내부에서만 검색**합니다. 화면 진입·새로고침 때 최대 100개 암호화 파일을 읽고, main 메모리에 요약과 검색용 요청 문자열만 잠시 유지합니다. Step output·Final Result는 검색용 메모리에 남기지 않습니다. 입력마다 이 목록을 필터링하며 파일을 다시 읽거나 복호화하지 않습니다. 검색 응답도 기존 요약과 정상 기록 수(`total`)만 반환합니다. 요청 원문·단계·최종 결과 전체는 선택한 기록의 상세 조회에서만 반환합니다.
+
+앱에서 저장·재저장·삭제에 성공하면 검색용 목록을 무효화합니다. 새 기록은 기존 화면 진입/새로고침 방식으로 반영하며 현재 검색어를 다시 적용합니다. 외부에서 파일이 변경된 경우 **기록 새로고침**으로 반영합니다. polling·DB·디스크 검색 인덱스는 없습니다. 검색어는 화면 메모리에만 있으며 다른 메뉴로 이동하거나 앱을 재시작하면 초기화합니다.
+
+검색은 로컬 읽기 작업으로 **AI 호출·외부 서버 전송 0회**입니다. 검색어와 원문을 로그에 남기지 않으며 기존 schemaVersion 1, safeStorage/Windows DPAPI, Credential Store 분리, IPC 보안과 100개/2MiB 한도를 유지합니다. 손상된 기록은 안내와 함께 제외하고 정상 기록을 검색합니다. **Step/Final Result 전체 본문 검색, 의미 검색, 형태소 분석, 고급 필터는 지원하지 않습니다.**
 
 ## Loop 중지 v0.1
 
@@ -272,6 +284,7 @@ npm.cmd run test:cancellation
 npm.cmd run test:export
 npm.cmd run test:history
 npm.cmd run test:history-resave
+npm.cmd run test:history-search
 ```
 
 개발 모드의 동일한 흐름도 검사하려면, 빌드 후 실행 중인 개발 서버를 닫고 `node scripts/smoke.mjs --dev --background`, `node scripts/provider-smoke.mjs --dev --background`, `node scripts/settings-smoke.mjs --dev --background`, `node scripts/anthropic-smoke.mjs --dev --background`, `node scripts/collaboration-smoke.mjs --dev --background`를 순차 실행합니다.
@@ -279,9 +292,10 @@ npm.cmd run test:history-resave
 - `test`: Node 기본 테스트 러너로 빈 요청, 초기 상태, 계획 생성·교체, 순차 상태 전이, 완료 결과, Provider 실패, 중복 실행 방지를 검증합니다. 지연 함수를 주입하므로 실제 타이머를 기다리지 않습니다.
 - `test:history`: 격리 임시 프로필과 숨긴 실제 Electron으로 Windows 암호화 파일, 완료 시 자동 보관, 정상 종료/재시작 복원, 삭제 확인·취소·재시작 후 삭제 유지, 진행 중 화면 이동, Auto/Single/Manual, 암호화 불가, 손상/미지원 버전, 보안 및 과거 Markdown 저장을 검증합니다. 개발 모드는 빌드 후 `node scripts/history-smoke.mjs --dev --background`로 실행합니다. 실제 사용자 기록이나 외부 AI를 사용하지 않습니다. Markdown 저장 창의 선택 결과만 테스트에서 대체하며 네이티브 Windows 저장창 직접 조작은 기존처럼 별도 미검증입니다.
 - `test:history-resave`: 숨긴 실제 Electron과 임시 프로필에서 암호화 실패 → 수동 재저장, 반복 실패, 동기 연타, 자동/수동 저장 대기 중 새 실행 차단, 응답 유실 후 중복 없는 저장, 화면 전환, 미보관 결과 교체 확인, Markdown Export, 최소 창 크기, 실제 재시작 후 복원과 미보관 결과의 한계를 검증합니다. 기존 main handler를 테스트에서 감싸 저장/실행/연결 확인 횟수를 세며 원래 IPC 검증과 Store를 그대로 실행합니다. 개발 모드는 빌드 후 `node scripts/history-resave-smoke.mjs --dev --background`입니다.
+- `test:history-search`: 임시 프로필의 숨긴 Electron에서 제목/요청 검색, 정렬, 빈 기록/결과 없음, 빠른 입력·늦은 응답, 새 기록과 삭제 연동, 상세·Markdown Export, 손상/목록 오류, 실제 재시작, 최소 창 크기, 검색 중 복호화/AI/외부 요청 0회를 검증합니다. 개발 모드는 빌드 후 `node scripts/history-search-smoke.mjs --dev --background`입니다. 실제 사용자 기록이나 외부 AI를 사용하지 않으며 Markdown 대화상자는 선택 결과만 대체합니다.
 - `test:export`: 기본적으로 숨긴 Electron 창에서 실행합니다. 개발 모드는 빌드 후 `node scripts/export-smoke.mjs --dev --background`로 별도 실행합니다. 세 모드의 실제 임시 Markdown 파일·UTF-8 바이트 비교, 상태 전체 보존, 추가 API 요청 0회, 취소·쓰기 실패·재시도·중복 방지·최소 창 크기·보안 경계를 검증합니다. 실제 저장 handler와 파일 writer는 그대로 사용하고 **네이티브 대화상자의 선택 결과만 main 테스트 경계에서 대체**합니다. Windows 대화상자의 실제 화면 조작과 덮어쓰기 확인창 클릭은 이 자동 검증에 포함되지 않습니다. 외부 유료 API와 사용자 문서 대신 격리 임시 경로·가짜 키·로컬 HTTP 서버를 사용합니다.
 - `test:desktop`: 빌드 후 `playwright-core`로 **실제 Electron 창**을 열고 입력 → 시작 → 단계 진행 → 완료를 확인합니다. 빈 입력, 새 Loop, 최소 창 크기·긴 텍스트, 렌더러 오류와 Connections 이동·새로고침·조회 실패 복구도 검사합니다. 별도 브라우저 다운로드나 E2E 프레임워크 설정은 필요 없습니다. GUI 사용 가능한 Windows 세션이 필요합니다.
-- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 432개 테스트를 유지하고 재저장 복구·응답 유실·동시 요청·파일 오류·저장 한도·미보관 결과의 재시작 한계·안전한 안내 테스트 12개를 추가해 총 444개를 검증합니다. 저장 단위 테스트는 주입된 테스트 암호화 구현과 임시 폴더를 사용하며 OS 키 저장소나 실제 credential에 의존하지 않습니다.
+- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 444개 테스트를 유지하고 검색 규칙·안정 정렬·100개 기록의 재읽기 방지·목록 갱신·손상 격리·로컬 처리·IPC 검증 24개를 추가해 총 468개를 검증합니다. 저장 단위 테스트는 주입된 테스트 암호화 구현과 임시 폴더를 사용하며 OS 키 저장소나 실제 credential에 의존하지 않습니다.
 - `test:provider`: 실제 Electron과 임시 loopback HTTP 서버로 설정 완료된 Connections 카드·키 비노출, Provider 선택 → preload → main → HTTP → 최종 결과, HTTP/파싱 실패, 실패 후 재실행, Mock 복귀를 검사합니다. 연결 확인의 성공·401·500·잘못된 JSON/응답 형식·네트워크 실패, 중복 클릭과 IPC 차단, 최소 창 크기, 화면 전환·새로고침·Loop 보존도 검증합니다. 테스트용 가짜 키만 사용합니다. 기본 자동 테스트와 두 desktop 테스트는 외부 AI 서버를 호출하지 않습니다.
 - 실행 캡처와 검증 기록은 Git에서 제외한 `artifacts/`에 저장됩니다.
 - `test:cancellation`: 실제 Electron과 두 느린 로컬 HTTP 서버로 Auto Planner·각 Step, Single OpenAI/Claude, Manual 각 위치의 취소를 검증합니다. 헤더 대기·부분 본문 읽기 도중 취소와 앱 종료에서 **서버 측 client 연결 종료 10건**을 확인합니다. Mock 취소·정상 재실행, 완료된 중간 결과 보존, 후속 호출 없음, 늦은 응답, 화면 전환, 중복 중지, 최소 창 크기, 동시에 진행하던 연결 확인의 독립성도 검사합니다. 개발 검증은 빌드 후 `node scripts/cancellation-smoke.mjs --dev`입니다. 가짜 키·임시 프로필·로컬 HTTP만 사용하며 외부 유료 지연 요청은 만들지 않습니다.
@@ -337,6 +351,7 @@ src/ui/History.tsx             기록 목록·상세·개별 삭제 확인
 tests/history.test.ts          암호화 저장·복원·오류·입력 경계·독립성 검증
 scripts/history-smoke.mjs      실제 DPAPI 파일·재시작·삭제·과거 Export 검증
 scripts/history-resave-smoke.mjs  수동 재저장·응답 유실·중복 방지·미보관 결과 보호 검증
+scripts/history-search-smoke.mjs  로컬 검색·상세/삭제 연동·검색 중 복호화/AI 호출 없음 검증
 src/application/result-export.ts  공통 완료 결과 조건과 최소 export 계약
 src/ui/ResultExport.tsx        결과 카드 저장 버튼·중복 방지·결과 안내
 tests/result-export.test.ts    저장·취소·오류·원문·IPC·Loop 보존 테스트
@@ -402,4 +417,4 @@ Auto도 기존 실행 IPC와 HTTP·credential 경계를 재사용합니다. `Pro
 
 ## 다음 단계
 
-기록 목록에 제목·요청 기준의 로컬 검색을 추가합니다.
+저장된 History 기록의 제목을 사용자가 직접 변경하는 기능을 추가합니다.

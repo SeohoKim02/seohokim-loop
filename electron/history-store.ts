@@ -5,8 +5,18 @@ import type { SecretEncryption } from './connection-store.ts';
 import { HISTORY_BYTES, HISTORY_LIMIT, HistoryError, historySummary, isHistoryId, validateHistory } from '../src/domain/loop-history.ts';
 import type { LoopHistory } from '../src/domain/loop-history.ts';
 import type { HistoryList } from '../src/application/history-ipc.ts';
+import { HISTORY_SEARCH_LENGTH } from '../src/application/history-ipc.ts';
+
+function searchQuery(input: unknown): string {
+  if (!input || typeof input !== 'object' || Array.isArray(input)
+    || Object.keys(input).length !== 1 || !Object.hasOwn(input, 'query')) throw new HistoryError('invalid');
+  const query = (input as { query: unknown }).query;
+  if (typeof query !== 'string' || query.length > HISTORY_SEARCH_LENGTH) throw new HistoryError('invalid');
+  return query.trim().toLowerCase();
+}
 
 type HistoryFiles = Pick<typeof fs, 'open' | 'mkdir' | 'readdir' | 'lstat' | 'link' | 'unlink'>;
+type SearchRow = { summary: HistoryList['items'][number]; request: string };
 export const HISTORY_DIRECTORY = 'loop-history';
 const ENCRYPTED_LIMIT = HISTORY_BYTES + 65_536;
 const missing = (cause: unknown) => (cause as NodeJS.ErrnoException)?.code === 'ENOENT';
@@ -18,12 +28,15 @@ export class LoopHistoryStore {
   #tail: Promise<unknown> = Promise.resolve();
   #pending = 0;
   #closing = false;
+  // Bounded main-only projection of the last listing; never retain outputs or
+  // persist a plaintext index. No-argument list refreshes external disk changes.
+  #listing?: { rows: SearchRow[]; partial: boolean };
   constructor(userData: string, encryption: SecretEncryption, files: HistoryFiles = fs) {
     this.#directory = path.join(userData, HISTORY_DIRECTORY);
     this.#encryption = encryption; this.#files = files;
   }
   get pending(): boolean { return this.#pending > 0; }
-  async close(): Promise<void> { this.#closing = true; await this.#tail; }
+  async close(): Promise<void> { this.#closing = true; await this.#tail; this.#listing = undefined; }
   private serial<T>(work: () => Promise<T>): Promise<T> {
     if (this.#closing || this.#pending >= 8) return Promise.reject(new HistoryError('unavailable'));
     this.#pending++;
@@ -95,6 +108,7 @@ export class LoopHistoryStore {
       try {
         const existing = await this.read(record.id);
         if (JSON.stringify(existing) !== data) throw new HistoryError('conflict');
+        this.#listing = undefined;
         return historySummary(existing);
       } catch (cause) { if (!(cause instanceof HistoryError) || cause.code !== 'missing') throw cause; }
       if ((await this.entries()).length >= HISTORY_LIMIT) throw new HistoryError('limit');
@@ -116,19 +130,33 @@ export class LoopHistoryStore {
           if (JSON.stringify(await this.read(record.id)) !== data) throw new HistoryError('conflict');
         }
       } finally { await this.#files.unlink(temporary).catch(() => {}); }
+      this.#listing = undefined;
       return historySummary(record);
     });
   }
-  list(): Promise<HistoryList> {
+  list(search?: unknown): Promise<HistoryList> {
+    let query: string | undefined;
+    try { if (search !== undefined) query = searchQuery(search); }
+    catch { return Promise.reject(new HistoryError('invalid')); }
     return this.serial(async () => {
-      const entries = await this.entries(); const items: HistoryList['items'] = [];
-      let partial = entries.length > HISTORY_LIMIT;
-      for (const entry of entries.slice(0, HISTORY_LIMIT)) {
-        try { items.push(historySummary(await this.read(entry.slice(0, -5)))); }
-        catch { partial = true; }
+      if (query === undefined || !this.#listing) {
+        this.#listing = undefined;
+        const entries = await this.entries();
+        const rows: SearchRow[] = [];
+        let partial = entries.length > HISTORY_LIMIT;
+        for (const entry of entries.slice(0, HISTORY_LIMIT)) {
+          try {
+            const record = await this.read(entry.slice(0, -5));
+            rows.push({ summary: historySummary(record), request: record.userRequest.toLowerCase() });
+          } catch { partial = true; }
+        }
+        rows.sort((a, b) => b.summary.completedAt.localeCompare(a.summary.completedAt) || a.summary.id.localeCompare(b.summary.id));
+        this.#listing = { rows, partial };
       }
-      items.sort((a, b) => b.completedAt.localeCompare(a.completedAt) || a.id.localeCompare(b.id));
-      return { items, partial };
+      const { rows, partial } = this.#listing;
+      const matches = query ? rows.filter(({ summary, request }) => summary.title.toLowerCase().includes(query) || request.includes(query)) : rows;
+      return { items: matches.map(({ summary }) => structuredClone(summary)), partial,
+        ...(query !== undefined ? { total: rows.length } : {}) };
     });
   }
   get(id: unknown): Promise<LoopHistory> {
@@ -139,8 +167,12 @@ export class LoopHistoryStore {
     if (!isHistoryId(id)) return Promise.reject(new HistoryError('invalid'));
     return this.serial(async () => {
       // Preserve unknown versions/corrupt records; no automatic deletion or guessing.
-      try { await this.read(id); } catch (cause) { if (cause instanceof HistoryError && cause.code === 'missing') return null; throw cause; }
+      try { await this.read(id); } catch (cause) {
+        if (cause instanceof HistoryError && cause.code === 'missing') { this.#listing = undefined; return null; }
+        throw cause;
+      }
       try { await this.#files.unlink(this.file(id)); } catch (cause) { if (!missing(cause)) throw cause; }
+      this.#listing = undefined;
       return null;
     });
   }

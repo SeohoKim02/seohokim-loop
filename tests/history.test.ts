@@ -385,3 +385,119 @@ test('history IPC validates owning main frame, URL, argument count and maps erro
   assert.deepEqual(await handlers.get('seohokim-loop:history:list')!(event), { ok: false, code: 'unavailable' });
   remove(); assert.equal(handlers.size, 0);
 });
+
+const searchCases: [string, string, number[]][] = [
+  ['exact title', '전기차 시장 비교 2026', [0]], ['partial title', '시장 비교', [0]],
+  ['original request', '물류 운영 개선', [1]], ['Korean', '배터리', [2]],
+  ['English', 'Logistics', [1]], ['uppercase', 'AI', [1]], ['lowercase', 'ai', [1]],
+  ['numbers', '2026', [0]], ['literal regex symbols', '.*+?[]()\\$^', [2]],
+  ['trimmed whitespace', '  전기차 \t\n', [2, 0]], ['empty query', '', [2, 1, 0]],
+  ['only whitespace', ' \t\n ', [2, 1, 0]], ['no result', '찾을 수 없는 단어', []],
+  ['multiple matches', '전기차', [2, 0]], ['HTML text', '<script>', [2]],
+];
+for (const [name, query, indices] of searchCases) {
+  test(`local history search: ${name}`, async (t) => {
+    const { store } = await setup(t);
+    const records = [
+      { ...record('2026-10-13T01:00:02.000Z'), title: '전기차 시장 비교 2026', userRequest: '시장 조사' },
+      { ...record('2026-10-13T01:00:03.000Z'), title: 'AI Logistics Report', userRequest: '물류 운영 개선 방안' },
+      { ...record('2026-10-13T01:00:04.000Z'), title: '배터리 기술', userRequest: '전기차 .*+?[]()\\$^ <script> 요청' },
+    ];
+    for (const item of records) await store.save(item);
+    const result = await store.list({ query });
+    assert.deepEqual(result, { items: indices.map((index) => historySummary(records[index]!)), partial: false, total: 3 });
+    assert.deepEqual(await store.list({ query }), result);
+    assert.doesNotMatch(JSON.stringify(result), /userRequest|finalResult|"output"|"steps"|apiKey|Authorization/);
+  });
+}
+test('search matches only title or request, never output, step title or provider identity', async (t) => {
+  const { store } = await setup(t); const item = record(); await store.save(item);
+  for (const query of ['alert', '첫 단계 결과', '최종 정리', 'provider-b', '다른 AI']) {
+    assert.deepEqual(await store.list({ query }), { items: [], partial: false, total: 1 });
+  }
+});
+test('search keeps deterministic ID order when completion times are equal and fields do not form a joined match', async (t) => {
+  const { store } = await setup(t); const a = { ...record(), title: 'match END', userRequest: 'START match' };
+  const b = { ...record(), title: 'match', userRequest: 'other request' };
+  await store.save(a); await store.save(b);
+  assert.deepEqual((await store.list({ query: 'match' })).items.map((item) => item.id), [a.id, b.id].sort());
+  assert.equal((await store.list({ query: 'ENDSTART' })).items.length, 0);
+});
+test('100-record typing uses the existing main projection without disk reads or repeated decryption', async (t) => {
+  let decryptions = 0; let reads = 0;
+  const { store } = await setup(t, { ...encryption, decrypt: async (data) => { decryptions++; return encryption.decrypt(data); } },
+    { ...fs, open: async (...args: Parameters<typeof fs.open>) => { if (args[1] === 'r') reads++; return fs.open(...args); } });
+  for (let i = 0; i < HISTORY_LIMIT; i++) await store.save({ ...record(), title: `search ${i}` });
+  await store.list(); const before = { reads, decryptions }; assert.equal(reads, HISTORY_LIMIT);
+  for (const query of ['s', 'se', 'sea', 'sear', 'search', 'search 2', '', '한글', '[]', 'search']) await store.list({ query });
+  assert.deepEqual({ reads, decryptions }, before);
+  const modified = await store.list({ query: 'search' }); modified.items[0]!.title = 'poisoned'; modified.items[0]!.providers[0]!.displayName = 'poisoned';
+  assert.doesNotMatch(JSON.stringify(await store.list({ query: 'search' })), /poisoned/);
+});
+test('search projection refreshes after save, delete, and idempotent re-save without altering other files', async (t) => {
+  const { store, directory, folder } = await setup(t); const first = record(); await store.save(first);
+  const original = await fs.readFile(path.join(folder, `${first.id}.loop`));
+  assert.equal((await store.list({ query: '' })).total, 1);
+  const second = { ...record(), title: 'new matching' }; await store.save(second);
+  assert.equal((await store.list({ query: 'matching' })).items[0]!.id, second.id);
+  await store.remove(second.id); assert.equal((await store.list({ query: 'matching' })).items.length, 0);
+  const external = { ...record(), title: 'external matching' }; await new LoopHistoryStore(directory, encryption).save(external);
+  await store.save(external); // Lost acknowledgement / another writer must also invalidate the projection.
+  assert.equal((await store.list({ query: 'external' })).items[0]!.id, external.id);
+  assert.deepEqual(await fs.readFile(path.join(folder, `${first.id}.loop`)), original);
+});
+test('explicit list refresh detects external corruption, isolates it and keeps normal search results', async (t) => {
+  const { store, folder } = await setup(t); const good = record(); const bad = record();
+  await store.save(good); await store.save(bad); await store.list();
+  await fs.writeFile(path.join(folder, `${bad.id}.loop`), 'corrupt fixture');
+  await store.list();
+  assert.deepEqual(await store.list({ query: '작업' }), { items: [historySummary(good)], partial: true, total: 1 });
+  assert.equal(await fs.readFile(path.join(folder, `${bad.id}.loop`), 'utf8'), 'corrupt fixture');
+});
+test('failed refresh clears the search projection instead of serving stale results', async (t) => {
+  let broken = false;
+  const files = { ...fs, readdir: (async (...args: Parameters<typeof fs.readdir>) => {
+    if (broken) throw new Error('private path stack'); return fs.readdir(...args);
+  }) as typeof fs.readdir };
+  const { store } = await setup(t, encryption, files); await store.save(record()); await store.list(); broken = true;
+  await assert.rejects(store.list(), fails('unavailable'));
+  await assert.rejects(store.list({ query: '작업' }), fails('unavailable'));
+});
+test('search, detail and export remain local, encrypted and read-only across store restart', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { assert.fail('Search must never call AI or a search service'); });
+  const { store, directory, folder } = await setup(t); const item = record(); await store.save(item);
+  const credential = path.join(directory, 'openai-compatible-connection.json'); await fs.writeFile(credential, 'fake credential fixture');
+  const bytes = await fs.readFile(path.join(folder, `${item.id}.loop`));
+  const restarted = new LoopHistoryStore(directory, encryption);
+  const match = (await restarted.list({ query: '원본 사용자' })).items[0]!;
+  assert.deepEqual(await restarted.get(match.id), item);
+  assert.deepEqual(await exportCompletedResult(historyLoop(await restarted.get(match.id)), { exportMarkdown: async () => ({ status: 'saved' }) }), { status: 'saved' });
+  assert.deepEqual(await fs.readFile(path.join(folder, `${item.id}.loop`)), bytes);
+  assert.ok(!bytes.includes(Buffer.from(item.userRequest))); assert.ok(!bytes.includes(Buffer.from(item.finalResult)));
+  assert.deepEqual(await fs.readdir(folder), [`${item.id}.loop`]); assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(await fs.readFile(credential, 'utf8'), 'fake credential fixture');
+});
+test('empty history and zero matches have distinct search totals; closed store refuses cached search', async (t) => {
+  const { store } = await setup(t);
+  assert.deepEqual(await store.list({ query: 'none' }), { items: [], partial: false, total: 0 });
+  await store.save(record()); assert.deepEqual(await store.list({ query: 'none' }), { items: [], partial: false, total: 1 });
+  await store.close(); await assert.rejects(store.list({ query: '' }), fails('unavailable'));
+});
+test('search IPC reuses the list channel with strict optional query shape and the existing caller boundary', async (t) => {
+  const { store, directory } = await setup(t);
+  const handlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>();
+  const ipc: Pick<IpcMain, 'handle' | 'removeHandler'> = { handle: (name, handler) => { handlers.set(name, handler); }, removeHandler: (name) => { handlers.delete(name); } };
+  const frame = { url: 'file:///app/index.html' }; const contents = { mainFrame: frame, isDestroyed: () => false } as unknown as WebContents;
+  registerHistoryIpc(ipc, contents, frame.url, store);
+  const event = { sender: contents, senderFrame: frame } as IpcMainInvokeEvent;
+  const list = handlers.get('seohokim-loop:history:list')!;
+  for (const input of [null, [], '', 'query', {}, { query: 1 }, { query: 'x'.repeat(201) }, { query: '', path: 'private' },
+    { query: '', url: 'https://example.test' }, { query: '', apiKey: 'fake' }, { get query() { throw new Error('private'); } }]) {
+    assert.deepEqual(await list(event, input), { ok: false, code: 'invalid' });
+  }
+  assert.deepEqual(await list(event, { query: '' }, {}), { ok: false, code: 'invalid' });
+  assert.deepEqual(await list({ ...event, senderFrame: null } as IpcMainInvokeEvent, { query: '' }), { ok: false, code: 'invalid' });
+  assert.deepEqual(await list(event, { query: '' }), { ok: true, value: { items: [], partial: false, total: 0 } });
+  assert.deepEqual(await list(event), { ok: true, value: { items: [], partial: false } });
+  assert.deepEqual(await fs.readdir(directory), []);
+});

@@ -1,10 +1,12 @@
 import type { HistoryCode, HistorySummary, LoopHistory } from '../domain/loop-history.ts';
 
 export type HistoryReply<T> = { ok: true; value: T } | { ok: false; code: HistoryCode };
-export interface HistoryList { items: HistorySummary[]; partial: boolean }
+export const HISTORY_SEARCH_LENGTH = 200;
+export interface HistorySearch { query: string }
+export interface HistoryList { items: HistorySummary[]; partial: boolean; total?: number }
 export interface HistoryBridge {
   saveHistory(snapshot: LoopHistory): Promise<HistoryReply<HistorySummary>>;
-  listHistory(): Promise<HistoryReply<HistoryList>>;
+  listHistory(search?: HistorySearch): Promise<HistoryReply<HistoryList>>;
   getHistory(id: string): Promise<HistoryReply<LoopHistory>>;
   deleteHistory(id: string): Promise<HistoryReply<null>>;
 }
