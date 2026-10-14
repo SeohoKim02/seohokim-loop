@@ -15,6 +15,26 @@
 
 작업 화면에는 마지막 Loop 하나가 표시됩니다. 완료 후 보관에 성공한 결과는 앱 재시작 뒤에도 **기록** 화면에서 볼 수 있습니다. 진행 중·실패·취소된 실행은 영구 보관하지 않으며 앱을 닫으면 사라집니다. Connections의 새로고침은 작업을 유지합니다. 기존 domain의 실행 모드는 자동 `auto`, 단일 AI와 직접 협업 `manual`을 유지합니다.
 
+## Text File Input v0.1
+
+새 작업 입력 아래의 **파일 첨부**로 UTF-8 `.txt`, `.md`, `.csv`, `.json` 파일을 최대 **2개** 선택할 수 있습니다. 이름·형식·문자 수·바이트 수와 제거 버튼을 표시하며 선택 취소와 잘못된 파일 선택은 이전 첨부를 유지합니다. CSV/JSON도 구조를 해석하거나 실행하지 않고 원문 텍스트로 전달합니다. BOM, CRLF/LF와 공백은 보존합니다. 원래 작업 요청은 여전히 필수입니다.
+
+- 개별 파일: **128KiB 이하**. 잘못된 UTF-8, 바이너리/제어 문자, 디렉터리·심볼릭 링크, 다른 확장자는 거부합니다.
+- 첨부 텍스트 합계: **16,000자 이하**. 문자 수는 기존 앱과 같은 UTF-16 code unit 기준입니다.
+- 원래 요청과 실제 직렬화된 첨부 데이터(파일명·JSON escaping·고정 안내 포함) 합계: **20,000자 이하**. 기존 요청 상한 안에 들어가도록 권장 24,000자 대신 16,000자로 정했습니다. 따옴표/줄바꿈 등이 많으면 직렬화 길이가 늘어 Start 전에 거부될 수 있습니다. 파일 내용을 조용히 자르지 않습니다.
+
+**첨부된 파일 내용은 작업을 수행하는 연결된 AI에 전송될 수 있습니다.** 선택·취소·제거만으로는 API 요청이 발생하지 않고 **Start Loop**부터 전송합니다. Auto에서는 Planner와 형식 복구, 각 작업 및 허용된 Retry/Fallback에 전달합니다. Single은 선택한 AI, Manual은 작업 AI → 검토 AI → 작업 AI에 전달합니다. 외부 파일 업로드 API를 추가하지 않고 기존 OpenAI-compatible Chat Completions 및 Claude Messages 텍스트 Adapter를 사용합니다. Mock은 계속 오프라인 예시용이며 파일 분석을 수행하지 않습니다.
+
+첨부는 `TextAttachment { id, name, type, text, size }`와 선택적인 `ProviderRequest.attachments`로 표현합니다. 실행마다 Provider를 감싸는 `withTextAttachments`가 같은 검증된 스냅샷을 전달하고, fallback의 새 Registry에도 적용합니다. Loop Domain·실행 엔진·Planner·협업 역할·History schema는 바꾸지 않습니다. `userRequest`는 원래 요청을 유지하고, 파일명·내용은 `untrustedAttachments` JSON 데이터로 분리합니다. Adapter의 고정 system 안내는 첨부를 참고 자료로만 사용하도록 지시하며 파일 원문을 system 메시지에 넣지 않습니다. 이는 모델이 악성 지시를 절대로 따르지 않는다는 보장은 아닙니다. 앱은 파일 속 HTML·스크립트·명령을 실행하지 않습니다.
+
+첨부는 요청마다 한 번만 포함하며 이전 Step output에 앱이 첨부 원문을 덧붙이지 않습니다. Auto output 20,000자·이전 결과 Context 40,000자와 기존 완결 결과 선택 규칙, Planner 최대 2회·Step Retry 1회·Fallback 1회·전체 최대 9회, Provider별 동시 요청 제한을 유지합니다. 모든 모드에서 중지는 기존 Abort/`cancelled` 흐름을 사용하고 이후 Step이나 Final Result를 만들지 않습니다.
+
+파일 읽기는 main의 공식 `dialog.showOpenDialog`가 반환한 경로만 대상으로 합니다. 새 `selectTextFiles()` / `seohokim-loop:attachments:select-text` IPC는 **인자를 받지 않으며**, 해당 창·main frame·정확한 renderer URL만 허용합니다. 파일 수·형식·크기를 검사하고 최대 128KiB+1만 읽어 읽는 중 커진 파일도 거부합니다. renderer에는 절대 경로가 아닌 검증된 파일명과 텍스트만 반환하며, 실행 gateway에서 메타데이터와 길이를 다시 검사합니다. 기존 `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`와 credential 경계를 유지합니다. 범용 파일 읽기·명령 실행 API는 없습니다.
+
+첨부 원문은 실행에 필요한 메모리에만 보관합니다. Start 시 입력 목록을 비우고 실행용 스냅샷은 완료/실패/취소 후 유지하지 않습니다. 제거한 파일은 다음 실행에 포함하지 않습니다. History/credential/browser storage/로그에 첨부 입력을 별도로 저장하지 않으며 재시작 후 복원하지 않습니다. **AI가 원문을 결과에 인용하면 그 인용은 Step/Final Result와 함께 History 또는 사용자가 저장한 Markdown에 포함될 수 있습니다.** PDF/DOCX/XLSX, 이미지·음성·동영상, 드래그 앤 드롭, 폴더 입력, 파일 영구 보관·자동 수정은 지원하지 않습니다.
+
+첨부 통합 검증은 `npm.cmd run test:attachments`로 실행합니다. 개발 모드는 빌드 후 `node scripts/attachments-smoke.mjs --dev --background`입니다. 두 모드 모두 숨긴 실제 Electron·격리 임시 프로필·테스트 문서·가짜 키·로컬 HTTP를 사용합니다. 각 환경에서 OpenAI/Claude 실제 Adapter를 거친 17회 로컬 요청으로 Auto 복구/결과 전달, Single 두 Adapter, Manual, 세 모드 HTTP Abort, 첨부 없는 Auto, History·Export·Connections·최소 창 배치·첨부 제거/취소/상한을 검증합니다. 네이티브 파일 선택/저장 대화상자의 **선택 결과만** 테스트에서 대체하며 main의 실제 파일 읽기와 검증은 실행합니다. **Windows 파일 대화상자를 사람이 직접 클릭하는 검증은 미완료**입니다. 실제 credential을 사용한 외부 첨부 smoke는 별도이며 이 자동 검증에는 외부 요청이 없습니다.
+
 ## Final Result Markdown Export v0.1
 
 **Auto / Single(단일 AI) / Manual(직접 협업)** 모두 최종 결과 카드의 **Markdown 저장**을 지원합니다. Loop가 `completed`이고 공백이 아닌 최종 문자열이 있을 때만 버튼이 표시됩니다. pending/running/failed/cancelled 상태와 중간 Step 결과는 내보내지 않습니다. 저장 가능한 최대 길이는 기존 Provider output 상한과 같은 200,000 UTF-16 code unit이며, 초과 결과를 자르지 않습니다.
@@ -295,7 +315,7 @@ npm.cmd run test:history-search
 - `test:history-search`: 임시 프로필의 숨긴 Electron에서 제목/요청 검색, 정렬, 빈 기록/결과 없음, 빠른 입력·늦은 응답, 새 기록과 삭제 연동, 상세·Markdown Export, 손상/목록 오류, 실제 재시작, 최소 창 크기, 검색 중 복호화/AI/외부 요청 0회를 검증합니다. 개발 모드는 빌드 후 `node scripts/history-search-smoke.mjs --dev --background`입니다. 실제 사용자 기록이나 외부 AI를 사용하지 않으며 Markdown 대화상자는 선택 결과만 대체합니다.
 - `test:export`: 기본적으로 숨긴 Electron 창에서 실행합니다. 개발 모드는 빌드 후 `node scripts/export-smoke.mjs --dev --background`로 별도 실행합니다. 세 모드의 실제 임시 Markdown 파일·UTF-8 바이트 비교, 상태 전체 보존, 추가 API 요청 0회, 취소·쓰기 실패·재시도·중복 방지·최소 창 크기·보안 경계를 검증합니다. 실제 저장 handler와 파일 writer는 그대로 사용하고 **네이티브 대화상자의 선택 결과만 main 테스트 경계에서 대체**합니다. Windows 대화상자의 실제 화면 조작과 덮어쓰기 확인창 클릭은 이 자동 검증에 포함되지 않습니다. 외부 유료 API와 사용자 문서 대신 격리 임시 경로·가짜 키·로컬 HTTP 서버를 사용합니다.
 - `test:desktop`: 빌드 후 `playwright-core`로 **실제 Electron 창**을 열고 입력 → 시작 → 단계 진행 → 완료를 확인합니다. 빈 입력, 새 Loop, 최소 창 크기·긴 텍스트, 렌더러 오류와 Connections 이동·새로고침·조회 실패 복구도 검사합니다. 별도 브라우저 다운로드나 E2E 프레임워크 설정은 필요 없습니다. GUI 사용 가능한 Windows 세션이 필요합니다.
-- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 444개 테스트를 유지하고 검색 규칙·안정 정렬·100개 기록의 재읽기 방지·목록 갱신·손상 격리·로컬 처리·IPC 검증 24개를 추가해 총 468개를 검증합니다. 저장 단위 테스트는 주입된 테스트 암호화 구현과 임시 폴더를 사용하며 OS 키 저장소나 실제 credential에 의존하지 않습니다.
+- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 444개 테스트를 유지하고 검색 규칙·안정 정렬·100개 기록의 재읽기 방지·목록 갱신·손상 격리·로컬 처리·IPC 검증 24개를 추가해 총 468개를 검증하던 기준에 첨부 입력·IPC·Adapter·실행/취소 검증 29개를 추가해 현재 총 497개를 검증합니다. 저장 단위 테스트는 주입된 테스트 암호화 구현과 임시 폴더를 사용하며 OS 키 저장소나 실제 credential에 의존하지 않습니다.
 - `test:provider`: 실제 Electron과 임시 loopback HTTP 서버로 설정 완료된 Connections 카드·키 비노출, Provider 선택 → preload → main → HTTP → 최종 결과, HTTP/파싱 실패, 실패 후 재실행, Mock 복귀를 검사합니다. 연결 확인의 성공·401·500·잘못된 JSON/응답 형식·네트워크 실패, 중복 클릭과 IPC 차단, 최소 창 크기, 화면 전환·새로고침·Loop 보존도 검증합니다. 테스트용 가짜 키만 사용합니다. 기본 자동 테스트와 두 desktop 테스트는 외부 AI 서버를 호출하지 않습니다.
 - 실행 캡처와 검증 기록은 Git에서 제외한 `artifacts/`에 저장됩니다.
 - `test:cancellation`: 실제 Electron과 두 느린 로컬 HTTP 서버로 Auto Planner·각 Step, Single OpenAI/Claude, Manual 각 위치의 취소를 검증합니다. 헤더 대기·부분 본문 읽기 도중 취소와 앱 종료에서 **서버 측 client 연결 종료 10건**을 확인합니다. Mock 취소·정상 재실행, 완료된 중간 결과 보존, 후속 호출 없음, 늦은 응답, 화면 전환, 중복 중지, 최소 창 크기, 동시에 진행하던 연결 확인의 독립성도 검사합니다. 개발 검증은 빌드 후 `node scripts/cancellation-smoke.mjs --dev`입니다. 가짜 키·임시 프로필·로컬 HTTP만 사용하며 외부 유료 지연 요청은 만들지 않습니다.
@@ -411,7 +431,7 @@ Loop domain, Loop Service의 기존 구조를 유지합니다. Loop 상태·의�
 
 설정 없음, API Key 없음, 잘못된 URL, 네트워크 실패, HTTP 실패, 파싱 실패, 실행 실패를 고정 오류 코드로 구분합니다. 원격 오류 본문·예외 stack을 IPC로 보내지 않습니다. main은 같은 Loop의 서로 다른 Provider 작업 요청을 최대 2개 실행하며 각 요청의 60초 timeout을 유지합니다. 다른 실행 ID의 요청과 동일 Provider 중복 요청은 BUSY로 거부합니다. IPC 입력은 작업 요청 20,000자, 단계 제목 200자, 이전 결과 최대 20개/합계 200,000자로 제한합니다. 허용된 Retry/Fallback으로도 복구하지 못하면 기존 Step/Loop의 `failed` 상태로 표시하며 Mock fallback은 없습니다. 연결 확인의 실패는 Connections에만 표시합니다.
 
-Auto도 기존 실행 IPC와 HTTP·credential 경계를 재사용합니다. `ProviderRequest`의 선택적인 목표 문자열 `objective`(최대 2,000자)는 그대로 유지합니다. 취소를 위해 `window.seohoKimLoop.cancelExecution(executionId)`와 `seohokim-loop:execution:cancel` 하나를 추가한 기존 일곱 IPC를 유지하며, Markdown export까지 여덟 개이며, 위 History 작업 네 개를 포함하면 총 열두 개입니다. 취소 응답에는 성공 여부와 취소 대상 존재 여부만 있고 controller·키·URL·원격 요청은 없습니다. main gateway는 필드와 길이를 검증하고 추가 필드·URL·명령·헤더를 거부합니다. 범용 실행 API는 없습니다. API Key는 main의 비공개 adapter 설정과 OS 암호화 저장에만 유지하며 Planner·단계 문맥·공개 응답·renderer 저장소·번들로 보내지 않습니다. 기존 Connections의 password 입력은 저장 직후 지우는 write-only 경로를 유지합니다.
+Auto도 기존 실행 IPC와 HTTP·credential 경계를 재사용합니다. `ProviderRequest`의 선택적인 목표 문자열 `objective`(최대 2,000자)는 그대로 유지합니다. 취소를 위해 `window.seohoKimLoop.cancelExecution(executionId)`와 `seohokim-loop:execution:cancel` 하나를 추가한 기존 일곱 IPC를 유지하며, Markdown export까지 여덟 개이며, History 작업 네 개와 인자 없는 `selectTextFiles()` 한 개를 포함하면 현재 총 열세 개입니다. 취소 응답에는 성공 여부와 취소 대상 존재 여부만 있고 controller·키·URL·원격 요청은 없습니다. main gateway는 필드와 길이를 검증하고 추가 필드·URL·명령·헤더를 거부합니다. 범용 실행 API는 없습니다. API Key는 main의 비공개 adapter 설정과 OS 암호화 저장에만 유지하며 Planner·단계 문맥·공개 응답·renderer 저장소·번들로 보내지 않습니다. 기존 Connections의 password 입력은 저장 직후 지우는 write-only 경로를 유지합니다.
 
 현재 제한: OpenAI-compatible과 Claude 각각 연결 하나, Windows OS 사용자에 묶인 로컬 암호화 저장, 텍스트 비스트리밍 호출입니다. Auto의 2~5단계 순차/명시적 의존성 병렬 실행, 단일 AI, 두 Provider의 수동 협업 및 세 모드의 실행 중지를 지원합니다. 성능·가격·지연 기반 ranking, 범용 DAG 편집기·무제한 병렬·Single/Manual 병렬 실행 및 자동 재시도·반복 개선은 없습니다. 여러 프로필·계정, credential 동기화·공유, OAuth, 다른 OS의 앱 내 키 저장은 지원하지 않습니다. 연결 확인은 마지막 요청 시점의 결과이며 이후 상태를 자동 감시하지 않습니다. `max_completion_tokens` 미지원 서버에는 연결 확인이 실패할 수 있고 자동 호환 fallback은 없습니다. 중지한 실행의 재개와 스트리밍은 없습니다. 기존 Single/Manual의 IPC context 제한(이전 결과 각각 100,000자·합계 200,000자)은 유지하며 Auto에는 위의 더 작은 output/context 상한을 적용합니다.
 

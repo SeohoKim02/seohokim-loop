@@ -1,4 +1,6 @@
+import type { TextAttachment } from './text-attachments.ts';
 export interface ProviderRequest {
+  attachments?: readonly TextAttachment[];
   userRequest: string;
   stepTitle: string;
   objective?: string;

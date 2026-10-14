@@ -7,6 +7,8 @@ import type { ProviderRuntime } from './provider-runtime.ts';
 import type { ConnectionConfiguration } from '../src/providers/connection-configuration.ts';
 import { abortable, throwIfCancelled } from '../src/providers/cancellation.ts';
 import { MAX_CONCURRENT_STEPS } from '../src/providers/execution-limits.ts';
+import { validateAttachmentInput } from '../src/providers/text-attachments.ts';
+import type { TextAttachment } from '../src/providers/text-attachments.ts';
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -25,13 +27,18 @@ export function validateExecution(value: unknown): ProviderExecution {
     || (Object.hasOwn(value, 'executionId') && !validExecutionId(value.executionId)) || !text(value.providerId, 100)
     || !record(value.request)) throw new ProviderError('INVALID_REQUEST');
   const request = value.request;
-  if (!exactKeys(request, ['userRequest', 'stepTitle', 'previousOutputs', 'isFinalStep', ...(Object.hasOwn(request, 'objective') ? ['objective'] : [])])
+  if (!exactKeys(request, ['userRequest', 'stepTitle', 'previousOutputs', 'isFinalStep', ...(Object.hasOwn(request, 'objective') ? ['objective'] : []), ...(Object.hasOwn(request, 'attachments') ? ['attachments'] : [])])
     || (Object.hasOwn(request, 'objective') && !text(request.objective, 2_000))
     || !text(request.userRequest, 20_000) || !text(request.stepTitle, 200)
     || typeof request.isFinalStep !== 'boolean' || !Array.isArray(request.previousOutputs)
     || request.previousOutputs.length > 20
     || !request.previousOutputs.every((output: unknown) => text(output, 100_000))
     || request.previousOutputs.join('').length > 200_000) throw new ProviderError('INVALID_REQUEST');
+  let attachments: readonly TextAttachment[] | undefined;
+  if (Object.hasOwn(request, 'attachments')) {
+    try { attachments = validateAttachmentInput(request.userRequest, request.attachments as readonly TextAttachment[]); }
+    catch { throw new ProviderError('INVALID_REQUEST'); }
+  }
   return {
     providerId: value.providerId,
     ...(Object.hasOwn(value, 'executionId') ? { executionId: value.executionId as string } : {}),
@@ -39,6 +46,7 @@ export function validateExecution(value: unknown): ProviderExecution {
       userRequest: request.userRequest, stepTitle: request.stepTitle,
       previousOutputs: [...request.previousOutputs] as ProviderRequest['previousOutputs'],
       isFinalStep: request.isFinalStep,
+      ...(attachments ? { attachments } : {}),
       ...(Object.hasOwn(request, 'objective') ? { objective: request.objective as string } : {}),
     },
   };

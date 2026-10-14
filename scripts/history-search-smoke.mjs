@@ -60,7 +60,7 @@ async function launch() {
     const prefs = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
     if (!prefs.contextIsolation || prefs.nodeIntegration || !prefs.sandbox) throw new Error('Isolation regression');
   });
-  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', 12]);
+  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', 13]);
 }
 const nav = (name) => page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
 const settled = () => page.getByTestId('history').getByText('기록을 불러오는 중…', { exact: true }).waitFor({ state: 'hidden' });

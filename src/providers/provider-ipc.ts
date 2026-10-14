@@ -1,4 +1,5 @@
 import type { ProviderRequest, ProviderResponse } from './ai-provider.ts';
+import type { AttachmentBridge } from '../application/attachment-ipc.ts';
 import type { ProviderConnection } from './provider-registry.ts';
 import type { ProviderFailure } from './provider-error.ts';
 import type { ConnectionCheckResult } from './connection-check.ts';
@@ -26,6 +27,6 @@ export interface ProviderBridge {
 
 declare global {
   interface Window {
-    readonly seohoKimLoop?: ProviderBridge & ResultExportBridge & HistoryBridge;
+    readonly seohoKimLoop?: ProviderBridge & ResultExportBridge & HistoryBridge & AttachmentBridge;
   }
 }

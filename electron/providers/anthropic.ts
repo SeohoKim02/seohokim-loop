@@ -2,6 +2,7 @@ import type { AIProvider, ProviderExecutionOptions, ProviderRequest, ProviderRes
 import { abortCode, throwIfCancelled } from '../../src/providers/cancellation.ts';
 import { ProviderError } from '../../src/providers/provider-error.ts';
 import type { ProviderErrorCode } from '../../src/providers/provider-error.ts';
+import { attachmentContext, ATTACHMENT_POLICY } from '../../src/providers/text-attachments.ts';
 
 export interface AnthropicConfig { model?: string; apiKey?: string }
 
@@ -33,15 +34,16 @@ export class AnthropicProvider implements AIProvider {
   async execute(request: ProviderRequest, options?: ProviderExecutionOptions): Promise<ProviderResponse> {
     return this.message([
       request.userRequest, `현재 작업: ${request.stepTitle}`,
+      ...(request.attachments?.length ? [attachmentContext(request.attachments)] : []),
       ...(request.objective ? [`작업 목표: ${request.objective}`] : []),
       ...(request.previousOutputs.length ? [`이전 결과:\n${request.previousOutputs.join('\n\n')}`] : []),
       request.isFinalStep ? '요청에 대한 최종 결과를 작성해주세요.' : '현재 작업의 결과를 작성해주세요.',
-    ].join('\n\n'), false, options?.signal);
+    ].join('\n\n'), false, options?.signal, !!request.attachments?.length);
   }
 
   async testConnection(): Promise<void> { await this.message('Reply with OK.', true); }
 
-  private async message(content: string, check = false, userSignal?: AbortSignal): Promise<ProviderResponse> {
+  private async message(content: string, check = false, userSignal?: AbortSignal, attachments = false): Promise<ProviderResponse> {
     throwIfCancelled(userSignal);
     const { model, apiKey } = this.settings();
     const timeout = AbortSignal.timeout(check ? 15_000 : 60_000);
@@ -51,7 +53,8 @@ export class AnthropicProvider implements AIProvider {
       response = await this.#fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST', redirect: 'manual', signal,
         headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model, max_tokens: check ? 16 : 2048, stream: false, messages: [{ role: 'user', content }] }),
+        body: JSON.stringify({ model, max_tokens: check ? 16 : 2048, stream: false,
+          ...(attachments ? { system: ATTACHMENT_POLICY } : {}), messages: [{ role: 'user', content }] }),
       });
     } catch { throw new ProviderError(signal.aborted ? abortCode(signal, userSignal) : 'NETWORK_ERROR'); }
     if (signal.aborted) throw new ProviderError(abortCode(signal, userSignal));

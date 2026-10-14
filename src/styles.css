@@ -109,6 +109,10 @@ summary { cursor: pointer; width: fit-content; }
 .history-save-help { margin-top: 10px; color: #64748b; font-size: 14px; overflow-wrap: anywhere; }
 .history-save > button { margin-top: 12px; }
 .history-list { display: grid; gap: 16px; }
+.attachments { margin-top: 14px; }
+.attachments > p { margin-top: 8px; font-size: 13px; color: #64748b; }
+.attachment-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 10px; background: #f6f8fb; border-radius: 8px; }
+.attachment-row > span { min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
 .history-search { margin-bottom: 20px; }
 .history-search label { display: block; font-weight: 600; margin-bottom: 8px; }
 .history-search-controls { display: flex; gap: 10px; flex-wrap: wrap; }

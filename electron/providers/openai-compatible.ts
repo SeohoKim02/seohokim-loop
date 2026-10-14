@@ -2,6 +2,7 @@ import type { AIProvider, ProviderExecutionOptions, ProviderRequest, ProviderRes
 import { abortCode, throwIfCancelled } from '../../src/providers/cancellation.ts';
 import { ProviderError } from '../../src/providers/provider-error.ts';
 import type { ProviderErrorCode } from '../../src/providers/provider-error.ts';
+import { attachmentContext, ATTACHMENT_POLICY } from '../../src/providers/text-attachments.ts';
 
 // Main-process-only configuration. Never serialize this object over IPC.
 export interface OpenAICompatibleConfig {
@@ -56,11 +57,12 @@ export class OpenAICompatibleProvider implements AIProvider {
   async execute(request: ProviderRequest, options?: ProviderExecutionOptions): Promise<ProviderResponse> {
     return this.completion([
       request.userRequest,
+      ...(request.attachments?.length ? [attachmentContext(request.attachments)] : []),
       `현재 작업: ${request.stepTitle}`,
       ...(request.objective ? [`작업 목표: ${request.objective}`] : []),
       ...(request.previousOutputs.length ? [`이전 결과:\n${request.previousOutputs.join('\n\n')}`] : []),
       request.isFinalStep ? '요청에 대한 최종 결과를 작성해주세요.' : '현재 작업의 결과를 작성해주세요.',
-    ].join('\n\n'), false, options?.signal);
+    ].join('\n\n'), false, options?.signal, !!request.attachments?.length);
   }
 
   async testConnection(): Promise<void> {
@@ -68,7 +70,7 @@ export class OpenAICompatibleProvider implements AIProvider {
     await this.completion('Reply with OK.', true);
   }
 
-  private async completion(content: string, connectionCheck = false, userSignal?: AbortSignal): Promise<ProviderResponse> {
+  private async completion(content: string, connectionCheck = false, userSignal?: AbortSignal, attachments = false): Promise<ProviderResponse> {
     throwIfCancelled(userSignal);
     const { endpoint, model, apiKey } = this.settings();
     const timeout = AbortSignal.timeout(connectionCheck ? 15_000 : 60_000);
@@ -84,7 +86,7 @@ export class OpenAICompatibleProvider implements AIProvider {
         body: JSON.stringify({
           model,
           stream: false,
-          messages: [{ role: 'user', content }],
+          messages: [...(attachments ? [{ role: 'system', content: ATTACHMENT_POLICY }] : []), { role: 'user', content }],
           ...(connectionCheck ? { max_completion_tokens: 16 } : {}),
         }),
       });

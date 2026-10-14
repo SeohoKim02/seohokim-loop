@@ -10,6 +10,8 @@ import { createResultExporter } from './result-export.ts';
 import { registerResultExportIpc } from './result-export-ipc.ts';
 import { LoopHistoryStore } from './history-store.ts';
 import { registerHistoryIpc } from './history-ipc.ts';
+import { createTextFileInput } from './text-file-input.ts';
+import { registerAttachmentIpc } from './attachment-ipc.ts';
 
 const isDevelopment = process.argv.includes('--dev') && !app.isPackaged;
 app.setName('SeohoKim Loop');
@@ -48,6 +50,8 @@ async function createWindow(): Promise<void> {
   });
 
   const gateway = createProviderGateway(runtime.registry, runtime);
+  const removeAttachmentIpc = registerAttachmentIpc(ipcMain, window.webContents, rendererUrl,
+    createTextFileInput((options) => dialog.showOpenDialog(window, options)));
   const history = new LoopHistoryStore(app.getPath('userData'), encryption);
   const removeHistoryIpc = registerHistoryIpc(ipcMain, window.webContents, rendererUrl, history);
   let drainingHistory = false;
@@ -68,6 +72,7 @@ async function createWindow(): Promise<void> {
     removeProviderIpc();
     removeResultExportIpc();
     removeHistoryIpc();
+    removeAttachmentIpc();
     app.removeListener('before-quit', disposeExecution);
   });
 

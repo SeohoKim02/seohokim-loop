@@ -9,6 +9,8 @@ import { ProviderError } from '../providers/provider-error.ts';
 import type { ProviderConnection } from '../providers/provider-registry.ts';
 import type { Loop } from '../domain/loop.ts';
 import { isTerminalLoop } from '../domain/loop.ts';
+import { validateAttachmentInput, withTextAttachments } from '../providers/text-attachments.ts';
+import type { TextAttachment } from '../providers/text-attachments.ts';
 
 export function useLoop(providers: readonly ProviderConnection[]) {
   const [providerId, setProviderId] = useState('mock');
@@ -32,7 +34,7 @@ export function useLoop(providers: readonly ProviderConnection[]) {
     controller.current.abort();
   }
 
-  async function start(userRequest: string): Promise<void> {
+  async function start(userRequest: string, files: readonly TextAttachment[] = []): Promise<void> {
     if (busy.current) return;
     busy.current = true;
     const execution = new AbortController();
@@ -41,16 +43,17 @@ export function useLoop(providers: readonly ProviderConnection[]) {
     setError(undefined);
     try {
       if (!window.seohoKimLoop) throw new ProviderError('IPC_UNAVAILABLE');
+      const attachments = validateAttachmentInput(userRequest.trim(), files);
       // This registry contains only public identities and IPC adapters, never credentials.
       const registry = new ProviderRegistry();
-      for (const summary of providers) registry.register(new IpcProvider(summary, window.seohoKimLoop), summary);
+      for (const summary of providers) registry.register(withTextAttachments(new IpcProvider(summary, window.seohoKimLoop), attachments), summary);
       if (executionMode === 'auto') {
         setIsRunning(true);
         await new AutoLoopService(registry, { refreshRegistry: async () => {
           const reply = await window.seohoKimLoop!.listProviders();
           if (!reply.ok) throw new ProviderError(reply.error.code);
           const current = new ProviderRegistry();
-          for (const summary of reply.value) current.register(new IpcProvider(summary, window.seohoKimLoop!), summary);
+          for (const summary of reply.value) current.register(withTextAttachments(new IpcProvider(summary, window.seohoKimLoop!), attachments), summary);
           return current;
         } }).run(userRequest, update, { signal: execution.signal });
         return;

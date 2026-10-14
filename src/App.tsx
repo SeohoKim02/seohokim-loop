@@ -8,9 +8,11 @@ import { connectionStatus } from './ui/connection-status.ts';
 import { History } from './ui/History.tsx';
 import { useHistorySave } from './ui/use-history-save.ts';
 import { historySaveMessage } from './application/history-ipc.ts';
+import { useAttachments } from './ui/use-attachments.ts';
 
 export function App() {
   const [request, setRequest] = useState('');
+  const attachments = useAttachments(request);
   const [page, setPage] = useState<'loop' | 'connections' | 'history'>('loop');
   const connections = useConnections();
   const { providers } = connections;
@@ -28,10 +30,10 @@ export function App() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (selectionDisabled || !request.trim() || !validSelection || historySave.startProtection() === 'saving') return;
+    if (selectionDisabled || attachments.pending() || attachments.inputError || !request.trim() || !validSelection || historySave.startProtection() === 'saving') return;
     if (historySave.startProtection() === 'unsaved') { setReplaceUnsavedId(loop!.id); return; }
     setReplaceUnsavedId(undefined);
-    void start(request);
+    void start(request, attachments.files); attachments.clear();
   }
 
   return (
@@ -76,6 +78,18 @@ export function App() {
             rows={4}
             maxLength={20_000}
           />
+          <div className="attachments" data-testid="attachments">
+            <button type="button" className="secondary-button" disabled={isRunning || attachments.selecting || attachments.files.length >= 2}
+              onClick={() => void attachments.select()}>{attachments.selecting ? '파일 선택 중…' : '파일 첨부'}</button>
+            <p>UTF-8 TXT · MD · CSV · JSON, 최대 2개 · 파일당 128KiB · 텍스트 합계 16,000자</p>
+            <p>첨부된 파일 내용은 작업을 수행하는 연결된 AI에 전송될 수 있습니다. 선택만으로는 전송되지 않습니다.</p>
+            <p>실행을 시작하면 첨부 목록은 비워집니다. 파일 원문은 History에 별도로 보관하지 않으며, AI 결과에 인용된 내용은 기록에 포함될 수 있습니다.</p>
+            {attachments.files.map((file) => <div className="attachment-row" key={file.id} data-attachment-id={file.id}>
+              <span>{file.name} · {file.type.toUpperCase()} · {file.text.length.toLocaleString()}자 · {file.size.toLocaleString()}바이트</span>
+              <button className="secondary-button" type="button" disabled={isRunning || attachments.selecting} onClick={() => attachments.remove(file.id)} aria-label={`${file.name} 첨부 제거`}>첨부 제거</button>
+            </div>)}
+            {(attachments.error || attachments.inputError) && <p role="alert" className="error-message">{attachments.inputError ?? attachments.error}</p>}
+          </div>
           <div className="provider-choice">
             <label htmlFor="execution-mode">실행 방식</label>
             <select id="execution-mode" value={executionMode} disabled={selectionDisabled}
@@ -118,7 +132,7 @@ export function App() {
                 ? <><strong>Mock AI</strong>로 5단계 예시를 체험합니다.<br />Connections에서 사용할 AI를 확인하세요.</>
                 : <>선택한 AI로 초안을 생성합니다.<br />요청을 외부 API에 한 번 전송하며 사용 요금이 발생할 수 있습니다.</>}</p>
             <div className="execution-actions">
-            <button className="primary-button" type="submit" disabled={selectionDisabled || historySave.saving || !request.trim() || !validSelection}>
+            <button className="primary-button" type="submit" disabled={selectionDisabled || attachments.selecting || !!attachments.inputError || historySave.saving || !request.trim() || !validSelection}>
               {isRunning ? 'Loop 진행 중' : 'Start Loop'}
               {isRunning ? <span className="spinner" aria-hidden="true" /> : <span aria-hidden="true">→</span>}
             </button>
@@ -133,10 +147,10 @@ export function App() {
             <p role="alert">이전 결과가 아직 기록에 저장되지 않았습니다. 다시 저장하거나 Markdown으로 보관해주세요. 새 작업을 시작하면 이전 결과를 이 화면에서 다시 저장할 수 없습니다.</p>
             <div className="connection-actions">
               <button className="secondary-button" type="button" onClick={() => setReplaceUnsavedId(undefined)}>이전 결과 유지</button>
-              <button className="secondary-button" type="button" disabled={selectionDisabled || !request.trim() || !validSelection} onClick={() => {
-                if (selectionDisabled || !request.trim() || !validSelection || replaceUnsavedId !== loop?.id
+              <button className="secondary-button" type="button" disabled={selectionDisabled || attachments.selecting || !!attachments.inputError || !request.trim() || !validSelection} onClick={() => {
+                if (selectionDisabled || attachments.pending() || attachments.inputError || !request.trim() || !validSelection || replaceUnsavedId !== loop?.id
                   || historySave.startProtection() !== 'unsaved') return;
-                setReplaceUnsavedId(undefined); void start(request);
+                setReplaceUnsavedId(undefined); void start(request, attachments.files); attachments.clear();
               }}>저장하지 않고 새 작업 시작</button>
             </div>
           </div>}
