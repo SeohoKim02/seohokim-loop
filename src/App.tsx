@@ -9,6 +9,7 @@ import { History } from './ui/History.tsx';
 import { useHistorySave } from './ui/use-history-save.ts';
 import { historySaveMessage } from './application/history-ipc.ts';
 import { useAttachments } from './ui/use-attachments.ts';
+import { AttachmentPreview } from './ui/AttachmentPreview.tsx';
 
 export function App() {
   const [request, setRequest] = useState('');
@@ -88,8 +89,14 @@ export function App() {
             <p>실행을 시작하면 첨부 목록은 비워집니다. 파일 원문은 History에 별도로 보관하지 않으며, AI 결과에 인용된 내용은 기록에 포함될 수 있습니다.</p>
             {attachments.files.map((file) => <div className="attachment-row" key={file.id} data-attachment-id={file.id}>
               <span>{file.name} · {file.type.toUpperCase()} · {file.text.length.toLocaleString()}자 · {file.size.toLocaleString()}바이트{file.type === 'pdf' && ' · 텍스트 준비 완료'}</span>
-              <button className="secondary-button" type="button" disabled={isRunning || attachments.selecting} onClick={() => attachments.remove(file.id)} aria-label={`${file.name} 첨부 제거`}>첨부 제거</button>
+              <div className="attachment-actions">
+                <button className="secondary-button" type="button" disabled={isRunning || attachments.selecting}
+                  onClick={() => attachments.openPreview(file.id)} aria-label={`${file.name} 내용 보기`}
+                  aria-expanded={attachments.preview?.id === file.id} aria-controls={attachments.preview?.id === file.id ? 'attachment-preview' : undefined}>내용 보기</button>
+                <button className="secondary-button" type="button" disabled={isRunning || attachments.selecting} onClick={() => attachments.remove(file.id)} aria-label={`${file.name} 첨부 제거`}>첨부 제거</button>
+              </div>
             </div>)}
+            {attachments.preview && <AttachmentPreview key={attachments.preview.id} file={attachments.preview} onClose={attachments.closePreview} />}
             {(attachments.error || attachments.inputError) && <p role="alert" className="error-message">{attachments.inputError ?? attachments.error}</p>}
           </div>
           <div className="provider-choice">

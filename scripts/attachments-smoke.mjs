@@ -16,8 +16,8 @@ const requestText = pdfMode ? '첨부 PDF를 분석하고 두 자료의 차이�
 const artifacts = path.join(root, 'artifacts');
 const directory = await mkdtemp(path.join(tmpdir(), 'seohokim-attachments-smoke-'));
 const profile = path.join(directory, 'profile'); await mkdir(profile); await mkdir(artifacts, { recursive: true });
-const sources = [['korea.txt', '한국 전기차 시장 자료\r\n판매량 100\n<script>window.attachmentExecuted=true</script>'],
-  ['america.csv', '지역,판매량\n미국,150'], ['notes.md', '# 분석 참고\n보급률 비교'], ['data.json', '{"지역":"한국"}']];
+const sources = [['korea.txt', '한국 전기차 시장 자료\r\n판매량 100 & < > 😀\n<script>window.attachmentExecuted=true</script>'],
+  ['america.csv', '지역,판매량\n미국,150'], ['notes.md', '# 분석 참고\n보급률 비교\n<img src="https://preview.invalid/image" onerror="window.attachmentExecuted=true">\n[링크](https://preview.invalid/)\n$(whoami); powershell -Command echo secret'], ['data.json', '{"지역":"한국"}']];
 for (const [name, content] of sources) await writeFile(path.join(directory, name), content, 'utf8');
 if (pdfMode) {
   const { pdfFixture, PDF_KOREAN, PDF_ENGLISH } = await import('../tests/pdf-fixtures.ts');
@@ -30,6 +30,11 @@ if (pdfMode) {
 }
 await writeFile(path.join(directory, 'oversize.txt'), 'x'.repeat(128 * 1024 + 1));
 await writeFile(path.join(directory, 'escaped.txt'), '"'.repeat(16_000));
+const longText = '한국 English 123 & < > 😀\r\n'.repeat(500) + '마지막 문단\n' + 'x'.repeat(1000);
+await writeFile(path.join(directory, 'long.txt'), longText);
+await mkdir(path.join(directory, 'duplicate'));
+await writeFile(path.join(directory, 'same.txt'), '첫 번째 같은 이름\r\nA 내용');
+await writeFile(path.join(directory, 'duplicate', 'same.txt'), '두 번째 같은 이름\nB 내용');
 const environment = { ...process.env }; delete environment.ELECTRON_RUN_AS_NODE;
 for (const key of Object.keys(environment)) if (key.startsWith('SEOHOKIM_LOOP_')) delete environment[key];
 const secret = 'fake-attachment-http-key'; const errors = []; const logs = []; const checks = []; const requests = [];
@@ -85,16 +90,47 @@ const attach = async (names, options = {}) => {
   await page.getByRole('button', { name: '파일 선택 중…', exact: true }).waitFor({ state: 'detached' });
 };
 const rows = () => page.locator('.attachment-row');
+const preview = () => page.getByTestId('attachment-preview');
+const readDraft = async () => {
+  const ids = await rows().evaluateAll((nodes) => nodes.map((node) => node.dataset.attachmentId));
+  return desktop.evaluate((_electron, ids) => ids.map((id) => globalThis.previewFiles.find((file) => file.id === id)), ids);
+};
+async function showPreview(index, text) {
+  const row = rows().nth(index); const id = await row.getAttribute('data-attachment-id');
+  await row.getByRole('button', { name: '내용 보기' }).click();
+  assert.equal(await preview().getAttribute('data-attachment-id'), id);
+  assert.equal(await preview().locator('pre').textContent(), text, 'Preview is the complete, unmodified attachment string');
+  assert.equal(await row.getByRole('button', { name: '내용 보기' }).getAttribute('aria-expanded'), 'true');
+  assert.equal(await preview().locator('script,img,a,iframe,input,textarea,[contenteditable]').count(), 0);
+}
+async function previewCycle() {
+  const before = await readDraft(); const request = await page.locator('#request').inputValue();
+  const calls = requests.length; const ipc = await desktop.evaluate(() => globalThis.previewIpcCount);
+  for (let i = 0; i < before.length; i++) await showPreview(i, before[i].text);
+  if (before.length) {
+    await showPreview(0, before[0].text);
+    await preview().locator('pre').evaluate((node) => { node.scrollTop = node.scrollHeight; });
+    await page.getByRole('button', { name: '미리보기 닫기', exact: true }).click();
+    assert.equal(await preview().count(), 0);
+    await showPreview(before.length - 1, before.at(-1).text);
+  }
+  assert.deepEqual(await readDraft(), before); assert.equal(await page.locator('#request').inputValue(), request);
+  assert.equal(requests.length, calls); assert.equal(await desktop.evaluate(() => globalThis.previewIpcCount), ipc, 'Preview has zero IPC, including file reads, credentials and provider calls');
+  return before;
+}
 async function run(execution, provider = 'openai-compatible', cancel = false, recover = false) {
   await page.locator('#execution-mode').selectOption(execution);
   if (execution !== 'auto') await page.locator('#provider').selectOption(provider);
   if (execution === 'collaboration') await page.locator('#reviewer').selectOption(provider === 'anthropic' ? 'openai-compatible' : 'anthropic');
   await page.locator('#request').fill(requestText);
+  const draft = await previewCycle();
+  const executionsBefore = await desktop.evaluate(() => globalThis.previewExecutions.length);
   let arrived; const arrival = new Promise((resolve) => { arrived = resolve; }); let release;
   scenario = { outputs: [], recover, arrived, ...(cancel ? { hold: new Promise((resolve) => { release = resolve; }) } : {}) };
   const count = requests.length;
   await page.getByRole('button', { name: 'Start Loop', exact: true }).click();
   assert.equal(await rows().count(), 0, 'Draft attachments cleared at Start');
+  assert.equal(await preview().count(), 0, 'Preview cleared at Start');
   if (cancel) {
     await Promise.race([arrival, new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error('No request')), 15_000); timer.unref(); })]);
     await page.getByRole('button', { name: '작업 중지', exact: true }).click();
@@ -108,6 +144,12 @@ async function run(execution, provider = 'openai-compatible', cancel = false, re
     assert.ok((await page.getByTestId('final-result').innerText()).includes(scenario.outputs.at(-1)));
   }
   if (!cancel) await page.getByText('기록에 보관되었습니다.', { exact: true }).waitFor();
+  const inputs = await desktop.evaluate((_electron, index) => globalThis.previewExecutions.slice(index), executionsBefore);
+  assert.ok(inputs.length > 0);
+  for (const input of inputs) {
+    assert.deepEqual(input.attachments ?? [], draft, 'Every provider IPC receives the original preview data, IDs and order');
+    assert.equal(input.userRequest, requestText);
+  }
 }
 try {
   if (development) { vite = await (await import('vite')).createServer(); await vite.listen(); }
@@ -116,10 +158,23 @@ try {
   page = await desktop.firstWindow(); page.on('pageerror', () => errors.push('Renderer error'));
   page.on('console', (entry) => { logs.push(entry.text()); if (entry.type() === 'error') errors.push('Renderer console error'); });
   await page.getByRole('heading', { name: '할 일을 적으면, Loop가 이어갑니다.' }).waitFor();
-  await desktop.evaluate(({ dialog, BrowserWindow }, base) => {
+  await desktop.evaluate(({ dialog, BrowserWindow, ipcMain }, base) => {
     const fetch = globalThis.fetch;
     globalThis.fetch = (url, init) => fetch(String(url) === 'https://api.anthropic.com/v1/messages' ? `${base}/v1/messages` : url, init);
     globalThis.attachmentChoices = []; globalThis.attachmentDialogs = [];
+    globalThis.previewIpcCount = 0; globalThis.previewFiles = []; globalThis.previewExecutions = [];
+    // Observe the existing boundary without changing its handlers' inputs or results.
+    for (const [channel, handler] of [...ipcMain._invokeHandlers]) {
+      if (!channel.startsWith('seohokim-loop:')) continue;
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async (event, ...args) => {
+        globalThis.previewIpcCount++;
+        if (channel === 'seohokim-loop:providers:execute') globalThis.previewExecutions.push(structuredClone(args[0].request));
+        const reply = await handler(event, ...args);
+        if (channel === 'seohokim-loop:attachments:select-text' && reply.status === 'selected') globalThis.previewFiles.push(...reply.files);
+        return reply;
+      });
+    }
     // Native dialog selection only is scripted; main file reading, validation, IPC and adapters are real.
     // Direct clicking of the Windows dialog remains unverified to avoid taking desktop focus.
     dialog.showOpenDialog = async (owner, options) => {
@@ -131,8 +186,15 @@ try {
   const preferences = await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences());
   assert.equal(preferences.contextIsolation, true); assert.equal(preferences.nodeIntegration, false); assert.equal(preferences.sandbox, true);
   assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', 13]);
+  const unexpectedUrls = [];
+  await page.route(/^https?:\/\//, async (route) => {
+    const url = new URL(route.request().url());
+    if (development && url.origin === 'http://127.0.0.1:5173') return route.continue();
+    unexpectedUrls.push(url.origin); await route.abort();
+  });
+  assert.equal(await preview().count(), 0);
   if (pdfMode) {
-    await attach(['korea.txt']); await page.getByRole('button', { name: 'korea.txt 첨부 제거', exact: true }).click();
+    await attach(['korea.txt']); await previewCycle();
     // Hold only delivery of worker completion, leaving actual parser/file IO untouched.
     await desktop.evaluate(() => {
       const { Worker } = process.getBuiltinModule('node:worker_threads'); const once = Worker.prototype.once;
@@ -148,6 +210,8 @@ try {
     await page.locator('#request').fill(requestText);
     const selecting = attach([primaryName]);
     await page.getByRole('status').filter({ hasText: 'PDF 텍스트 추출 중' }).waitFor();
+    assert.equal(await preview().count(), 0);
+    assert.equal(await rows().getByRole('button', { name: '내용 보기' }).isDisabled(), true);
     assert.equal(await page.getByRole('button', { name: 'Start Loop', exact: true }).isDisabled(), true);
     await page.locator('form.request-card').evaluate((form) => form.requestSubmit());
     const duplicate = await page.evaluate(() => window.seohoKimLoop.selectTextFiles()); assert.deepEqual(duplicate, { status: 'failed', code: 'busy' });
@@ -155,24 +219,35 @@ try {
     for (let i = 0; i < 100 && !await desktop.evaluate(() => globalThis.pdfWorkerReady); i++) await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(await desktop.evaluate(() => globalThis.pdfWorkerReady), true);
     await desktop.evaluate(() => globalThis.releasePdf()); await selecting;
+    assert.equal(await rows().count(), 2);
+    await page.getByRole('button', { name: 'korea.txt 첨부 제거', exact: true }).click();
+    assert.equal(await preview().count(), 0);
     assert.equal(await rows().count(), 1, `PDF selection failed: ${await page.getByTestId('attachments').innerText()}`);
     assert.ok((await rows().innerText()).includes('텍스트 준비 완료')); assert.ok((await rows().innerText()).includes('바이트'));
     checks.push('real multi-page Korean/English PDF extraction; pending Start/duplicate selection blocked; original byte size and ready state');
+    await previewCycle();
     for (const [name, message] of [['scan.pdf', '텍스트를 찾지 못했습니다'], ['sparse.pdf', '텍스트가 부족한 페이지'], ['password.pdf', '비밀번호'],
       ['31pages.pdf', '30페이지'], ['corrupt.pdf', 'PDF를 읽지 못했습니다'], ['renamed.pdf', '올바른 PDF'], ['oversize.pdf', '5MiB']]) {
       await attach([name]); await page.getByRole('alert').filter({ hasText: message }).waitFor(); assert.equal(await rows().count(), 1); assert.equal(requests.length, 0);
+      assert.equal(await preview().locator('pre').textContent(), sources[0][1], 'Parser failure preserves the earlier completed preview');
     }
     checks.push('scan/sparse/password/corrupt/signature/size/page failures preserve old selection and spend zero HTTP');
   } else await attach([primaryName]);
   assert.equal(await rows().count(), 1);
+  await previewCycle(); const selectedBeforeCancel = await readDraft();
   await attach([], { canceled: true }); assert.equal(await rows().count(), 1);
+  assert.deepEqual(await readDraft(), selectedBeforeCancel); assert.equal(await preview().locator('pre').textContent(), selectedBeforeCancel[0].text);
   await attach(['oversize.txt']); await page.getByRole('alert').filter({ hasText: '128KiB' }).waitFor(); assert.equal(await rows().count(), 1);
   await attach(['america.csv', 'notes.md']); await page.getByRole('alert').filter({ hasText: '최대 2개' }).waitFor(); assert.equal(await rows().count(), 1);
   await attach(['america.csv']); assert.equal(await rows().count(), 2);
+  await previewCycle(); await showPreview(0, sources[0][1]);
   assert.equal(await page.getByRole('button', { name: '파일 첨부', exact: true }).isDisabled(), true);
   await page.getByRole('button', { name: `${primaryName} 첨부 제거`, exact: true }).click();
-  await attach(['notes.md']); await page.getByRole('button', { name: 'notes.md 첨부 제거', exact: true }).click();
-  await attach(['data.json']); await page.getByRole('button', { name: 'data.json 첨부 제거', exact: true }).click();
+  assert.equal(await preview().count(), 0);
+  await attach(['notes.md']); await previewCycle(); await page.getByRole('button', { name: 'notes.md 첨부 제거', exact: true }).click();
+  assert.equal(await preview().count(), 0);
+  await attach(['data.json']); await previewCycle(); await page.getByRole('button', { name: 'data.json 첨부 제거', exact: true }).click();
+  assert.equal(await preview().count(), 0);
   await attach([primaryName]); assert.equal(await rows().count(), 2); assert.equal(requests.length, 0);
   checks.push('four literal UTF-8 formats; cancel preserves state; oversize/merged count rejects; remove/re-attach; selection zero HTTP');
   await page.locator('#request').fill(requestText);
@@ -181,6 +256,9 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   const boxes = await rows().evaluateAll((nodes) => nodes.map((n) => { const a = n.querySelector('span').getBoundingClientRect(); const b = n.querySelector('button').getBoundingClientRect(); return a.right <= b.left || a.bottom <= b.top; }));
   assert.ok(boxes.every(Boolean)); await page.screenshot({ path: path.join(artifacts, `${kind}-${mode}-minimum.png`) });
+  await previewCycle(); await preview().scrollIntoViewIfNeeded();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.screenshot({ path: path.join(artifacts, `${kind}-${mode}-preview.png`) });
   if (pdfMode) {
     await page.getByRole('button', { name: 'america.csv 첨부 제거', exact: true }).click(); expected = [sources[0]]; await run('auto');
     const previous = await page.getByTestId('loop').innerText(); const before = requests.length;
@@ -213,15 +291,34 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Start Loop', exact: true }).isDisabled(), true);
   await page.getByRole('button', { name: 'escaped.txt 첨부 제거', exact: true }).click();
   expected = []; await run('auto'); checks.push('combined encoded context limit before Start; removed attachments absent in subsequent plain Auto');
+  await attach(['same.txt', 'duplicate/same.txt']);
+  // Changing the disk file after selection must not change the cached preview.
+  await writeFile(path.join(directory, 'same.txt'), '디스크에서 변경된 내용: 미리보기에 다시 읽히면 안 됨');
+  const duplicates = await previewCycle(); assert.equal(duplicates[0].name, duplicates[1].name); assert.notEqual(duplicates[0].id, duplicates[1].id);
+  const beforeRemove = requests.length; const ipcBeforeRemove = await desktop.evaluate(() => globalThis.previewIpcCount);
+  await rows().first().getByRole('button', { name: '첨부 제거' }).click();
+  assert.equal(await preview().getAttribute('data-attachment-id'), duplicates[1].id, 'Removing another file keeps the selected preview');
+  await rows().first().getByRole('button', { name: '첨부 제거' }).click(); assert.equal(await preview().count(), 0);
+  assert.equal(requests.length, beforeRemove); assert.equal(await desktop.evaluate(() => globalThis.previewIpcCount), ipcBeforeRemove);
+  await attach(['long.txt']); assert.equal(await preview().count(), 0); await previewCycle();
+  const scroll = await preview().locator('pre').evaluate((node) => { node.scrollTop = node.scrollHeight; return { height: node.clientHeight, total: node.scrollHeight, top: node.scrollTop }; });
+  assert.ok(scroll.total > scroll.height && scroll.top > 0 && scroll.height <= 320);
+  await preview().scrollIntoViewIfNeeded();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.screenshot({ path: path.join(artifacts, `${kind}-${mode}-preview-scroll.png`) });
+  await page.getByRole('button', { name: 'long.txt 첨부 제거', exact: true }).click(); assert.equal(await preview().count(), 0);
+  checks.push('preview all formats; exact CRLF/Korean/special characters/page markers; close/reopen/switch; same-name IDs; remove selected/unselected; full long-text inner scroll');
+  checks.push('preview zero IPC/AI/credential/file reads; Auto/Single/Manual original request and every attachment ID/text/order preserved through provider IPC; Start clears preview');
   const publicConfig = await page.evaluate(async () => [await window.seohoKimLoop.listProviders(), await window.seohoKimLoop.getConfiguration('openai-compatible'), await window.seohoKimLoop.getConfiguration('anthropic')]);
   assert.ok(!(JSON.stringify(publicConfig) + await page.locator('body').innerText() + logs.join('')).includes(secret));
   for (const [, text] of sources) assert.ok(!logs.join('').includes(text));
   assert.equal(await page.evaluate(() => window.attachmentExecuted), undefined);
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+  assert.deepEqual(unexpectedUrls, []);
   const dialogs = await desktop.evaluate(() => globalThis.attachmentDialogs);
   assert.ok(dialogs.every((d) => d.owned && d.options.properties.includes('openFile') && d.options.filters[0].extensions.includes('pdf')));
-  await attach(['notes.md']); await page.reload(); await page.getByRole('heading', { name: '할 일을 적으면, Loop가 이어갑니다.' }).waitFor();
-  assert.equal(await rows().count(), 0); checks.push('no credentials/source in logs or browser storage; source not executed; no attachment restore on reload');
+  await attach(['notes.md']); await previewCycle(); await page.reload(); await page.getByRole('heading', { name: '할 일을 적으면, Loop가 이어갑니다.' }).waitFor();
+  assert.equal(await rows().count(), 0); assert.equal(await preview().count(), 0); checks.push('no credentials/source in logs or browser storage; source not executed; no external preview URLs; no attachment/preview restore on reload');
   assert.deepEqual(errors, []);
   await writeFile(path.join(artifacts, `${kind}-${mode}-smoke.json`), JSON.stringify({ status: 'passed', mode, checks, calls: requests.length,
     externalCalls: 0, nativeDialogClick: 'not verified; scripted selection in background', fileReads: 'real main filesystem' }, null, 2));
