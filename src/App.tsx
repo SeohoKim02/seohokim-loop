@@ -81,11 +81,13 @@ export function App() {
           <div className="attachments" data-testid="attachments">
             <button type="button" className="secondary-button" disabled={isRunning || attachments.selecting || attachments.files.length >= 2}
               onClick={() => void attachments.select()}>{attachments.selecting ? '파일 선택 중…' : '파일 첨부'}</button>
-            <p>UTF-8 TXT · MD · CSV · JSON, 최대 2개 · 파일당 128KiB · 텍스트 합계 16,000자</p>
+            <p>최대 2개 · TXT/MD/CSV/JSON 128KiB · PDF 5MiB/30페이지 · 추출 텍스트 합계 16,000자</p>
+            <p>텍스트 PDF만 지원합니다. 이미지·도표는 분석하지 않으며 스캔/OCR·암호화 PDF는 지원하지 않습니다.</p>
+            {attachments.selecting && <p role="status">파일 선택 또는 PDF 텍스트 추출 중입니다. 잠시 기다려주세요.</p>}
             <p>첨부된 파일 내용은 작업을 수행하는 연결된 AI에 전송될 수 있습니다. 선택만으로는 전송되지 않습니다.</p>
             <p>실행을 시작하면 첨부 목록은 비워집니다. 파일 원문은 History에 별도로 보관하지 않으며, AI 결과에 인용된 내용은 기록에 포함될 수 있습니다.</p>
             {attachments.files.map((file) => <div className="attachment-row" key={file.id} data-attachment-id={file.id}>
-              <span>{file.name} · {file.type.toUpperCase()} · {file.text.length.toLocaleString()}자 · {file.size.toLocaleString()}바이트</span>
+              <span>{file.name} · {file.type.toUpperCase()} · {file.text.length.toLocaleString()}자 · {file.size.toLocaleString()}바이트{file.type === 'pdf' && ' · 텍스트 준비 완료'}</span>
               <button className="secondary-button" type="button" disabled={isRunning || attachments.selecting} onClick={() => attachments.remove(file.id)} aria-label={`${file.name} 첨부 제거`}>첨부 제거</button>
             </div>)}
             {(attachments.error || attachments.inputError) && <p role="alert" className="error-message">{attachments.inputError ?? attachments.error}</p>}

@@ -26,6 +26,7 @@
     "test:history-resave": "npm run build && node scripts/history-resave-smoke.mjs --background",
     "test:history-search": "npm run build && node scripts/history-search-smoke.mjs --background",
     "test:attachments": "npm run build && node scripts/attachments-smoke.mjs --background",
+    "test:pdf": "npm run build && node scripts/attachments-smoke.mjs --pdf --background",
     "test:cancellation": "npm run build && node scripts/cancellation-smoke.mjs",
     "smoke:auto": "npm run build && node scripts/auto-smoke.mjs --live",
     "smoke:collaboration": "npm run build && node scripts/collaboration-smoke.mjs --live",
@@ -34,6 +35,7 @@
     "smoke:connection": "npm run build && node scripts/provider-smoke.mjs --live --check-only"
   },
   "dependencies": {
+    "pdfjs-dist": "6.4.299",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },

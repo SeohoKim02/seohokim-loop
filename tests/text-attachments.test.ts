@@ -52,7 +52,7 @@ test('picker allows two files and an empty file without parsing JSON', async () 
   });
 });
 for (const [name, data, code] of [
-  ['bad.pdf', 'text', 'type'], ['bad.txt', new Uint8Array([0xc0, 0xaf]), 'encoding'],
+  ['bad.docx', 'text', 'type'], ['bad.txt', new Uint8Array([0xc0, 0xaf]), 'encoding'],
   ['nul.txt', 'a\0b', 'binary'], ['control.txt', 'a\u0085b', 'binary'],
   ['large.txt', 'a'.repeat(128 * 1024 + 1), 'size'], ['long.md', 'a'.repeat(16_001), 'length'],
 ] as const) test(`picker rejects ${name} with safe ${code} error`, async () => {
@@ -72,7 +72,7 @@ test('picker rejects count, directories, relative paths, missing files and combi
 test('cancelled dialog reads no paths; dialog failure is sanitized; concurrent picker is refused', async () => {
   assert.deepEqual(await createTextFileInput(async (options) => {
     assert.deepEqual(options.properties, ['openFile', 'multiSelections']);
-    assert.deepEqual(options.filters?.[0]?.extensions, ['txt', 'md', 'csv', 'json']);
+    assert.deepEqual(options.filters?.[0]?.extensions, ['txt', 'md', 'csv', 'json', 'pdf']);
     return { canceled: true, filePaths: ['C:\\private\\credential.txt'] };
   })(), { status: 'cancelled' });
   assert.deepEqual(await createTextFileInput(async () => { throw new Error('secret/path/content'); })(), { status: 'failed', code: 'unavailable' });

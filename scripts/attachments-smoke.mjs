@@ -10,12 +10,24 @@ import { ATTACHMENT_POLICY } from '../src/providers/text-attachments.ts';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const development = process.argv.includes('--dev'); const mode = development ? 'development' : 'production';
+const pdfMode = process.argv.includes('--pdf'); const kind = pdfMode ? 'pdf' : 'attachments';
+const primaryName = pdfMode ? 'report.pdf' : 'korea.txt';
+const requestText = pdfMode ? '첨부 PDF를 분석하고 두 자료의 차이를 정리해줘.' : '이 두 파일을 비교해서 보고서를 작성해줘.';
 const artifacts = path.join(root, 'artifacts');
 const directory = await mkdtemp(path.join(tmpdir(), 'seohokim-attachments-smoke-'));
 const profile = path.join(directory, 'profile'); await mkdir(profile); await mkdir(artifacts, { recursive: true });
 const sources = [['korea.txt', '한국 전기차 시장 자료\r\n판매량 100\n<script>window.attachmentExecuted=true</script>'],
   ['america.csv', '지역,판매량\n미국,150'], ['notes.md', '# 분석 참고\n보급률 비교'], ['data.json', '{"지역":"한국"}']];
 for (const [name, content] of sources) await writeFile(path.join(directory, name), content, 'utf8');
+if (pdfMode) {
+  const { pdfFixture, PDF_KOREAN, PDF_ENGLISH } = await import('../tests/pdf-fixtures.ts');
+  await writeFile(path.join(directory, primaryName), pdfFixture([PDF_KOREAN, PDF_ENGLISH]));
+  sources[0] = [primaryName, `[Page 1]\n${PDF_KOREAN}\n\n[Page 2]\n${PDF_ENGLISH}`];
+  for (const [name, bytes] of [['scan.pdf', pdfFixture([''], { image: true })], ['sparse.pdf', pdfFixture([PDF_KOREAN, '1'], { image: true })],
+    ['password.pdf', pdfFixture([PDF_KOREAN], { password: 'test-only-password' })], ['31pages.pdf', pdfFixture(Array(31).fill(PDF_KOREAN))],
+    ['corrupt.pdf', Buffer.from('%PDF-1.7\nprivate-corrupt-source')], ['renamed.pdf', Buffer.from('MZ executable')],
+    ['oversize.pdf', Buffer.alloc(5 * 1024 * 1024 + 1)]]) await writeFile(path.join(directory, name), bytes);
+}
 await writeFile(path.join(directory, 'oversize.txt'), 'x'.repeat(128 * 1024 + 1));
 await writeFile(path.join(directory, 'escaped.txt'), '"'.repeat(16_000));
 const environment = { ...process.env }; delete environment.ELECTRON_RUN_AS_NODE;
@@ -34,7 +46,7 @@ const server = createServer(async (request, response) => {
     assert.equal(claude ? request.headers['x-api-key'] : request.headers.authorization, claude ? secret : `Bearer ${secret}`);
     let raw = ''; for await (const chunk of request) raw += chunk;
     assert.ok(!raw.includes(secret)); const body = JSON.parse(raw); const content = body.messages.at(-1).content;
-    assert.equal(body.messages.at(-1).role, 'user'); assert.ok(content.includes('이 두 파일을 비교해서 보고서를 작성해줘.'));
+    assert.equal(body.messages.at(-1).role, 'user'); assert.ok(content.includes(requestText));
     if (expected.length) {
       assert.equal(claude ? body.system : body.messages[0].content, ATTACHMENT_POLICY);
       assert.equal(body.messages.length, claude ? 1 : 2);
@@ -77,7 +89,7 @@ async function run(execution, provider = 'openai-compatible', cancel = false, re
   await page.locator('#execution-mode').selectOption(execution);
   if (execution !== 'auto') await page.locator('#provider').selectOption(provider);
   if (execution === 'collaboration') await page.locator('#reviewer').selectOption(provider === 'anthropic' ? 'openai-compatible' : 'anthropic');
-  await page.locator('#request').fill('이 두 파일을 비교해서 보고서를 작성해줘.');
+  await page.locator('#request').fill(requestText);
   let arrived; const arrival = new Promise((resolve) => { arrived = resolve; }); let release;
   scenario = { outputs: [], recover, arrived, ...(cancel ? { hold: new Promise((resolve) => { release = resolve; }) } : {}) };
   const count = requests.length;
@@ -119,30 +131,71 @@ try {
   const preferences = await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences());
   assert.equal(preferences.contextIsolation, true); assert.equal(preferences.nodeIntegration, false); assert.equal(preferences.sandbox, true);
   assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', 13]);
-  await attach(['korea.txt']); assert.equal(await rows().count(), 1);
+  if (pdfMode) {
+    await attach(['korea.txt']); await page.getByRole('button', { name: 'korea.txt 첨부 제거', exact: true }).click();
+    // Hold only delivery of worker completion, leaving actual parser/file IO untouched.
+    await desktop.evaluate(() => {
+      const { Worker } = process.getBuiltinModule('node:worker_threads'); const once = Worker.prototype.once;
+      globalThis.pdfEvents = []; globalThis.pdfWorkerReady = false;
+      Worker.prototype.once = function (event, listener) {
+        if (event === 'message' || event === 'exit') return once.call(this, event, (...args) => {
+          globalThis.pdfEvents.push(() => listener(...args)); if (event === 'message') globalThis.pdfWorkerReady = true;
+        });
+        return once.call(this, event, listener);
+      };
+      globalThis.releasePdf = () => { Worker.prototype.once = once; const events = globalThis.pdfEvents; globalThis.pdfEvents = []; for (const deliver of events) deliver(); };
+    });
+    await page.locator('#request').fill(requestText);
+    const selecting = attach([primaryName]);
+    await page.getByRole('status').filter({ hasText: 'PDF 텍스트 추출 중' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Start Loop', exact: true }).isDisabled(), true);
+    await page.locator('form.request-card').evaluate((form) => form.requestSubmit());
+    const duplicate = await page.evaluate(() => window.seohoKimLoop.selectTextFiles()); assert.deepEqual(duplicate, { status: 'failed', code: 'busy' });
+    assert.equal(requests.length, 0);
+    for (let i = 0; i < 100 && !await desktop.evaluate(() => globalThis.pdfWorkerReady); i++) await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(await desktop.evaluate(() => globalThis.pdfWorkerReady), true);
+    await desktop.evaluate(() => globalThis.releasePdf()); await selecting;
+    assert.equal(await rows().count(), 1, `PDF selection failed: ${await page.getByTestId('attachments').innerText()}`);
+    assert.ok((await rows().innerText()).includes('텍스트 준비 완료')); assert.ok((await rows().innerText()).includes('바이트'));
+    checks.push('real multi-page Korean/English PDF extraction; pending Start/duplicate selection blocked; original byte size and ready state');
+    for (const [name, message] of [['scan.pdf', '텍스트를 찾지 못했습니다'], ['sparse.pdf', '텍스트가 부족한 페이지'], ['password.pdf', '비밀번호'],
+      ['31pages.pdf', '30페이지'], ['corrupt.pdf', 'PDF를 읽지 못했습니다'], ['renamed.pdf', '올바른 PDF'], ['oversize.pdf', '5MiB']]) {
+      await attach([name]); await page.getByRole('alert').filter({ hasText: message }).waitFor(); assert.equal(await rows().count(), 1); assert.equal(requests.length, 0);
+    }
+    checks.push('scan/sparse/password/corrupt/signature/size/page failures preserve old selection and spend zero HTTP');
+  } else await attach([primaryName]);
+  assert.equal(await rows().count(), 1);
   await attach([], { canceled: true }); assert.equal(await rows().count(), 1);
   await attach(['oversize.txt']); await page.getByRole('alert').filter({ hasText: '128KiB' }).waitFor(); assert.equal(await rows().count(), 1);
   await attach(['america.csv', 'notes.md']); await page.getByRole('alert').filter({ hasText: '최대 2개' }).waitFor(); assert.equal(await rows().count(), 1);
   await attach(['america.csv']); assert.equal(await rows().count(), 2);
   assert.equal(await page.getByRole('button', { name: '파일 첨부', exact: true }).isDisabled(), true);
-  await page.getByRole('button', { name: 'korea.txt 첨부 제거', exact: true }).click();
+  await page.getByRole('button', { name: `${primaryName} 첨부 제거`, exact: true }).click();
   await attach(['notes.md']); await page.getByRole('button', { name: 'notes.md 첨부 제거', exact: true }).click();
   await attach(['data.json']); await page.getByRole('button', { name: 'data.json 첨부 제거', exact: true }).click();
-  await attach(['korea.txt']); assert.equal(await rows().count(), 2); assert.equal(requests.length, 0);
+  await attach([primaryName]); assert.equal(await rows().count(), 2); assert.equal(requests.length, 0);
   checks.push('four literal UTF-8 formats; cancel preserves state; oversize/merged count rejects; remove/re-attach; selection zero HTTP');
-  await page.locator('#request').fill('이 두 파일을 비교해서 보고서를 작성해줘.');
+  await page.locator('#request').fill(requestText);
   await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(860, 640));
   await page.setViewportSize({ width: 860, height: 640 }); await page.getByTestId('attachments').scrollIntoViewIfNeeded();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   const boxes = await rows().evaluateAll((nodes) => nodes.map((n) => { const a = n.querySelector('span').getBoundingClientRect(); const b = n.querySelector('button').getBoundingClientRect(); return a.right <= b.left || a.bottom <= b.top; }));
-  assert.ok(boxes.every(Boolean)); await page.screenshot({ path: path.join(artifacts, `attachments-${mode}-minimum.png`) });
+  assert.ok(boxes.every(Boolean)); await page.screenshot({ path: path.join(artifacts, `${kind}-${mode}-minimum.png`) });
+  if (pdfMode) {
+    await page.getByRole('button', { name: 'america.csv 첨부 제거', exact: true }).click(); expected = [sources[0]]; await run('auto');
+    const previous = await page.getByTestId('loop').innerText(); const before = requests.length;
+    await attach(['scan.pdf']); await page.getByRole('alert').filter({ hasText: '텍스트를 찾지 못했습니다' }).waitFor();
+    assert.equal(await page.getByTestId('loop').innerText(), previous); assert.equal(requests.length, before);
+    await attach(['america.csv', primaryName]);
+    checks.push('PDF-only Auto completes; later parser failure leaves completed Loop unchanged; PDF+CSV next');
+  }
   expected = [sources[1], sources[0]]; await run('auto', 'openai-compatible', false, true);
   checks.push('Auto planner recovery + OpenAI/Claude work/review/final receive attachments; previous outputs passed');
   const exportPath = path.join(directory, 'report.md');
   await desktop.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, exportPath);
   await page.getByRole('button', { name: 'Markdown 저장', exact: true }).click(); await page.getByText('파일이 저장되었습니다.', { exact: true }).waitFor();
   assert.equal(await readFile(exportPath, 'utf8'), scenario.outputs.at(-1));
-  const listing = await page.evaluate(() => window.seohoKimLoop.listHistory()); assert.ok(listing.ok); assert.equal(listing.value.items.length, 1);
+  const listing = await page.evaluate(() => window.seohoKimLoop.listHistory()); assert.ok(listing.ok); assert.equal(listing.value.items.length, pdfMode ? 2 : 1);
   const detail = await page.evaluate((id) => window.seohoKimLoop.getHistory(id), listing.value.items[0].id); assert.ok(detail.ok);
   const saved = JSON.stringify(detail.value); for (const [name, text] of sources) { assert.ok(!saved.includes(name)); assert.ok(!saved.includes(text)); }
   assert.ok(!saved.includes('attachments'));
@@ -150,10 +203,10 @@ try {
   await nav('Connections'); assert.equal(await page.getByTestId('connection-card').count(), 3); await nav('Loop');
   checks.push('History retains original request/results only; Markdown exact result; Connections intact');
   for (const [execution, provider] of [['single', 'openai-compatible'], ['single', 'anthropic'], ['collaboration', 'openai-compatible']]) {
-    await attach(['korea.txt', 'america.csv']); expected = sources.slice(0, 2); await run(execution, provider);
+    await attach([primaryName, 'america.csv']); expected = sources.slice(0, 2); await run(execution, provider);
   }
   for (const execution of ['auto', 'single', 'collaboration']) {
-    await attach(['korea.txt']); expected = sources.slice(0, 1); await run(execution, 'openai-compatible', true);
+    await attach([primaryName]); expected = sources.slice(0, 1); await run(execution, 'openai-compatible', true);
   }
   checks.push('Single both adapters; Manual draft/review/improve; all three modes abort current HTTP/no next call/no final');
   await attach(['escaped.txt']); await page.getByRole('alert').filter({ hasText: '20,000자' }).waitFor();
@@ -166,14 +219,15 @@ try {
   assert.equal(await page.evaluate(() => window.attachmentExecuted), undefined);
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
   const dialogs = await desktop.evaluate(() => globalThis.attachmentDialogs);
-  assert.ok(dialogs.every((d) => d.owned && d.options.properties.includes('openFile')));
+  assert.ok(dialogs.every((d) => d.owned && d.options.properties.includes('openFile') && d.options.filters[0].extensions.includes('pdf')));
   await attach(['notes.md']); await page.reload(); await page.getByRole('heading', { name: '할 일을 적으면, Loop가 이어갑니다.' }).waitFor();
   assert.equal(await rows().count(), 0); checks.push('no credentials/source in logs or browser storage; source not executed; no attachment restore on reload');
   assert.deepEqual(errors, []);
-  await writeFile(path.join(artifacts, `attachments-${mode}-smoke.json`), JSON.stringify({ status: 'passed', mode, checks, calls: requests.length,
+  await writeFile(path.join(artifacts, `${kind}-${mode}-smoke.json`), JSON.stringify({ status: 'passed', mode, checks, calls: requests.length,
     externalCalls: 0, nativeDialogClick: 'not verified; scripted selection in background', fileReads: 'real main filesystem' }, null, 2));
-  console.log(`PASS: attachments ${mode}, ${requests.length} local HTTP calls, native dialog clicking NOT verified.`);
+  console.log(`PASS: ${kind} ${mode}, ${requests.length} local HTTP calls, native dialog clicking NOT verified.`);
 } finally {
+  if (pdfMode) await desktop?.evaluate(() => globalThis.releasePdf?.()).catch(() => {});
   await desktop?.close().catch(() => {}); await vite?.close(); server.closeAllConnections(); await new Promise((resolve) => server.close(resolve));
   if (path.dirname(directory) === path.resolve(tmpdir()) && path.basename(directory).startsWith('seohokim-attachments-smoke-')) await rm(directory, { recursive: true, force: true });
 }

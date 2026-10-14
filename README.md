@@ -29,11 +29,31 @@
 
 첨부는 요청마다 한 번만 포함하며 이전 Step output에 앱이 첨부 원문을 덧붙이지 않습니다. Auto output 20,000자·이전 결과 Context 40,000자와 기존 완결 결과 선택 규칙, Planner 최대 2회·Step Retry 1회·Fallback 1회·전체 최대 9회, Provider별 동시 요청 제한을 유지합니다. 모든 모드에서 중지는 기존 Abort/`cancelled` 흐름을 사용하고 이후 Step이나 Final Result를 만들지 않습니다.
 
-파일 읽기는 main의 공식 `dialog.showOpenDialog`가 반환한 경로만 대상으로 합니다. 새 `selectTextFiles()` / `seohokim-loop:attachments:select-text` IPC는 **인자를 받지 않으며**, 해당 창·main frame·정확한 renderer URL만 허용합니다. 파일 수·형식·크기를 검사하고 최대 128KiB+1만 읽어 읽는 중 커진 파일도 거부합니다. renderer에는 절대 경로가 아닌 검증된 파일명과 텍스트만 반환하며, 실행 gateway에서 메타데이터와 길이를 다시 검사합니다. 기존 `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`와 credential 경계를 유지합니다. 범용 파일 읽기·명령 실행 API는 없습니다.
+파일 읽기는 main의 공식 `dialog.showOpenDialog`가 반환한 경로만 대상으로 합니다. 새 `selectTextFiles()` / `seohokim-loop:attachments:select-text` IPC는 **인자를 받지 않으며**, 해당 창·main frame·정확한 renderer URL만 허용합니다. 파일 수·형식·크기를 검사하고 텍스트 파일은 최대 128KiB+1만 읽어 읽는 중 커진 파일도 거부합니다. PDF 확장은 아래 정책을 적용합니다. renderer에는 절대 경로가 아닌 검증된 파일명과 텍스트만 반환하며, 실행 gateway에서 메타데이터와 길이를 다시 검사합니다. 기존 `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`와 credential 경계를 유지합니다. 범용 파일 읽기·명령 실행 API는 없습니다.
 
-첨부 원문은 실행에 필요한 메모리에만 보관합니다. Start 시 입력 목록을 비우고 실행용 스냅샷은 완료/실패/취소 후 유지하지 않습니다. 제거한 파일은 다음 실행에 포함하지 않습니다. History/credential/browser storage/로그에 첨부 입력을 별도로 저장하지 않으며 재시작 후 복원하지 않습니다. **AI가 원문을 결과에 인용하면 그 인용은 Step/Final Result와 함께 History 또는 사용자가 저장한 Markdown에 포함될 수 있습니다.** PDF/DOCX/XLSX, 이미지·음성·동영상, 드래그 앤 드롭, 폴더 입력, 파일 영구 보관·자동 수정은 지원하지 않습니다.
+첨부 원문은 실행에 필요한 메모리에만 보관합니다. Start 시 입력 목록을 비우고 실행용 스냅샷은 완료/실패/취소 후 유지하지 않습니다. 제거한 파일은 다음 실행에 포함하지 않습니다. History/credential/browser storage/로그에 첨부 입력을 별도로 저장하지 않으며 재시작 후 복원하지 않습니다. **AI가 원문을 결과에 인용하면 그 인용은 Step/Final Result와 함께 History 또는 사용자가 저장한 Markdown에 포함될 수 있습니다.** DOCX/XLSX, 이미지·음성·동영상, 드래그 앤 드롭, 폴더 입력, 파일 영구 보관·자동 수정은 지원하지 않습니다.
 
 첨부 통합 검증은 `npm.cmd run test:attachments`로 실행합니다. 개발 모드는 빌드 후 `node scripts/attachments-smoke.mjs --dev --background`입니다. 두 모드 모두 숨긴 실제 Electron·격리 임시 프로필·테스트 문서·가짜 키·로컬 HTTP를 사용합니다. 각 환경에서 OpenAI/Claude 실제 Adapter를 거친 17회 로컬 요청으로 Auto 복구/결과 전달, Single 두 Adapter, Manual, 세 모드 HTTP Abort, 첨부 없는 Auto, History·Export·Connections·최소 창 배치·첨부 제거/취소/상한을 검증합니다. 네이티브 파일 선택/저장 대화상자의 **선택 결과만** 테스트에서 대체하며 main의 실제 파일 읽기와 검증은 실행합니다. **Windows 파일 대화상자를 사람이 직접 클릭하는 검증은 미완료**입니다. 실제 credential을 사용한 외부 첨부 smoke는 별도이며 이 자동 검증에는 외부 요청이 없습니다.
+
+## PDF File Input v0.1
+
+같은 **파일 첨부** 버튼으로 텍스트가 들어 있는 `.pdf`를 선택할 수 있습니다. PDF 한 개 또는 PDF+TXT/MD/CSV/JSON을 혼합하여 **총 2개**까지 첨부합니다. 기존 텍스트 파일은 UTF-8·128KiB 제한을 유지하고 PDF는 **파일당 5MiB·최대 30페이지**입니다. 모든 첨부의 추출 텍스트 합계 **16,000자**, 요청+직렬화된 첨부 Context **20,000자** 한도는 그대로이며 페이지 표시와 JSON escaping도 포함합니다. 파일 원본의 바이트 수와 추출 문자열 길이는 별도로 검사하고, 초과 시 파일/문서를 통째로 거부합니다.
+
+PDF는 로컬에서 페이지 순서대로 추출하여 `[Page 1]`, `[Page 2]` 경계를 넣습니다. PDF.js가 제공하는 텍스트 순서와 줄바꿈을 사용하며 한글·영문을 지원합니다. 복잡한 다단 편집, 표·수식·도형 배치의 정확한 복원은 보장하지 않습니다. 이미지 내용은 분석하지 않고 원문에 없는 내용을 생성하지 않습니다. **텍스트 없는 스캔 PDF, OCR, 암호화/비밀번호 PDF(빈 암호로 열리는 암호화 문서 포함)는 미지원**입니다. 일부 페이지만 읽고 전체를 읽은 것으로 표시하지 않도록 빈 페이지 또는 **공백 제외 20자 미만인 페이지가 하나라도 있으면 문서 전체를 거부**합니다. 따라서 짧은 표지·빈 간지가 있는 정상 문서도 거부될 수 있습니다. 대체 문자·잘못된 Unicode·제어 문자도 안전한 오류로 처리합니다. 텍스트가 있는 페이지의 이미지/스캔 영역까지 읽었다는 의미는 아닙니다.
+
+기존 `selectTextFiles()`와 **13개 IPC**를 그대로 사용하며 추가 파일 읽기 API는 없습니다. main이 공식 Windows 선택창에서 받은 경로만 읽고 확장자·일반 파일 여부·바이트 한도·`%PDF-1.x/2.x` 시그니처를 확인합니다. 이어 실제 파서가 문서 열기·암호화·페이지 수·텍스트 유효성을 검사합니다. PDF는 최대 5MiB+1만 읽어 파일 증가도 확인합니다. 선택 결과의 절대 경로와 PDF 바이너리는 renderer나 Provider에 보내지 않습니다. 기존 Attachment의 `type`에 `pdf`만 추가했고 `size`는 PDF 원본 바이트 수, `text`는 추출 결과입니다. Loop Domain/Planner/실행 엔진/Provider Adapter/History schema는 변경하지 않았습니다.
+
+파서는 main이 소유한 별도 Node 작업 스레드에서 실행합니다. 한 번에 한 파일을 파싱하며 파일당 **15초** 후 강제 종료합니다. V8 old heap 128MiB·young heap 16MiB·stack 4MiB 제한을 적용합니다. 이는 OS 샌드박스나 프로세스 전체 메모리의 절대 상한은 아니며 ArrayBuffer/네이티브 메모리는 별도입니다. 원본 바이트만 전달하고 환경 변수와 실행 옵션은 상속하지 않습니다. 완료·실패·시간 초과 후 스레드를 종료하며 파서 stdout/stderr는 저장·전달하지 않습니다. PDF URL 로딩·렌더링·XFA·이미지 디코딩·WASM을 사용하지 않고 worker의 fetch를 차단합니다. CMap/표준 폰트는 설치된 패키지 안의 고정 디렉터리와 안전한 파일명으로만 읽습니다. PDF JavaScript·외부 링크·내장 첨부 객체를 실행하거나 따라가지 않습니다.
+
+UI는 선택/추출 중 상태와 준비 완료, 원본 파일 바이트 수·추출 문자 수를 표시합니다. 처리 중 Start 및 중복 선택을 막습니다. 선택 취소/추출 실패는 기존 첨부와 완료된 Loop를 보존하며, 실패만으로 AI 요청이 발생하지 않습니다. PDF 제거 후 다음 실행에 포함하지 않고 Start 시 스냅샷을 확정하는 기존 Hook을 재사용합니다. Auto Planner·Recovery·Step·Retry/Fallback, Single, Manual의 기존 입력 경로로 전달하며 첨부를 단계마다 누적하지 않습니다. 원문은 신뢰되지 않은 JSON 데이터이고 system 지시로 승격하지 않습니다. 기존 HTTP Abort와 실패 정책도 유지합니다.
+
+**Start 이후 추출된 텍스트와 파일명은 연결된 외부 AI에 전송될 수 있습니다.** PDF 바이너리 업로드 API는 사용하지 않으며 선택/파싱 자체는 AI 요청 0회입니다. 원본 PDF와 추출 입력은 History/credential/로그/브라우저 저장소에 새로 저장하지 않고 재시작 시 복원하지 않습니다. 기존처럼 AI가 인용한 부분은 Step/Final Result에 포함되어 History나 사용자가 저장한 Markdown에 남을 수 있습니다. PDF 편집·생성·시각적 렌더링·OCR, DOCX/XLSX/PPTX 등은 이 기능에 포함하지 않습니다.
+
+파서는 Mozilla **`pdfjs-dist` 6.4.299**를 정확한 버전으로 고정했습니다. 유지보수 중인 PDF.js의 Node용 legacy 빌드를 사용해 직접 텍스트 추출·페이지/암호화 검사와 한글 CMap 처리를 수행하며 별도 브라우저·문서 서버가 필요 없습니다. 현재 Node 24 및 Electron 개발/프로덕션 빌드에서 검증합니다. [공식 API](https://mozilla.github.io/pdf.js/api/draft/module-pdfjsLib.html), [패키지](https://www.npmjs.com/package/pdfjs-dist/v/6.4.299), [공식 라이선스](https://github.com/mozilla/pdf.js/blob/master/LICENSE)를 참고하세요. 과거 취약한 버전을 사용하지 않으며 설치 시 npm audit 결과는 알려진 취약점 0건입니다. 이는 모든 취약점 부재를 보장하지 않으므로 배포 전 버전/보안 공지를 다시 확인해야 합니다.
+
+PDF.js는 **Apache-2.0**으로 상업적 사용·배포가 가능합니다. 배포물에는 라이선스·저작권/해당 NOTICE를 보존하고 수정한 파일은 변경 사실을 표시해야 합니다. 함께 배포하는 CMap의 Adobe 고지, 표준 폰트의 `LICENSE_FOXIT` 및 `LICENSE_LIBERATION`(GPL v2와 폰트 예외), 선택 의존성 `@napi-rs/canvas`의 MIT 및 포함된 네이티브 구성요소 고지도 각각 유지해야 합니다. 실제 상용 패키징 시 배포하는 폰트/바이너리별 조건과 소스 제공 의무를 확인해야 하며, 이 단계에서 설치형 EXE나 제3자 고지를 제거한 배포물을 만들지는 않습니다. canvas는 PDF.js의 Node 호환 의존성으로 설치되며 앱에 PDF 렌더링 UI를 추가하지 않습니다.
+
+검증은 `npm.cmd run test:pdf`, 개발 모드는 빌드 후 `node scripts/attachments-smoke.mjs --pdf --dev --background`입니다. 기존 첨부 smoke를 재사용하며 독립적으로 만든 PDF Fixture만 사용합니다. 두 환경 각각 **21회 로컬 HTTP**로 PDF 단독 Auto, PDF+CSV, Recovery와 Step Context, Single 두 Adapter·Manual·세 모드 취소, History·Markdown·Connections를 검증합니다. 스캔·손상·암호화·시그니처·크기·페이지 오류 시 요청 0회와 추출 중 Start/중복 선택 차단도 확인합니다. 파서는 실제로 실행하고 대기 상태 검증에서는 완료 이벤트 전달만 잠시 지연합니다. **네이티브 Windows 파일 선택창의 직접 클릭은 미검증**이며 선택 결과를 main 테스트 경계에서 대체합니다. 실제 외부 API는 credential 환경 설정이 없으면 SKIP하고, 로컬 검증이 외부 서비스의 추출 내용 이해 품질을 보장하지는 않습니다.
 
 ## Final Result Markdown Export v0.1
 
@@ -315,7 +335,7 @@ npm.cmd run test:history-search
 - `test:history-search`: 임시 프로필의 숨긴 Electron에서 제목/요청 검색, 정렬, 빈 기록/결과 없음, 빠른 입력·늦은 응답, 새 기록과 삭제 연동, 상세·Markdown Export, 손상/목록 오류, 실제 재시작, 최소 창 크기, 검색 중 복호화/AI/외부 요청 0회를 검증합니다. 개발 모드는 빌드 후 `node scripts/history-search-smoke.mjs --dev --background`입니다. 실제 사용자 기록이나 외부 AI를 사용하지 않으며 Markdown 대화상자는 선택 결과만 대체합니다.
 - `test:export`: 기본적으로 숨긴 Electron 창에서 실행합니다. 개발 모드는 빌드 후 `node scripts/export-smoke.mjs --dev --background`로 별도 실행합니다. 세 모드의 실제 임시 Markdown 파일·UTF-8 바이트 비교, 상태 전체 보존, 추가 API 요청 0회, 취소·쓰기 실패·재시도·중복 방지·최소 창 크기·보안 경계를 검증합니다. 실제 저장 handler와 파일 writer는 그대로 사용하고 **네이티브 대화상자의 선택 결과만 main 테스트 경계에서 대체**합니다. Windows 대화상자의 실제 화면 조작과 덮어쓰기 확인창 클릭은 이 자동 검증에 포함되지 않습니다. 외부 유료 API와 사용자 문서 대신 격리 임시 경로·가짜 키·로컬 HTTP 서버를 사용합니다.
 - `test:desktop`: 빌드 후 `playwright-core`로 **실제 Electron 창**을 열고 입력 → 시작 → 단계 진행 → 완료를 확인합니다. 빈 입력, 새 Loop, 최소 창 크기·긴 텍스트, 렌더러 오류와 Connections 이동·새로고침·조회 실패 복구도 검사합니다. 별도 브라우저 다운로드나 E2E 프레임워크 설정은 필요 없습니다. GUI 사용 가능한 Windows 세션이 필요합니다.
-- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 444개 테스트를 유지하고 검색 규칙·안정 정렬·100개 기록의 재읽기 방지·목록 갱신·손상 격리·로컬 처리·IPC 검증 24개를 추가해 총 468개를 검증하던 기준에 첨부 입력·IPC·Adapter·실행/취소 검증 29개를 추가해 현재 총 497개를 검증합니다. 저장 단위 테스트는 주입된 테스트 암호화 구현과 임시 폴더를 사용하며 OS 키 저장소나 실제 credential에 의존하지 않습니다.
+- Provider 단위 테스트는 fake fetch로 Registry, 요청 생성·응답 파싱, 설정/키/URL/네트워크/HTTP/파싱 오류, 키 비노출, IPC 입력·호출자 검증, Loop 실패 상태를 검사합니다. 기존 444개 테스트를 유지하고 검색 규칙·안정 정렬·100개 기록의 재읽기 방지·목록 갱신·손상 격리·로컬 처리·IPC 검증 24개를 추가해 총 468개를 검증하던 기준에 첨부 입력·IPC·Adapter·실행/취소 검증 29개를 추가해 497개를 유지하고 PDF 검증 27개를 추가하여 현재 총 524개를 검증합니다. 저장 단위 테스트는 주입된 테스트 암호화 구현과 임시 폴더를 사용하며 OS 키 저장소나 실제 credential에 의존하지 않습니다.
 - `test:provider`: 실제 Electron과 임시 loopback HTTP 서버로 설정 완료된 Connections 카드·키 비노출, Provider 선택 → preload → main → HTTP → 최종 결과, HTTP/파싱 실패, 실패 후 재실행, Mock 복귀를 검사합니다. 연결 확인의 성공·401·500·잘못된 JSON/응답 형식·네트워크 실패, 중복 클릭과 IPC 차단, 최소 창 크기, 화면 전환·새로고침·Loop 보존도 검증합니다. 테스트용 가짜 키만 사용합니다. 기본 자동 테스트와 두 desktop 테스트는 외부 AI 서버를 호출하지 않습니다.
 - 실행 캡처와 검증 기록은 Git에서 제외한 `artifacts/`에 저장됩니다.
 - `test:cancellation`: 실제 Electron과 두 느린 로컬 HTTP 서버로 Auto Planner·각 Step, Single OpenAI/Claude, Manual 각 위치의 취소를 검증합니다. 헤더 대기·부분 본문 읽기 도중 취소와 앱 종료에서 **서버 측 client 연결 종료 10건**을 확인합니다. Mock 취소·정상 재실행, 완료된 중간 결과 보존, 후속 호출 없음, 늦은 응답, 화면 전환, 중복 중지, 최소 창 크기, 동시에 진행하던 연결 확인의 독립성도 검사합니다. 개발 검증은 빌드 후 `node scripts/cancellation-smoke.mjs --dev`입니다. 가짜 키·임시 프로필·로컬 HTTP만 사용하며 외부 유료 지연 요청은 만들지 않습니다.
@@ -437,4 +457,4 @@ Auto도 기존 실행 IPC와 HTTP·credential 경계를 재사용합니다. `Pro
 
 ## 다음 단계
 
-저장된 History 기록의 제목을 사용자가 직접 변경하는 기능을 추가합니다.
+실행 전에 PDF에서 추출된 텍스트를 확인할 수 있는 미리보기를 추가합니다.
