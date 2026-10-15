@@ -122,6 +122,10 @@ export class OpenAICompatibleProvider implements AIProvider {
       && !(connectionCheck && 'finish_reason' in choice && choice.finish_reason === 'length')) {
       throw new ProviderError('RESPONSE_PARSE_ERROR');
     }
+    // HTTP 200 can still contain truncated/filtered text or a pending tool call.
+    // Legacy compatible servers may omit finish_reason; keep that contract.
+    if ('finish_reason' in choice && choice.finish_reason !== 'stop'
+      && !(connectionCheck && choice.finish_reason === 'length')) throw new ProviderError('EXECUTION_FAILED');
     // Defense against a misconfigured endpoint that echoes the authorization value.
     return { output: choice.message.content.split(apiKey).join('[REDACTED]') };
   }

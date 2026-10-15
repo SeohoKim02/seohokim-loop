@@ -72,6 +72,10 @@ export class AnthropicProvider implements AIProvider {
       || !('role' in body) || body.role !== 'assistant' || !('content' in body) || !Array.isArray(body.content)) {
       throw new ProviderError('RESPONSE_PARSE_ERROR');
     }
+    // Token/context limits and paused/tool/refused turns are not completed work.
+    // The tiny connection probe checks access only and discards its text.
+    if ('stop_reason' in body && body.stop_reason !== 'end_turn' && body.stop_reason !== 'stop_sequence'
+      && !(check && body.stop_reason === 'max_tokens')) throw new ProviderError('EXECUTION_FAILED');
     const texts: string[] = [];
     for (const block of body.content) {
       // This slice supports text only: tool/thinking blocks are not execution results.

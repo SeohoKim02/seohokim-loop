@@ -29,6 +29,14 @@ const secrets = live ? [environment[names[0]], environment[names[3]]].filter(Boo
 const mode = `auto-${live ? 'live-planner' : development ? 'development' : 'production'}`;
 const requestText = '두 가지 일정 관리 방법을 비교해서 짧은 안내를 만들어주세요.';
 const errors = []; const logs = []; const requests = []; const servers = []; const profiles = []; const releases = [];
+const diagnostics = [];
+function diagnose(kind, detail) {
+  // Detailed diagnostics are local-fixture-only. Never record paid responses or real credentials.
+  if (live) return;
+  let safe = JSON.stringify(detail);
+  for (const value of [...secrets, 'private-malformed-plan', requestText]) safe = safe.split(value).join('[REDACTED]');
+  diagnostics.push({ kind, requestCount: requests.length, phase: scenario?.index, detail: safe.slice(0, 8000) });
+}
 let desktop; let vite; let scenario;
 const dynamicPlan = (count) => ({ title: '일정 관리 안내', steps: Array.from({ length: count }, (_, index) => ({
   title: ['방법별 특징 정리', '내용의 균형 검토', '실용적인 안내 작성', '선택 기준 정리', '최종 안내'][index],
@@ -104,8 +112,20 @@ async function launch(ids, bases) {
   desktop.process().stdout?.on('data', (data) => logs.push(data.toString()));
   desktop.process().stderr?.on('data', (data) => logs.push(data.toString()));
   const page = await desktop.firstWindow();
-  page.on('pageerror', () => errors.push('Renderer error.'));
-  page.on('console', (entry) => { if (entry.type() === 'error') errors.push('Renderer console error.'); });
+  page.on('pageerror', (error) => { errors.push('Renderer error.'); diagnose('pageerror', { message: error.message, stack: error.stack }); });
+  page.on('console', (entry) => { if (entry.type() === 'error') {
+    errors.push('Renderer console error.'); diagnose('console', { message: entry.text(), location: entry.location() });
+  } });
+  if (!live) {
+    const session = await page.context().newCDPSession(page);
+    await session.send('Runtime.enable');
+    session.on('Runtime.consoleAPICalled', (event) => {
+      if (event.type === 'error') diagnose('console-stack', { stack: event.stackTrace });
+    });
+    page.on('requestfailed', (request) => diagnose('requestfailed', { url: request.url(), failure: request.failure() }));
+    page.on('response', (response) => { if (response.status() >= 400) diagnose('renderer-http', { url: response.url(), status: response.status() }); });
+    page.on('crash', () => diagnose('renderer-crash', {}));
+  }
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.getByRole('heading', { name: '할 일을 적으면, Loop가 이어갑니다.' }).waitFor();
   if (!live) await desktop.evaluate((_electron, base) => {
@@ -295,6 +315,7 @@ try {
   if (live) throw new Error('External Auto planner smoke failed; check the configured connection.');
   throw error;
 } finally {
+  if (!live) await writeFile(path.join(artifacts, `${mode}-diagnostics.json`), JSON.stringify({ errors, diagnostics }, null, 2));
   for (const release of releases) release();
   await desktop?.close(); await vite?.close();
   for (const server of servers) await new Promise((resolve) => server.close(resolve));
