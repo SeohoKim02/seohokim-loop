@@ -141,7 +141,7 @@ try {
   assert.deepEqual(duplicate, { status: 'failed' });
   assert.equal(await dialogCount(), count + 1);
   await page.getByRole('navigation').getByRole('button', { name: 'Connections', exact: true }).click();
-  assert.equal(await page.getByTestId('connection-card').count(), 4);
+  assert.equal(await page.getByTestId('connection-card').count(), 5);
   assert.equal(await page.locator('[data-provider-id="codex-cli-local"]').count(), 1);
   await desktop.evaluate(() => globalThis.releaseExport());
   await page.getByRole('navigation').getByRole('button', { name: 'Loop', exact: true }).click();

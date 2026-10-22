@@ -547,6 +547,42 @@ Connections의 Codex CLI 카드에서 버전·확인 시각·상태를 확인한
 
 숨긴 Electron에서 개발/프로덕션 각각 17개 회귀 묶음, **34개 모두 통과**했습니다. 별도로 두 모드에서 실제 공식 CLI의 엄격 설정 오류를 재현하고 수정된 인수로 새로고침하여 로그인 확인·정상 상태 복구를 검사했습니다. 이 두 Desktop 검사는 생성 명령을 차단하고 prompt/RPC를 보내지 않았습니다. 최소 창의 실제 861×642 렌더링도 확인했습니다. 실제 모델 E2E 성공을 의미하지 않으며 후속 생성 검증에는 새로운 명시적 승인이 필요합니다.
 
+## 23차 Local Ollama Provider v0.1
+
+기존 Mock, OpenAI-compatible, Claude, Codex CLI와 함께 **로컬 AI (Ollama)** 카드를 제공합니다. `AIProvider` → Registry/Runtime → 기존 Single AI 실행 경로를 사용하며 LoopService와 AutoRouter는 변경하지 않습니다. 이번 Ollama 연결은 첨부 없는 Single AI 텍스트 실행만 지원하며 Auto/Manual/Retry/Fallback 후보에는 포함하지 않습니다.
+
+### Windows 준비와 사용
+
+[공식 Windows 안내](https://docs.ollama.com/windows)에 따라 Windows 10 22H2 이상에서 공식 Ollama 설치 프로그램을 사용합니다. 설치 공간 외에 모델별로 수 GB 이상의 디스크와 충분한 RAM/VRAM이 필요할 수 있습니다. **앱은 설치·서버 시작·모델 다운로드·삭제를 수행하지 않습니다.** 설치나 다운로드 전 PC 사양과 여유 공간, 선택 모델의 배포 페이지 및 사용 라이선스를 확인하고 별도로 결정해야 합니다. 로컬 모델의 성능을 외부 대형 모델과 동등하다고 보장하지 않습니다.
+
+Ollama와 사용할 로컬 텍스트 모델이 준비되면 서버를 실행하고 앱의 **Connections → 로컬 AI (Ollama) → 연결 확인 → 모델 선택 → 모델 선택 저장** 순서로 진행합니다. 그다음 Loop에서 **Single AI → 로컬 AI (Ollama)**를 선택하여 요청을 실행합니다. 정상 응답은 기존 Final Result와 History에 저장됩니다. 개발 실행은 기존 `npm.cmd run dev`, 프로덕션 실행은 `npm.cmd start`를 사용합니다.
+
+설치 표시는 기본 Windows 설치 경로의 파일 존재 여부이며 서명 인증이나 사용자 지정 설치 검색은 아닙니다. 서버 상태는 별도로 조회합니다. 기본 경로에 파일이 없어도 지원하는 로컬 서버가 응답하면 사용할 수 있습니다. 서버 중지, 모델 없음, 모델 선택 필요, 사용 가능, 확인 실패를 구분합니다. 선택한 모델 ID와 설정 버전만 앱 userData의 `ollama-local.json`에 저장하며 기존 암호화 Credential Store와 인증 정보를 변경하지 않습니다. 재시작 때 설치 목록과 다시 대조하고 삭제된 모델을 자동 대체하지 않습니다.
+
+### 지원 API와 보안 경계
+
+Electron main의 전용 직접 HTTP 연결(환경 프록시 제외)로 고정된 `http://127.0.0.1:11434`의 `/api/version`, [`/api/tags`](https://docs.ollama.com/api/tags), `/api/show`만 사용해 연결과 모델을 검사합니다. 조회·선택은 생성을 실행하지 않습니다. 실행 직전에도 설치 목록과 모델 메타데이터를 검사한 뒤 [`POST /api/chat`](https://docs.ollama.com/api/chat)에 `model`, `messages`, `stream: false`, `options.num_predict: 4096`을 전달합니다. Provider-neutral 요청을 Adapter 내부에서 변환하며 도구 실행은 요청하지 않습니다.
+
+Cloud 이름뿐 아니라 목록/상세의 `remote_host`, `remote_model`을 검사하여 Cloud 별칭도 제외합니다. 로컬 GGUF 메타데이터와 `completion` capability가 확인된 모델만 표시합니다. 외부 서버·임의 URL·redirect·모델 다운로드 API·API 키·쿠키·클라우드 fallback은 지원하지 않습니다. renderer에는 모델 ID 선택용 IPC 하나만 추가하며 기존 송신 프레임 검증, contextIsolation, Node 비활성화, CSP를 유지합니다. 출력은 텍스트로만 표시하고 생성된 명령을 실행하지 않습니다. 오류 원문과 stack은 공개하지 않습니다.
+
+이는 공식 API 스키마 검사이며 동일 포트를 차지한 악성 로컬 프로그램의 신원을 암호학적으로 증명하지는 않습니다. 신뢰할 수 있는 공식 Ollama 서버를 사용해야 합니다. 서버 전체의 Cloud 기능도 막으려면 [공식 FAQ](https://docs.ollama.com/faq)의 `OLLAMA_NO_CLOUD=1` 설정과 서버 재시작 안내를 참고하세요. 앱이 사용자 서버 설정을 대신 변경하지 않습니다.
+
+이 로컬 연결에는 별도 외부 API 요금이나 OpenAI/Claude 키가 필요하지 않습니다. CPU/GPU·메모리·전력은 사용하며 다운로드 비용과 모델 라이선스 조건은 별도입니다. [공식 로컬 API와 Cloud API 구분](https://docs.ollama.com/api/introduction)을 따르며 Ollama Cloud는 이번 범위 밖입니다.
+
+### 완료·취소와 현재 제한
+
+선택 모델과 일치하는 assistant 텍스트, `done: true`, `done_reason: "stop"`을 모두 확인해야 완료합니다. 빈 출력·잘린 출력·도구 요청·오류 응답은 실패하며 재시도하지 않습니다. 메타데이터 확인은 8초, 생성 경로는 120초, HTTP 본문은 2 MB, 최종 텍스트는 100,000자, 목록은 50개까지로 제한합니다. 느린 모델의 첫 로딩은 timeout될 수 있습니다. 작업 중지는 HTTP 요청을 Abort하고 Loop를 cancelled로 유지하며 늦은 결과를 저장하지 않습니다. 서버 프로세스를 종료하거나 다른 세션을 건드리지 않습니다. HTTP 중단 이후 서버의 실제 연산 종료 시점은 Ollama 구현에 달려 있습니다.
+
+스트리밍, 첨부, Auto/Manual 배정, 모델 설치/삭제, 임의 주소, Cloud, 동시 Ollama 실행은 지원하지 않습니다. 연결 상태는 마지막 확인 시점 기준이며 자동 감시하지 않습니다.
+
+### 로컬 검증
+
+`npm.cmd test`는 가짜 fetch/소유한 로컬 서버를 사용합니다. `npm.cmd run test:ollama`는 숨긴 프로덕션 Electron에서 가짜 Ollama 서버로 모델 선택·재시작 복원·Single 완료·Final Result·History 저장/재조회·HTTP 실패·잘린 출력·timeout·취소를 검사합니다. 개발 모드는 빌드 후 `node scripts/ollama-smoke.mjs --dev --background`입니다. 테스트 전용 주입은 main 실행 harness에만 있고 제품 설정에서는 주소나 fetch를 바꿀 수 없습니다. 실제 Ollama나 외부 AI를 호출하지 않고 사용자 설정·History 대신 임시 프로필을 사용합니다.
+
+이번 PC에서는 기본 설치 경로/PATH의 Ollama를 찾지 못했고 기본 로컬 서버도 응답하지 않았습니다. 자동 설치나 다운로드를 수행하지 않았으며 **실제 로컬 모델 E2E는 미검증**입니다. 후속 실사용 검증은 사용자가 설치와 모델 준비를 승인한 뒤 Connections에서 모델을 선택하고 짧은 Single 요청 한 건의 Final Result/History를 확인합니다.
+
+23차 검증은 기존 637개와 신규 48개, **685/685 테스트 통과**입니다. Typecheck/Build와 숨긴 개발/프로덕션 Desktop 각각 18개 묶음(총 36개)이 통과했습니다. Ollama 가짜 로컬 서버의 결과·History 재조회·취소·timeout, 최소 창 카드 배치와 CSP 차단을 확인했고 기존 Codex는 Fake CLI로 회귀 검증했습니다. 외부 AI 모델 생성 요청은 0회입니다.
+
 ## 다음 단계
 
-수정된 공식 Codex CLI 연결에서 **새 승인을 받은 LOOP_OK 요청 한 건의 실제 Single AI E2E 재검증**을 수행합니다.
+사용자 승인으로 Ollama와 PC 사양에 맞는 로컬 모델을 준비한 뒤 **실제 로컬 모델의 Single AI → Final Result → History E2E 검증**을 수행합니다.

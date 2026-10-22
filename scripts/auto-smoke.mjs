@@ -136,7 +136,7 @@ async function launch(ids, bases) {
   assert.equal(preferences.contextIsolation, true); assert.equal(preferences.nodeIntegration, false); assert.equal(preferences.sandbox, true);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined'); assert.equal(await page.evaluate(() => typeof window.process), 'undefined');
   assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()),
-    ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'saveHistory', 'selectTextFiles', 'testConnection']);
+    ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'saveHistory', 'selectOllamaModel', 'selectTextFiles', 'testConnection']);
   assert.equal(await page.locator('#execution-mode').inputValue(), 'auto');
   assert.equal(await page.locator('#provider, #reviewer').count(), 0);
   await page.getByRole('textbox', { name: '새 작업' }).fill(requestText);

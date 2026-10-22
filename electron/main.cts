@@ -13,6 +13,8 @@ import { registerHistoryIpc } from './history-ipc.ts';
 import { createTextFileInput } from './text-file-input.ts';
 import { registerAttachmentIpc } from './attachment-ipc.ts';
 import { CodexCliProvider } from './providers/codex-cli.ts';
+import { OllamaProvider } from './providers/ollama.ts';
+import { OllamaStore } from './ollama-store.ts';
 
 const isDevelopment = process.argv.includes('--dev') && !app.isPackaged;
 app.setName('SeohoKim Loop');
@@ -27,7 +29,8 @@ async function createWindow(): Promise<void> {
   const store = new ConnectionStore(app.getPath('userData'), encryption);
   const anthropicStore = new ConnectionStore(app.getPath('userData'), encryption, undefined, 'anthropic');
   const localCli = new CodexCliProvider(!app.isPackaged && process.env.SEOHOKIM_LOOP_CODEX_LOCAL === '1');
-  const runtime = new ProviderRuntime(process.env, store, anthropicStore, localCli);
+  const ollama = new OllamaProvider(new OllamaStore(app.getPath('userData')));
+  const runtime = new ProviderRuntime(process.env, store, anthropicStore, localCli, ollama);
   // Keep the credential in the main adapter, not the environment inherited by renderers.
   delete process.env.SEOHOKIM_LOOP_OPENAI_API_KEY;
   delete process.env.SEOHOKIM_LOOP_ANTHROPIC_API_KEY;
@@ -67,9 +70,10 @@ async function createWindow(): Promise<void> {
   const removeProviderIpc = registerProviderIpc(ipcMain, window.webContents, rendererUrl, gateway);
   const removeResultExportIpc = registerResultExportIpc(ipcMain, window.webContents, rendererUrl,
     createResultExporter((options) => dialog.showSaveDialog(window, options)));
-  const disposeExecution = () => gateway.dispose();
+  const disposeExecution = () => { gateway.dispose(); ollama.close(); };
   app.once('before-quit', disposeExecution);
   window.once('closed', () => {
+    ollama.close();
     gateway.dispose();
     removeProviderIpc();
     removeResultExportIpc();

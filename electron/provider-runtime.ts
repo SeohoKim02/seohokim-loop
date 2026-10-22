@@ -9,6 +9,7 @@ import type { ProviderErrorCode } from '../src/providers/provider-error.ts';
 import { validateSettings } from './connection-store.ts';
 import type { ConnectionStore } from './connection-store.ts';
 import type { CodexCliProvider } from './providers/codex-cli.ts';
+import type { OllamaProvider } from './providers/ollama.ts';
 
 type Config = { baseUrl?: string; model?: string; apiKey?: string };
 type Store = Pick<ConnectionStore, 'read' | 'save' | 'remove'>;
@@ -47,10 +48,13 @@ export class ProviderRuntime {
   readonly registry: ProviderRegistry;
   readonly #states: Record<ConfigurableProviderId, ConnectionState>;
   readonly local?: CodexCliProvider;
+  readonly ollama?: OllamaProvider;
 
-  constructor(environment: NodeJS.ProcessEnv, openaiStore: Store, anthropicStore?: Store, local?: CodexCliProvider) {
+  constructor(environment: NodeJS.ProcessEnv, openaiStore: Store, anthropicStore?: Store, local?: CodexCliProvider, ollama?: OllamaProvider) {
     this.registry = createProviderRegistry(environment);
     this.local = local;
+    this.ollama = ollama;
+    if (ollama) this.registry.register(ollama, { type: 'local-ollama', configured: false, singleOnly: true, ollama: ollama.status, unavailableReason: ollama.unavailableReason });
     if (local) this.registry.register(local, { type: 'local-cli', configured: false, singleOnly: true, localCli: local.status, unavailableReason: local.unavailableReason });
     this.#states = {
       'openai-compatible': { store: openaiStore, environment: environmentConfig(environment, 'openai-compatible'), source: 'none' },
@@ -73,10 +77,20 @@ export class ProviderRuntime {
   }
 
   async refreshConnections(): Promise<void> {
-    if (!this.local) return;
-    await this.local.refresh();
-    this.registry.replace(this.local, { type: 'local-cli', configured: this.local.configured, singleOnly: true,
+    await Promise.all([this.local?.refresh(), this.ollama?.refresh()]);
+    if (this.local) this.registry.replace(this.local, { type: 'local-cli', configured: this.local.configured, singleOnly: true,
       unavailableReason: this.local.unavailableReason, localCli: this.local.status });
+    this.updateOllama();
+  }
+
+  private updateOllama(): void {
+    if (this.ollama) this.registry.replace(this.ollama, { type: 'local-ollama', configured: this.ollama.configured, singleOnly: true,
+      unavailableReason: this.ollama.unavailableReason, ollama: this.ollama.status });
+  }
+  async selectOllamaModel(model: unknown) {
+    if (!this.ollama) throw new ProviderError('PROVIDER_NOT_FOUND');
+    try { return await this.ollama.selectModel(model); }
+    finally { this.updateOllama(); }
   }
 
   private apply(id: ConfigurableProviderId, config: Config | undefined, source: ConnectionConfiguration['source'], error?: ProviderErrorCode): void {

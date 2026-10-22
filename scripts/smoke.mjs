@@ -65,7 +65,7 @@ try {
   assert.equal(preferences.sandbox, true);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
   assert.equal(await page.evaluate(() => typeof window.process), 'undefined');
-  assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()), ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'saveHistory', 'selectTextFiles', 'testConnection']);
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()), ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'saveHistory', 'selectOllamaModel', 'selectTextFiles', 'testConnection']);
   const connections = await page.evaluate(() => window.seohoKimLoop.listProviders());
   assert.equal(connections.ok, true);
   assert.equal(connections.value.find((provider) => provider.id === 'openai-compatible').configured, false);
@@ -154,7 +154,14 @@ try {
   assert.doesNotMatch(await externalCard.innerText(), /Authorization|CONFIG_MISSING|IPC|Registry|Adapter/);
   await page.getByRole('button', { name: '새로고침', exact: true }).click();
   await page.getByRole('button', { name: '새로고침', exact: true }).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.seohoKimLoop.listProviders()), connections);
+  const refreshedConnections = await page.evaluate(() => window.seohoKimLoop.listProviders());
+  assert.equal(refreshedConnections.ok, true);
+  // Local metadata checks update their timestamp on each refresh.
+  for (const item of refreshedConnections.value) if (item.ollama) {
+    assert.ok(Date.parse(item.ollama.checkedAt) >= Date.parse(connections.value.find((old) => old.id === item.id).ollama.checkedAt));
+    item.ollama.checkedAt = connections.value.find((old) => old.id === item.id).ollama.checkedAt;
+  }
+  assert.deepEqual(refreshedConnections, connections);
   await captureDesktop(desktop, page, { path: path.join(artifacts, `${mode}-05-connections.png`), fullPage: true });
   await loopNavigation.click();
   assert.equal(await loopNavigation.getAttribute('aria-current'), 'page');

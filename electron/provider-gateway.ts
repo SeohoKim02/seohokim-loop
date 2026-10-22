@@ -4,11 +4,11 @@ import type { ProviderRegistry } from '../src/providers/provider-registry.ts';
 import { ProviderError, toProviderFailure } from '../src/providers/provider-error.ts';
 import { connectionCheckFailure } from '../src/providers/connection-check.ts';
 import type { ProviderRuntime } from './provider-runtime.ts';
-import type { ConnectionConfiguration } from '../src/providers/connection-configuration.ts';
 import { abortable, throwIfCancelled } from '../src/providers/cancellation.ts';
 import { MAX_CONCURRENT_STEPS } from '../src/providers/execution-limits.ts';
 import { validateAttachmentInput } from '../src/providers/text-attachments.ts';
 import type { TextAttachment } from '../src/providers/text-attachments.ts';
+import type { OllamaBridge } from '../src/providers/ollama.ts';
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -56,16 +56,17 @@ function validExecutionId(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
-export interface ProviderGateway extends ProviderBridge { dispose(): void }
+export interface ProviderGateway extends ProviderBridge, OllamaBridge { dispose(): void }
 
 // Transport-independent handler so hostile payloads and error sanitization are testable.
-export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick<ProviderRuntime, 'getConfiguration' | 'saveConfiguration' | 'removeConfiguration'> & Partial<Pick<ProviderRuntime, 'refreshConnections'>>): ProviderGateway {
+export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick<ProviderRuntime, 'getConfiguration' | 'saveConfiguration' | 'removeConfiguration'> & Partial<Pick<ProviderRuntime, 'refreshConnections' | 'selectOllamaModel'>>): ProviderGateway {
   const active = new Set<{ id?: string; providerId: string; controller: AbortController }>();
   let disposed = false;
   let configuring = false;
   // Health checks never acquire or change the Loop execution lock.
   const checking = new Set<string>();
-  async function change(action: () => Promise<ConnectionConfiguration>): Promise<ProviderReply<ConnectionConfiguration>> {
+  async function change<T>(action: () => Promise<T>): Promise<ProviderReply<T>> {
+    if (disposed) return { ok: false, error: toProviderFailure(new ProviderError('IPC_UNAVAILABLE')) };
     if (active.size || checking.size || configuring) return { ok: false, error: toProviderFailure(new ProviderError('CONFIG_BUSY')) };
     configuring = true;
     try { return { ok: true, value: await action() }; }
@@ -77,6 +78,10 @@ export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick
     return runtime;
   }
   return {
+    selectOllamaModel: (model) => change(async () => {
+      if (!runtime?.selectOllamaModel) throw new ProviderError('IPC_UNAVAILABLE');
+      return runtime.selectOllamaModel(model);
+    }),
     dispose() {
       disposed = true;
       for (const request of active) request.controller.abort();

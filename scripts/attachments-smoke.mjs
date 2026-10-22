@@ -185,7 +185,7 @@ try {
   }, base);
   const preferences = await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences());
   assert.equal(preferences.contextIsolation, true); assert.equal(preferences.nodeIntegration, false); assert.equal(preferences.sandbox, true);
-  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', 13]);
+  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', 14]);
   const unexpectedUrls = [];
   await page.route(/^https?:\/\//, async (route) => {
     const url = new URL(route.request().url());
@@ -278,7 +278,7 @@ try {
   const saved = JSON.stringify(detail.value); for (const [name, text] of sources) { assert.ok(!saved.includes(name)); assert.ok(!saved.includes(text)); }
   assert.ok(!saved.includes('attachments'));
   await nav('기록'); await page.getByRole('button', { name: '기록 열기', exact: true }).first().click(); await page.getByTestId('history-detail').waitFor();
-  await nav('Connections'); assert.equal(await page.getByTestId('connection-card').count(), 4);
+  await nav('Connections'); assert.equal(await page.getByTestId('connection-card').count(), 5);
   assert.equal(await page.locator('[data-provider-id="codex-cli-local"]').count(), 1); await nav('Loop');
   checks.push('History retains original request/results only; Markdown exact result; Connections intact');
   for (const [execution, provider] of [['single', 'openai-compatible'], ['single', 'anthropic'], ['collaboration', 'openai-compatible']]) {

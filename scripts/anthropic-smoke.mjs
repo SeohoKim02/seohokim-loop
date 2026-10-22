@@ -138,7 +138,7 @@ async function noSecrets(page) {
   for (const key of [secret, replacement, openaiSecret, fallback]) assert.ok(!text.includes(key), 'No credentials in public objects, DOM or logs.');
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
   assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()),
-    ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'saveHistory', 'selectTextFiles', 'testConnection']);
+    ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'saveHistory', 'selectOllamaModel', 'selectTextFiles', 'testConnection']);
 }
 async function loop(page, id, expected) {
   await page.getByRole('navigation').getByRole('button', { name: 'Loop', exact: true }).click();
@@ -154,7 +154,7 @@ async function loop(page, id, expected) {
 try {
   if (development) { vite = await (await import('vite')).createServer(); await vite.listen(); }
   let page = await launch();
-  assert.equal(await page.getByTestId('connection-card').count(), 4);
+  assert.equal(await page.getByTestId('connection-card').count(), 5);
   assert.equal(await page.locator('[data-provider-id="codex-cli-local"]').getByRole('heading', { name: 'Codex CLI', exact: true }).count(), 1);
   if (live) {
     await check(page); await noSecrets(page);

@@ -6,6 +6,7 @@ import type { ConnectionCheckResult } from './connection-check.ts';
 import type { ConnectionConfiguration, SaveConnectionConfiguration } from './connection-configuration.ts';
 import type { ResultExportBridge } from '../application/result-export.ts';
 import type { HistoryBridge } from '../application/history-ipc.ts';
+import type { OllamaBridge } from './ollama.ts';
 
 export type ProviderReply<T> = { ok: true; value: T } | { ok: false; error: ProviderFailure };
 
@@ -27,6 +28,6 @@ export interface ProviderBridge {
 
 declare global {
   interface Window {
-    readonly seohoKimLoop?: ProviderBridge & ResultExportBridge & HistoryBridge & AttachmentBridge;
+    readonly seohoKimLoop?: ProviderBridge & ResultExportBridge & HistoryBridge & AttachmentBridge & OllamaBridge;
   }
 }

@@ -2,6 +2,7 @@ import type { AIProvider } from './ai-provider.ts';
 import { ProviderError } from './provider-error.ts';
 import type { ProviderErrorCode } from './provider-error.ts';
 import type { LocalCliStatus } from './local-cli.ts';
+import type { OllamaStatus } from './ollama.ts';
 
 // Public connection summary: credentials, URLs and adapter instances are excluded.
 export interface ProviderConnection {
@@ -13,6 +14,7 @@ export interface ProviderConnection {
   readonly unavailableReason?: ProviderErrorCode;
   readonly singleOnly?: boolean;
   readonly localCli?: LocalCliStatus;
+  readonly ollama?: OllamaStatus;
 }
 
 export class ProviderRegistry {
@@ -33,6 +35,9 @@ export class ProviderRegistry {
         configured: state.configured, unavailableReason: state.unavailableReason,
         supportsConnectionCheck: typeof provider.testConnection === 'function',
         ...(state.singleOnly ? { singleOnly: true } : {}),
+        ...(state.ollama ? { ollama: { state: state.ollama.state, installed: state.ollama.installed,
+          version: state.ollama.version, models: [...state.ollama.models], selectedModel: state.ollama.selectedModel,
+          checkedAt: state.ollama.checkedAt } } : {}),
         ...(state.localCli ? { localCli: { state: state.localCli.state, version: state.localCli.version,
           checkedAt: state.localCli.checkedAt, lastExecution: state.localCli.lastExecution } } : {}),
       },
@@ -52,6 +57,7 @@ export class ProviderRegistry {
   }
 
   list(): ProviderConnection[] {
-    return [...this.entries.values()].map(({ connection }) => ({ ...connection, ...(connection.localCli ? { localCli: { ...connection.localCli } } : {}) }));
+    return [...this.entries.values()].map(({ connection }) => ({ ...connection, ...(connection.localCli ? { localCli: { ...connection.localCli } } : {}),
+      ...(connection.ollama ? { ollama: { ...connection.ollama, models: [...connection.ollama.models] } } : {}) }));
   }
 }

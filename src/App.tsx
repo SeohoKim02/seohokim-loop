@@ -141,6 +141,8 @@ export function App() {
                 {(selectedProvider?.type === 'mock' || selectedReviewer?.type === 'mock') && <><br />Mock AI는 테스트용 예시 결과를 만듭니다.</>}</>
               : !selectedProvider ? 'AI 연결 상태를 확인하고 있습니다.' : selectedProvider.type === 'mock'
                 ? <><strong>Mock AI</strong>로 5단계 예시를 체험합니다.<br />Connections에서 사용할 AI를 확인하세요.</>
+                : selectedProvider.type === 'local-ollama'
+                  ? <>선택한 Ollama 모델을 내 PC에서 실행합니다. 별도 API 요금은 없으며 PC 자원과 전력을 사용합니다.<br />텍스트 요청만 지원합니다. 첨부는 제거해주세요. Cloud 모델과 다른 Provider로 자동 전환하지 않습니다.</>
                 : selectedProvider.type === 'local-cli'
                   ? <>개인 로컬 개발용 Codex를 한 번 실행합니다. Start Loop를 누르면 ChatGPT 플랜 사용량을 소비할 수 있습니다.<br />공개 가능한 텍스트만 입력하세요. 첨부는 제거해주세요. API 과금으로 자동 전환하지 않습니다.</>
                   : <>선택한 AI로 초안을 생성합니다.<br />요청을 외부 API에 한 번 전송하며 사용 요금이 발생할 수 있습니다.</>}</p>

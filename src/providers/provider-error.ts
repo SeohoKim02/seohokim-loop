@@ -1,4 +1,9 @@
 const messages = {
+  OLLAMA_NOT_INSTALLED: 'Ollama 설치 또는 로컬 서버를 찾지 못했습니다. 공식 Windows 설치 방법을 확인해주세요.',
+  OLLAMA_STOPPED: 'Ollama 로컬 서버가 응답하지 않습니다. Ollama를 실행한 뒤 다시 확인해주세요.',
+  OLLAMA_NO_MODELS: '사용 가능한 로컬 텍스트 모델이 없습니다. Cloud 모델은 지원하지 않습니다.',
+  OLLAMA_MODEL_REQUIRED: '조회된 로컬 모델 중 사용할 모델을 선택해주세요. 삭제되거나 변경된 모델은 다시 확인해야 합니다.',
+  OLLAMA_OUTPUT_LIMIT: 'Ollama 응답 크기 제한을 초과했습니다. 잘린 결과는 사용하지 않습니다.',
   CLI_DISABLED: 'Codex CLI는 개인 로컬 개발용으로만 활성화할 수 있습니다.',
   CLI_NOT_INSTALLED: '지원하는 공식 Codex CLI 설치를 찾지 못했습니다.',
   CLI_UNTRUSTED: 'Codex CLI 파일 또는 공식 서명을 확인하지 못했습니다.',
