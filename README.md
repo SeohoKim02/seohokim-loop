@@ -480,6 +480,73 @@ Auto도 기존 실행 IPC와 HTTP·credential 경계를 재사용합니다. `Pro
 - 별도의 실제 Windows 화면 제어에서는 격리된 TXT 선택창에서 경로 입력→열기→미리보기→Single Mock 5단계 완료→Markdown 저장→동일 테스트 파일 덮어쓰기 확인까지 성공했습니다. 최초 입력 대상 인식 오류 후 키보드 입력/단축키로 재시도했습니다. 저장 결과는 423바이트 UTF-8이며 덮어쓰기 후 내용 해시 일치·수정 시각 갱신을 확인했습니다. 테스트 앱은 종료했습니다. PDF 직접 선택·네이티브 취소/거절 조합 전체를 검증한 것은 아닙니다.
 - 확인한 OpenAI/Claude 환경 키와 기본 저장 설정 파일은 없었고 유료 호출 승인도 없었습니다. 외부 Single/Manual/Auto/첨부 E2E는 모두 **SKIP**이며 외부 Provider 요청은 0회입니다. 실제 서비스·모델별 동작은 미검증입니다. 키가 있더라도 실제 호출은 범위와 비용에 대한 명시적 승인 후 수행합니다.
 
+## 22차 Official Codex CLI Integration v0.1 (2026-10-23)
+
+기존 Mock·OpenAI-compatible API·Claude API와 함께 **Codex CLI 개인 로컬 개발용 연결**을 추가했습니다. 기존 실행 엔진, Planner, API 설정 저장, preload/IPC를 유지하며 새 범용 명령 실행 API는 없습니다. CLI 경로는 기본 비활성이고 패키징된 앱에서는 활성화할 수 없습니다. 개발용 Single AI의 공개 가능한 텍스트 한 건만 지원하며 Auto·Manual·Fallback·첨부에는 참여하지 않습니다.
+
+### 설치와 활성화
+
+현재 검증 범위는 Windows x64, 사용자 npm 기본 전역 위치의 공식 `@openai/codex` **0.160.1**입니다. 다른 설치 경로·버전은 자동 실행하지 않습니다. 패키지 메타데이터, 네이티브 실행 파일의 실제 경로, Windows Authenticode 서명과 OpenAI 서명자를 확인합니다. PATH의 `.cmd`/`.ps1`, 앱 번들에 있는 다른 실행 파일, 사용자가 입력한 경로로 우회하지 않습니다. 앱이 CLI를 설치하거나 업데이트하지 않습니다.
+
+설치가 필요한 경우 사용자가 공식 [Codex CLI 안내](https://learn.chatgpt.com/docs/cli)에 따라 설치하고 `codex login`으로 직접 ChatGPT 로그인합니다. 이 구현 버전의 npm 설치 명령은 `npm install -g @openai/codex@0.160.1`입니다. 기존 설치를 자동으로 변경하지 마세요. 앱은 `--version`, `exec --help`, 고정 옵션의 `--help`, `app-server --help`, 아래의 무생성 엄격 설정 검사, `login status`로 설치·옵션·설정·인증 상태를 확인합니다. API 키 로그인은 이 연결에서 거부합니다.
+
+```powershell
+$env:SEOHOKIM_LOOP_CODEX_LOCAL = '1'
+npm.cmd run dev
+```
+
+Connections의 Codex CLI 카드에서 버전·확인 시각·상태를 확인한 뒤, Loop의 **단일 AI → Codex CLI**를 선택합니다. Start Loop를 눌러야 AI 작업이 시작됩니다. 새로고침은 모델을 호출하지 않습니다. 사용 후에는 `Remove-Item Env:SEOHOKIM_LOOP_CODEX_LOCAL`로 현재 셸의 활성화를 해제할 수 있습니다. `npm.cmd start`의 로컬 빌드도 패키징된 판매용 앱은 아니며 동일한 명시적 활성화 조건을 따릅니다.
+
+### 실행·인증 경계
+
+- 기존 `AIProvider.execute()` 계약과 `IpcProvider → preload → main Registry`를 사용합니다. Registry의 선택적 `singleOnly`와 공개 `localCli` 상태만 추가했습니다. Loop domain/LoopService에 Codex 분기를 넣지 않았습니다.
+- main의 `electron/providers/codex-cli.ts`가 공식 네이티브 CLI를 `shell: false`, `windowsHide: true`로 실행합니다. 고정 `exec --json --ephemeral --ignore-user-config --ignore-rules --strict-config --sandbox read-only --skip-git-repo-check` 옵션을 사용하고, 사용자 요청·문맥은 명령 인자가 아닌 stdin에 전달합니다.
+- 승인 정책은 `never`이며 shell/unified exec, apps, computer use, multi-agent, plugins/hooks, image, skills 자동 탐색·설치, web search와 MCP 설정을 제한합니다. 파일을 첨부하거나 복사하지 않고 매 실행마다 만든 OS 임시 디렉터리만 작업공간으로 사용합니다. 사용자 프로젝트를 cwd로 사용하지 않습니다. **읽기 전용 sandbox와 임시 cwd는 모든 파일 읽기를 차단하는 OS 보안 경계가 아닙니다.** 이 단계는 민감한 자료를 다루는 범용 에이전트가 아닙니다.
+- 공식 CLI가 자기 인증 저장소를 관리합니다. 앱은 `auth.json`, access/refresh token, 쿠키를 읽거나 복사하지 않습니다. CLI 자식 환경은 기본 Windows/공식 CLI 홈 변수만 허용하고 API 키·프록시·Node hooks·Provider URL 덮어쓰기를 넘기지 않습니다. renderer에는 고정 상태·버전·시각·최종 텍스트만 전달합니다. CLI 경로, raw stdout/stderr, 인증 원문, stack은 전달하지 않습니다. 기존 API Provider의 암호화 저장은 별도로 유지합니다.
+- JSONL의 thread/turn 순서, 완료된 텍스트 item, `turn.completed`, 정상 종료 코드를 모두 확인해야 완료입니다. 알 수 없는 이벤트·tool 이벤트·빈 결과·잘린 출력·오류는 완료로 처리하지 않습니다. 출력은 stdout 1 MiB/stderr 64 KiB, 최종 텍스트 100,000자로 제한합니다.
+- 실행은 하나만 허용하고 모델 실행은 60초 제한입니다. 취소·timeout·출력 초과 시 앱이 생성한 PID의 프로세스 트리만 종료하고 실제 close를 기다립니다. 전체 `codex.exe`를 종료하지 않습니다. 종료 실패 시 재실행을 막고 앱 재시작을 요구합니다. 앱 종료는 실행 및 상태 확인 프로세스의 중단·정리도 기다립니다.
+- 앱은 CLI 작업을 자동 재시도하거나 API 방식으로 전환하지 않습니다. **CLI 내부 통신 재시도는 CLI가 관리합니다.** 0.160.1은 기본 `openai` Provider 설정 덮어쓰기를 금지하므로 내부 재시도 횟수를 0으로 강제하지 않습니다. CLI 실행 1회가 네트워크 요청 1회를 보장하지 않습니다. 사용자 설정은 실행 시 무시하며 모델은 CLI 기본값을 사용합니다.
+
+### 공식 지원·사용량·상용화 검토
+
+[ChatGPT 플랜의 Codex 안내](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)에 따라 공식 CLI의 ChatGPT 로그인은 해당 계정 플랜의 사용량/크레딧 조건을 따릅니다. API 키 경로와 별개이며 무제한·무료 실행을 의미하지 않습니다. 로그인 성공만으로 현재 잔여량·특정 모델 접근·실행 성공을 보장하지 않습니다. 이 앱은 계정의 실제 청구 내역을 조회하지 않습니다. [비대화형 실행](https://learn.chatgpt.com/docs/non-interactive-mode)과 [Windows sandbox](https://learn.chatgpt.com/docs/windows/windows-sandbox) 문서를 참고했습니다.
+
+별도의 공식 [Sign in with ChatGPT 개요](https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt), [개인/오픈소스 token-sharing 안내](https://developers.openai.com/siwc/token-sharing-open-source), [preview 제한](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations), [Codex app-server 연동](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server)도 검토했습니다. 개인 로컬·오픈소스에 설명된 경로와 유료/원격 호스팅 제품의 허용 범위는 다릅니다. 정식 SIWC는 앱 자체 OAuth와 동의·클라이언트 식별·토큰 갱신 책임 및 preview API 제한을 따르며 기존 CLI 인증 파일을 추출하는 방식이 아닙니다. 이번에는 SIWC OAuth/app-server를 구현하지 않았습니다.
+
+현재 검토는 CLI 로그인을 상용 앱에서 자유롭게 재판매할 수 있다는 허가가 아닙니다. 판매용 통합은 [공식 문의/승인 경로](https://openai.com/form/sign-in-with-chatgpt-interest/)를 통해 해당 제품의 허용 범위와 조건을 확인해야 합니다. SeohoKim Loop의 상용 승인 여부는 **미확인**이며 패키징된 앱의 이 연결은 비활성입니다.
+
+### 검증과 현재 한계
+
+실제 환경에서 공식 서명된 CLI **0.160.1**, ChatGPT 로그인 상태를 확인했습니다. 사용자 별도 승인 후 숨긴 Electron Single AI에서 `다음 단어만 출력하세요: LOOP_OK`를 **CLI exec 1회** 시도했지만 `EXECUTION_FAILED`로 끝났고 최종 결과는 생성되지 않았습니다. 이후 모델을 호출하지 않는 설정 검사에서 금지된 기본 Provider 재시도 설정 덮어쓰기가 거부되는 것을 재현했습니다. 해당 옵션을 제거한 뒤 설정 검사·버전·로그인 확인은 통과했습니다. 수정 후 실제 모델 요청은 재전송하지 않았으므로 **실제 생성 성공과 계정 사용량은 미검증**입니다. API 키를 사용하거나 API 과금 경로로 전환하지 않았으며 청구 내역 자체를 확인한 것은 아닙니다.
+
+자동 테스트는 가짜 CLI/가짜 키/로컬 HTTP만 사용합니다. 기본 `npm.cmd test`에 CLI 설치/상태/고정 인자/stdin/환경/JSONL/오류/취소/timeout/실제 프로세스 종료/타 세션 보존/Registry/Single 통합 검증을 포함합니다. 기존 546개와 신규 35개, **581/581 통과**, typecheck/build 통과입니다. 숨긴 실제 Electron의 17개 검증 묶음을 개발/프로덕션에서 각각 실행하여 **34개 모두 통과**했고 최종 보완 후 CLI 묶음 두 개도 다시 통과했습니다. 최소 창은 처음부터 860×640으로 요청해 Windows 반올림 후 실제 861×642 viewport와 카드 가독성을 확인했습니다.
+
+`npm.cmd run test:codex`는 숨긴 실제 Electron에서 가짜 CLI의 결과·실패·취소·History·Markdown 저장·Auto/Manual 제외를 검사합니다. 개발 모드는 빌드 후 `node scripts/codex-cli-smoke.mjs --dev --background`입니다. 파일 저장 대화상자는 테스트 선택 결과로 대체하며, 사용자 설정·파일은 사용하지 않습니다.
+
+실제 smoke는 자동 테스트와 분리되어 있습니다. **플랜 사용량 또는 크레딧 소비에 대해 한 건의 별도 승인을 받은 경우에만** `npm.cmd run smoke:codex -- --approved-one-request`를 실행합니다. 승인 플래그가 없으면 SKIP입니다. 고정된 LOOP_OK 요청을 한 번 시작하고 두 번째 CLI exec는 차단합니다. 앱 차원의 실패 재시도는 없습니다. 로그에는 실행 횟수·고정 결과 코드만 기록합니다. 위의 기존 승인은 이미 한 번 사용했으므로 재검증에는 새 승인이 필요합니다.
+
+현재 제한은 Windows x64/지정 버전·설치 위치, 개인 개발용 텍스트 Single, CLI 기본 모델, 비스트리밍 결과입니다. CLI 내부 진단을 고정 코드로 분류하므로 알 수 없는 오류는 일반 실행 실패가 됩니다. 실제 모델 정상 출력, 다른 CLI 버전/설치 방식, Auto/Manual 배정, 첨부, 다른 CLI, OAuth, 상용 배포는 검증·지원 범위에 포함하지 않습니다.
+
+### 22차 설정 호환성 수정 (2026-10-23)
+
+후속 실제 E2E 시도는 종료 코드 1, stdout/JSONL 0개로 실패했습니다. 이번 수정에서는 **실제 모델 생성 및 외부 유료 API 요청을 전혀 수행하지 않습니다.** 이전 요청의 승인을 재사용하지 않습니다.
+
+원인은 Adapter의 실행별 `-c tools.view_image=false`입니다. 현재 [공식 설정 참고](https://developers.openai.com/codex/config-reference)에는 `tools.view_image`가 boolean으로 설명되어 있지만, 설치된 **0.160.1의 strict config parser는 해당 키를 unknown configuration field로 거부**합니다. 빈 임시 CLI 홈에서 해당 키 하나만 넣어도 실패하고, 기존 전체 오버라이드에서도 실패하며, 그 키만 제거하면 같은 검사에서 종료 코드 0을 확인했습니다. 값은 원래부터 boolean이었으므로 문자열 타입 오류나 사용자/프로젝트 설정 충돌로 보지 않습니다. 모든 CLI 버전에서 지원되지 않는 키라고 일반화하지 않습니다.
+
+`C:\Users\user\.codex\config.toml`은 존재하며 관련 사용자 기본값은 `model="gpt-6-astra"`, `model_reasoning_effort="high"`입니다. 문제 키는 없었고 `C:\Projects\seohokim-loop\.codex\config.toml`은 없었습니다. 사용자 설정 파일은 읽기 전용으로 필요한 항목과 변경 전후 해시만 비교했으며 내용·로그인·세션·설치 버전을 변경하지 않았습니다. 인증 파일은 열거나 복사하지 않았습니다.
+
+[공식 우선순위](https://developers.openai.com/codex/config-basic)는 CLI 오버라이드, 신뢰된 프로젝트 설정, 선택한 profile, 사용자 설정, 관리 기본값, 시스템 설정, 내장 기본값 순서이며 관리 요구사항은 별도로 적용됩니다. 이 Adapter는 기존처럼 `--ignore-user-config`, profile 미지정, 격리된 임시 cwd를 사용하므로 사용자의 모델·추론 기본값을 덮어쓰거나 프로젝트 설정을 수정하지 않습니다. `CODEX_HOME`은 공식 로그인 확인/실행에는 원래 환경을 유지하며, 아래 설정 검사 자식에만 빈 임시 홈을 지정합니다.
+
+수정은 문제 키 제거와 사전 검사·안전한 오류 분류에 한정합니다. 기존 `features.view_image=false`는 유지했고 실제 `features list`에서 비활성 상태를 확인했습니다. read-only, approval never, 도구 제한, timeout/cancellation, Provider 계약 및 기존 API 경로도 유지합니다.
+
+`--help`만으로는 설정 파일 파싱을 검증할 수 없었습니다. 이제 같은 고정 오버라이드를 **`app-server --stdio --strict-config`**에 전달하고, 빈 임시 `CODEX_HOME`에서 stdin을 즉시 EOF로 닫아 parser만 검증합니다. prompt, initialize, thread/turn RPC를 보내지 않으며 서버 포트도 열지 않습니다. 기존 CLI 자격증명을 이 검사 홈으로 복사하지 않습니다. 검사 프로세스에는 10초 제한과 기존 소유 프로세스 종료 처리를 적용하고 임시 홈을 제거합니다. [공식 CLI 참고](https://developers.openai.com/codex/cli/reference)의 strict-config 설명과 설치된 CLI help를 대조했습니다. 이 검사는 Adapter 설정 호환성을 확인하며 실제 계정의 모델 접근·생성 성공·모든 관리 정책 적용까지 증명하지 않습니다.
+
+설정 오류는 `CLI_CONFIG_INVALID`와 “Codex 설정을 확인할 수 없습니다.”로 전달하고 옵션 오류는 `CLI_OPTIONS_INVALID`, 버전 불일치는 `CLI_UNSUPPORTED`로 구분합니다. stdout/JSONL이 비었다는 이유만으로 설정 오류로 판정하지 않습니다. 설정을 고친 뒤 새로고침하면 `ready`로 회복하되 과거 실행 실패 기록은 유지합니다. 원문 stderr·설정·경로·인증정보는 renderer에 전달하지 않습니다.
+
+기존 581개 테스트에 설정 검사·격리/보존·실행 차단·오류 복구 검증 7개를 추가해 **588/588 통과**, typecheck/build 통과입니다. Fake CLI는 잘못된 설정과 옵션, 일반 종료 코드 1, 정상 JSONL 및 취소를 재현합니다. `npm test`와 `test:codex`는 실제 Codex 모델을 실행하지 않으며, 별도 승인용 `smoke:codex`는 이번 작업에서 실행하지 않습니다.
+
+숨긴 Electron에서 개발/프로덕션 각각 17개 회귀 묶음, **34개 모두 통과**했습니다. 별도로 두 모드에서 실제 공식 CLI의 엄격 설정 오류를 재현하고 수정된 인수로 새로고침하여 로그인 확인·정상 상태 복구를 검사했습니다. 이 두 Desktop 검사는 생성 명령을 차단하고 prompt/RPC를 보내지 않았습니다. 최소 창의 실제 861×642 렌더링도 확인했습니다. 실제 모델 E2E 성공을 의미하지 않으며 후속 생성 검증에는 새로운 명시적 승인이 필요합니다.
+
 ## 다음 단계
 
-사용자 승인과 credential을 확보한 뒤, 작은 더미 요청 한 건으로 실제 Provider의 Single AI E2E를 검증합니다.
+수정된 공식 Codex CLI 연결에서 **새 승인을 받은 LOOP_OK 요청 한 건의 실제 Single AI E2E 재검증**을 수행합니다.

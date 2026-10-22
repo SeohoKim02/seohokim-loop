@@ -12,6 +12,7 @@ import { LoopHistoryStore } from './history-store.ts';
 import { registerHistoryIpc } from './history-ipc.ts';
 import { createTextFileInput } from './text-file-input.ts';
 import { registerAttachmentIpc } from './attachment-ipc.ts';
+import { CodexCliProvider } from './providers/codex-cli.ts';
 
 const isDevelopment = process.argv.includes('--dev') && !app.isPackaged;
 app.setName('SeohoKim Loop');
@@ -25,7 +26,8 @@ async function createWindow(): Promise<void> {
   };
   const store = new ConnectionStore(app.getPath('userData'), encryption);
   const anthropicStore = new ConnectionStore(app.getPath('userData'), encryption, undefined, 'anthropic');
-  const runtime = new ProviderRuntime(process.env, store, anthropicStore);
+  const localCli = new CodexCliProvider(!app.isPackaged && process.env.SEOHOKIM_LOOP_CODEX_LOCAL === '1');
+  const runtime = new ProviderRuntime(process.env, store, anthropicStore, localCli);
   // Keep the credential in the main adapter, not the environment inherited by renderers.
   delete process.env.SEOHOKIM_LOOP_OPENAI_API_KEY;
   delete process.env.SEOHOKIM_LOOP_ANTHROPIC_API_KEY;
@@ -56,11 +58,11 @@ async function createWindow(): Promise<void> {
   const removeHistoryIpc = registerHistoryIpc(ipcMain, window.webContents, rendererUrl, history);
   let drainingHistory = false;
   app.on('before-quit', (event) => {
-    if (!history.pending) return;
+    if (!history.pending && !localCli.pending) return;
     event.preventDefault();
     if (drainingHistory) return;
     drainingHistory = true;
-    void history.close().finally(() => app.quit());
+    void Promise.allSettled([history.close(), localCli.close()]).finally(() => app.quit());
   });
   const removeProviderIpc = registerProviderIpc(ipcMain, window.webContents, rendererUrl, gateway);
   const removeResultExportIpc = registerResultExportIpc(ipcMain, window.webContents, rendererUrl,

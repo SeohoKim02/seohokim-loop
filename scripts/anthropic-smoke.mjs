@@ -154,7 +154,8 @@ async function loop(page, id, expected) {
 try {
   if (development) { vite = await (await import('vite')).createServer(); await vite.listen(); }
   let page = await launch();
-  assert.equal(await page.getByTestId('connection-card').count(), 3);
+  assert.equal(await page.getByTestId('connection-card').count(), 4);
+  assert.equal(await page.locator('[data-provider-id="codex-cli-local"]').getByRole('heading', { name: 'Codex CLI', exact: true }).count(), 1);
   if (live) {
     await check(page); await noSecrets(page);
   } else {

@@ -25,9 +25,11 @@ export function App() {
   const selectedReviewer = providers.find((provider) => provider.id === reviewerId);
   const collaboration = executionMode === 'collaboration';
   const automatic = executionMode === 'auto';
-  const autoAvailable = providers.some((provider) => provider.type !== 'mock' && provider.configured);
+  const autoAvailable = providers.some((provider) => !provider.singleOnly && provider.type !== 'mock' && provider.configured);
   const selectionDisabled = isRunning || connections.isLoading || connections.isSaving || providers.length === 0;
-  const validSelection = automatic ? autoAvailable : selectedProvider?.configured && (!collaboration || (selectedReviewer?.configured && providerId !== reviewerId));
+  const validSelection = automatic ? autoAvailable : selectedProvider?.configured
+    && !(selectedProvider.singleOnly && attachments.files.length)
+    && (!collaboration || (!selectedProvider.singleOnly && !selectedReviewer?.singleOnly && selectedReviewer?.configured && providerId !== reviewerId));
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -113,7 +115,7 @@ export function App() {
             <select id="provider" value={providerId} onChange={(event) => setProviderId(event.target.value)}
               disabled={selectionDisabled} aria-describedby="request-help">
               {providers.map((provider) => (
-                <option key={provider.id} value={provider.id} disabled={!provider.configured}>
+                <option key={provider.id} value={provider.id} disabled={!provider.configured || (collaboration && provider.singleOnly)}>
                   {provider.displayName}{provider.type === 'mock' ? ' · 테스트용' : ''}{provider.configured ? '' : ` · ${connectionStatus(provider).detail}`}
                 </option>
               ))}
@@ -124,7 +126,7 @@ export function App() {
             <select id="reviewer" value={reviewerId} onChange={(event) => setReviewerId(event.target.value)}
               disabled={selectionDisabled} aria-describedby="request-help">
               <option value="">검토할 AI를 선택하세요</option>
-              {providers.map((provider) => <option key={provider.id} value={provider.id} disabled={!provider.configured || provider.id === providerId}>
+              {providers.map((provider) => <option key={provider.id} value={provider.id} disabled={!provider.configured || provider.singleOnly || provider.id === providerId}>
                 {provider.displayName}{provider.type === 'mock' ? ' · 테스트용' : ''}
                 {!provider.configured ? ` · ${connectionStatus(provider).detail}` : provider.id === providerId ? ' · 작업 AI와 동일' : ''}
               </option>)}
@@ -139,7 +141,9 @@ export function App() {
                 {(selectedProvider?.type === 'mock' || selectedReviewer?.type === 'mock') && <><br />Mock AI는 테스트용 예시 결과를 만듭니다.</>}</>
               : !selectedProvider ? 'AI 연결 상태를 확인하고 있습니다.' : selectedProvider.type === 'mock'
                 ? <><strong>Mock AI</strong>로 5단계 예시를 체험합니다.<br />Connections에서 사용할 AI를 확인하세요.</>
-                : <>선택한 AI로 초안을 생성합니다.<br />요청을 외부 API에 한 번 전송하며 사용 요금이 발생할 수 있습니다.</>}</p>
+                : selectedProvider.type === 'local-cli'
+                  ? <>개인 로컬 개발용 Codex를 한 번 실행합니다. Start Loop를 누르면 ChatGPT 플랜 사용량을 소비할 수 있습니다.<br />공개 가능한 텍스트만 입력하세요. 첨부는 제거해주세요. API 과금으로 자동 전환하지 않습니다.</>
+                  : <>선택한 AI로 초안을 생성합니다.<br />요청을 외부 API에 한 번 전송하며 사용 요금이 발생할 수 있습니다.</>}</p>
             <div className="execution-actions">
             <button className="primary-button" type="submit" disabled={selectionDisabled || attachments.selecting || !!attachments.inputError || historySave.saving || !request.trim() || !validSelection}>
               {isRunning ? 'Loop 진행 중' : 'Start Loop'}

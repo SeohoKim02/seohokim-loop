@@ -124,7 +124,8 @@ try {
     await start.click(); await completed(); assert.match(await page.getByTestId('final-result').innerText(), /Mock AI/);
     assert.equal(requests.length, 0);
   }
-  await goConnections(); assert.equal(await page.getByTestId('connection-card').count(), 3); await goLoop();
+  await goConnections(); assert.equal(await page.getByTestId('connection-card').count(), 4);
+  assert.equal(await page.locator('[data-provider-id="codex-cli-local"]').count(), 1); await goLoop();
   await modeChoice.selectOption('collaboration');
   const primaryChoice = page.getByRole('combobox', { name: '작업 AI', exact: true });
   const reviewerChoice = page.getByRole('combobox', { name: '검토 AI', exact: true });

@@ -8,7 +8,7 @@ export type AutoRegistry = Pick<ProviderRegistry, 'list' | 'get'>;
 // Today's AIProvider contract is text generation. Never substitute demo output.
 export function selectAlternativeProvider(registry: AutoRegistry, excludedId: string): AIProvider | undefined {
   for (const summary of registry.list()) {
-    if (summary.id === excludedId || summary.type === 'mock' || !summary.configured) continue;
+    if (summary.singleOnly || summary.id === excludedId || summary.type === 'mock' || !summary.configured) continue;
     try { return registry.get(summary.id); }
     catch { /* A stale/unavailable runtime entry is not an executable candidate. */ }
   }
@@ -20,7 +20,7 @@ export function autoProviderPool(registry: AutoRegistry, allowTestMock = false):
   const real: AIProvider[] = [];
   const mock: AIProvider[] = [];
   for (const summary of registry.list()) {
-    if (!summary.configured) continue;
+    if (summary.singleOnly || !summary.configured) continue;
     try { (summary.type === 'mock' ? mock : real).push(registry.get(summary.id)); }
     catch { /* An unavailable runtime adapter cannot be assigned. */ }
   }

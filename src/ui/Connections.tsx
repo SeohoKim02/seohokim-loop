@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { ConnectionEditor } from './ConnectionEditor.tsx';
 import { isConfigurableProviderId, configurationErrorMessage } from '../providers/connection-configuration.ts';
 import type { ConnectionConfiguration, SaveConnectionConfiguration } from '../providers/connection-configuration.ts';
+import { LocalCliConnection } from './LocalCliConnection.tsx';
 
 interface ConnectionsProps {
   providers: readonly ProviderConnection[];
@@ -42,6 +43,7 @@ export function Connections({ providers, isLoading, error, refresh, checks, test
       {isLoading && <p className="connection-loading" role="status">AI 연결 상태를 불러오고 있습니다.</p>}
       <div className="connections-grid" aria-busy={isLoading}>
         {providers.map((provider) => {
+          if (provider.type === 'local-cli') return <LocalCliConnection key={provider.id} provider={provider} />;
           const configuration = configurations[provider.id];
           const configurationError = configurationErrors[provider.id];
           const editing = editingId === provider.id;

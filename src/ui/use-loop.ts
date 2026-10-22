@@ -61,6 +61,7 @@ export function useLoop(providers: readonly ProviderConnection[]) {
       const connection = providers.find((provider) => provider.id === providerId);
       if (!connection) throw new ProviderError('PROVIDER_NOT_FOUND');
       if (!connection.configured) throw new ProviderError(connection.unavailableReason ?? 'CONFIG_MISSING');
+      if (executionMode === 'collaboration' && (connection.singleOnly || providers.find((provider) => provider.id === reviewerId)?.singleOnly)) throw new ProviderError('INVALID_REQUEST');
       const service = executionMode === 'collaboration'
         ? new LoopService(new DraftReviewImprove(providerId, reviewerId), registry)
         : new LoopService(new MockPlanner(connection.type === 'mock' ? 'demo' : 'single-work'), registry.get(providerId));

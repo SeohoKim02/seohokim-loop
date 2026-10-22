@@ -1,6 +1,7 @@
 import type { AIProvider } from './ai-provider.ts';
 import { ProviderError } from './provider-error.ts';
 import type { ProviderErrorCode } from './provider-error.ts';
+import type { LocalCliStatus } from './local-cli.ts';
 
 // Public connection summary: credentials, URLs and adapter instances are excluded.
 export interface ProviderConnection {
@@ -10,6 +11,8 @@ export interface ProviderConnection {
   readonly configured: boolean;
   readonly supportsConnectionCheck: boolean;
   readonly unavailableReason?: ProviderErrorCode;
+  readonly singleOnly?: boolean;
+  readonly localCli?: LocalCliStatus;
 }
 
 export class ProviderRegistry {
@@ -29,6 +32,9 @@ export class ProviderRegistry {
         id: provider.id, displayName: provider.displayName, type: state.type,
         configured: state.configured, unavailableReason: state.unavailableReason,
         supportsConnectionCheck: typeof provider.testConnection === 'function',
+        ...(state.singleOnly ? { singleOnly: true } : {}),
+        ...(state.localCli ? { localCli: { state: state.localCli.state, version: state.localCli.version,
+          checkedAt: state.localCli.checkedAt, lastExecution: state.localCli.lastExecution } } : {}),
       },
     });
   }
@@ -46,6 +52,6 @@ export class ProviderRegistry {
   }
 
   list(): ProviderConnection[] {
-    return [...this.entries.values()].map(({ connection }) => ({ ...connection }));
+    return [...this.entries.values()].map(({ connection }) => ({ ...connection, ...(connection.localCli ? { localCli: { ...connection.localCli } } : {}) }));
   }
 }

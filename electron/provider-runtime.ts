@@ -8,6 +8,7 @@ import { ProviderError, toProviderFailure } from '../src/providers/provider-erro
 import type { ProviderErrorCode } from '../src/providers/provider-error.ts';
 import { validateSettings } from './connection-store.ts';
 import type { ConnectionStore } from './connection-store.ts';
+import type { CodexCliProvider } from './providers/codex-cli.ts';
 
 type Config = { baseUrl?: string; model?: string; apiKey?: string };
 type Store = Pick<ConnectionStore, 'read' | 'save' | 'remove'>;
@@ -45,9 +46,12 @@ export function createProviderRegistry(environment: NodeJS.ProcessEnv): Provider
 export class ProviderRuntime {
   readonly registry: ProviderRegistry;
   readonly #states: Record<ConfigurableProviderId, ConnectionState>;
+  readonly local?: CodexCliProvider;
 
-  constructor(environment: NodeJS.ProcessEnv, openaiStore: Store, anthropicStore?: Store) {
+  constructor(environment: NodeJS.ProcessEnv, openaiStore: Store, anthropicStore?: Store, local?: CodexCliProvider) {
     this.registry = createProviderRegistry(environment);
+    this.local = local;
+    if (local) this.registry.register(local, { type: 'local-cli', configured: false, singleOnly: true, localCli: local.status, unavailableReason: local.unavailableReason });
     this.#states = {
       'openai-compatible': { store: openaiStore, environment: environmentConfig(environment, 'openai-compatible'), source: 'none' },
       anthropic: { store: anthropicStore, environment: environmentConfig(environment, 'anthropic'), source: 'none' },
@@ -65,6 +69,14 @@ export class ProviderRuntime {
         this.apply(id, undefined, 'unavailable', toProviderFailure(cause).code);
       }
     }
+    await this.refreshConnections();
+  }
+
+  async refreshConnections(): Promise<void> {
+    if (!this.local) return;
+    await this.local.refresh();
+    this.registry.replace(this.local, { type: 'local-cli', configured: this.local.configured, singleOnly: true,
+      unavailableReason: this.local.unavailableReason, localCli: this.local.status });
   }
 
   private apply(id: ConfigurableProviderId, config: Config | undefined, source: ConnectionConfiguration['source'], error?: ProviderErrorCode): void {

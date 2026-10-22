@@ -1,4 +1,11 @@
 import type { ProviderConnection } from '../providers/provider-registry.ts';
+import type { LocalCliState } from '../providers/local-cli.ts';
+
+export const localCliLabels: Record<LocalCliState, string> = {
+  disabled: '개발용 연결 꺼짐', not_installed: 'CLI 미설치', installed: 'CLI 설치됨',
+  login_required: 'ChatGPT 로그인 필요', authenticated: '로그인 확인됨', ready: '로그인 확인 · 실행 가능',
+  running: '실행 중', usage_limit: '사용량 제한', failed: '실행/확인 실패', unsupported: '지원하지 않는 버전',
+};
 
 export interface ConnectionStatus {
   state: 'ready' | 'needs_configuration' | 'unavailable';
@@ -9,6 +16,8 @@ export interface ConnectionStatus {
 // Presentation only: the main process's configured flag remains the source of truth.
 // A complete configuration does not prove that the remote server or key works.
 export function connectionStatus(connection: ProviderConnection): ConnectionStatus {
+  if (connection.localCli) return { state: connection.configured ? 'ready' : 'unavailable',
+    label: localCliLabels[connection.localCli.state], detail: localCliLabels[connection.localCli.state] };
   if (connection.configured) {
     return {
       state: 'ready',

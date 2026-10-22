@@ -59,7 +59,7 @@ function validExecutionId(value: unknown): value is string {
 export interface ProviderGateway extends ProviderBridge { dispose(): void }
 
 // Transport-independent handler so hostile payloads and error sanitization are testable.
-export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick<ProviderRuntime, 'getConfiguration' | 'saveConfiguration' | 'removeConfiguration'>): ProviderGateway {
+export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick<ProviderRuntime, 'getConfiguration' | 'saveConfiguration' | 'removeConfiguration'> & Partial<Pick<ProviderRuntime, 'refreshConnections'>>): ProviderGateway {
   const active = new Set<{ id?: string; providerId: string; controller: AbortController }>();
   let disposed = false;
   let configuring = false;
@@ -94,7 +94,7 @@ export function createProviderGateway(registry: ProviderRegistry, runtime?: Pick
     saveConfiguration: (input) => change(() => configurationRuntime().saveConfiguration(input)),
     removeConfiguration: (providerId) => change(() => configurationRuntime().removeConfiguration(providerId)),
     async listProviders() {
-      try { return { ok: true, value: registry.list() }; }
+      try { await runtime?.refreshConnections?.(); return { ok: true, value: registry.list() }; }
       catch (cause) { return { ok: false, error: toProviderFailure(cause) }; }
     },
     async testConnection(providerId: unknown) {

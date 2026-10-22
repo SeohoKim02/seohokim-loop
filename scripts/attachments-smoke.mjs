@@ -278,7 +278,8 @@ try {
   const saved = JSON.stringify(detail.value); for (const [name, text] of sources) { assert.ok(!saved.includes(name)); assert.ok(!saved.includes(text)); }
   assert.ok(!saved.includes('attachments'));
   await nav('기록'); await page.getByRole('button', { name: '기록 열기', exact: true }).first().click(); await page.getByTestId('history-detail').waitFor();
-  await nav('Connections'); assert.equal(await page.getByTestId('connection-card').count(), 3); await nav('Loop');
+  await nav('Connections'); assert.equal(await page.getByTestId('connection-card').count(), 4);
+  assert.equal(await page.locator('[data-provider-id="codex-cli-local"]').count(), 1); await nav('Loop');
   checks.push('History retains original request/results only; Markdown exact result; Connections intact');
   for (const [execution, provider] of [['single', 'openai-compatible'], ['single', 'anthropic'], ['collaboration', 'openai-compatible']]) {
     await attach([primaryName, 'america.csv']); expected = sources.slice(0, 2); await run(execution, provider);
