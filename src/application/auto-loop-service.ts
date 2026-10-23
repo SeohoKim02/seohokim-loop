@@ -8,6 +8,7 @@ import { TaskPlanner } from './task-planner.ts';
 import { autoProviderPool, assignAutoProviders, selectAlternativeProvider } from './auto-router.ts';
 import type { AutoRegistry } from './auto-router.ts';
 import type { RetryWait } from './auto-step-retry.ts';
+import { eligibleForStep, roleEligibility } from './role-eligibility.ts';
 
 export const AUTO_OUTPUT_LIMIT = 20_000;
 export const AUTO_CONTEXT_LIMIT = 40_000;
@@ -53,7 +54,11 @@ export class AutoLoopService {
       onUpdate(loop);
       throwIfCancelled(options.signal);
       const pool = autoProviderPool(this.registry, this.allowTestMock);
-      const planner = pool[0]!;
+      const planner = pool.find((provider) => {
+        const summary = this.registry.list().find((entry) => entry.id === provider.id);
+        return summary && roleEligibility(summary, 'planning').eligible;
+      });
+      if (!planner) throw new Error('작업 계획 역할을 수행할 AI가 없습니다.');
       loop = { ...loop, auto: { phase: 'planning', planner: { id: planner.id, displayName: planner.displayName } } };
       onUpdate(loop);
       throwIfCancelled(options.signal);
@@ -64,9 +69,13 @@ export class AutoLoopService {
       });
       throwIfCancelled(options.signal);
       failure = '작업을 맡을 AI를 배정하지 못했습니다.';
-      const assigned = assignAutoProviders(plan, pool);
+      const assigned = assignAutoProviders(plan, pool, this.registry);
       // Recheck availability after planning before any work request is spent.
-      for (const step of assigned) this.registry.get(step.providerId!);
+      for (const step of assigned) {
+        this.registry.get(step.providerId!);
+        const summary = this.registry.list().find((entry) => entry.id === step.providerId);
+        if (!summary || !eligibleForStep(summary, step)) throw new ProviderError('CONFIG_MISSING');
+      }
       const stable = new Map(pool.map((provider) => [provider.id, provider]));
       const service = new LoopService({
         plan: () => assigned,
@@ -83,10 +92,10 @@ export class AutoLoopService {
         if (!provider) throw new ProviderError('PROVIDER_NOT_FOUND');
         return provider;
       } }, { autoTextRetry: { wait: this.retryWait }, autoTextFallback: {
-        select: async (excludedId, signal) => {
+        select: async (excludedId, signal, step) => {
           const current = await abortable(this.refreshRegistry, signal);
           throwIfCancelled(signal);
-          const selected = selectAlternativeProvider(current, excludedId);
+          const selected = selectAlternativeProvider(current, excludedId, step);
           throwIfCancelled(signal);
           return selected;
         },

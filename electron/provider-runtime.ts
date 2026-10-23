@@ -54,7 +54,7 @@ export class ProviderRuntime {
     this.registry = createProviderRegistry(environment);
     this.local = local;
     this.ollama = ollama;
-    if (ollama) this.registry.register(ollama, { type: 'local-ollama', configured: false, singleOnly: true, ollama: ollama.status, unavailableReason: ollama.unavailableReason });
+    if (ollama) this.registry.register(ollama, { type: 'local-ollama', configured: false, singleOnly: true, ollama: ollama.status, modelPolicy: ollama.modelPolicy, unavailableReason: ollama.unavailableReason });
     if (local) this.registry.register(local, { type: 'local-cli', configured: false, singleOnly: true, localCli: local.status, unavailableReason: local.unavailableReason });
     this.#states = {
       'openai-compatible': { store: openaiStore, environment: environmentConfig(environment, 'openai-compatible'), source: 'none' },
@@ -85,7 +85,7 @@ export class ProviderRuntime {
 
   private updateOllama(): void {
     if (this.ollama) this.registry.replace(this.ollama, { type: 'local-ollama', configured: this.ollama.configured, singleOnly: true,
-      unavailableReason: this.ollama.unavailableReason, ollama: this.ollama.status });
+      unavailableReason: this.ollama.unavailableReason, ollama: this.ollama.status, modelPolicy: this.ollama.modelPolicy });
   }
   async selectOllamaModel(model: unknown) {
     if (!this.ollama) throw new ProviderError('PROVIDER_NOT_FOUND');

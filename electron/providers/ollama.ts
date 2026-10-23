@@ -9,6 +9,9 @@ import { ProviderError, toProviderFailure } from '../../src/providers/provider-e
 import type { ProviderErrorCode } from '../../src/providers/provider-error.ts';
 import { abortCode, throwIfCancelled } from '../../src/providers/cancellation.ts';
 import type { OllamaStore } from '../ollama-store.ts';
+import { ollamaMetadata } from './ollama-metadata.ts';
+import { copyTechnicalModel } from '../../src/providers/model-capability.ts';
+import type { ModelAutoPolicy, TechnicalModel } from '../../src/providers/model-capability.ts';
 
 export const OLLAMA_ORIGIN = 'http://127.0.0.1:11434';
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -74,7 +77,13 @@ export class OllamaProvider implements AIProvider {
     this.#timeout = dependencies.timeoutMs ?? 120_000;
     this.#metadataTimeout = dependencies.metadataTimeoutMs ?? 8_000;
   }
-  get status(): OllamaStatus { return { ...this.#status, models: [...this.#status.models] }; }
+  get status(): OllamaStatus { return { ...this.#status, models: [...this.#status.models], modelMetadata: this.#status.modelMetadata?.map(copyTechnicalModel) }; }
+  get modelPolicy(): ModelAutoPolicy {
+    return { model: this.status.modelMetadata?.find((model) => model.identity.modelId === this.#model),
+      installed: this.#status.models.includes(this.#model ?? ''), serverAvailable: this.configured && !this.#closed,
+      // Stage 25 does not grant Auto permission or import previous name-only smoke evidence.
+      permitted: false, costAllowed: true, concurrencyAllowed: !this.#busy && !this.#refreshing && !this.#closed, evaluations: [] };
+  }
   get configured(): boolean { return this.#status.state === 'ready'; }
   get unavailableReason(): ProviderErrorCode | undefined { return this.configured ? undefined : this.#error; }
   close(): void { this.#closed = true; this.#controller?.abort(); }
@@ -123,6 +132,7 @@ export class OllamaProvider implements AIProvider {
     const list = await this.json('/api/tags', signal, user);
     if (!Array.isArray(list.models) || list.models.length > 50) throw new ProviderError('RESPONSE_PARSE_ERROR');
     const models: string[] = [];
+    const metadata: TechnicalModel[] = [];
     for (const entry of list.models) {
       if (!record(entry) || typeof entry.name !== 'string' || entry.model !== entry.name
         || typeof entry.size !== 'number' || !Number.isSafeInteger(entry.size) || entry.size < 0
@@ -134,8 +144,13 @@ export class OllamaProvider implements AIProvider {
       if (remote(details)) continue;
       if (!record(details.model_info) || !Object.keys(details.model_info).length || !record(details.details)
         || details.details.format !== 'gguf' || !Array.isArray(details.capabilities)) continue;
-      if (details.capabilities.includes('completion') && !models.includes(entry.name)) models.push(entry.name);
+      if (details.capabilities.includes('completion') && !models.includes(entry.name)) {
+        metadata.push(ollamaMetadata(this.id, entry.name, entry.digest, version.version,
+          { details: details.details, model_info: details.model_info, capabilities: details.capabilities, license: details.license }));
+        models.push(entry.name);
+      }
     }
+    this.#status.modelMetadata = metadata;
     return models;
   }
   private ready(models: string[]): void {
@@ -156,6 +171,7 @@ export class OllamaProvider implements AIProvider {
       } catch (cause) {
         this.#error = toProviderFailure(cause).code;
         this.#status.models = [];
+        this.#status.modelMetadata = [];
         this.#status.state = this.#error === 'NETWORK_ERROR' ? this.#status.installed ? 'stopped' : 'not_installed' : 'failed';
         if (this.#error === 'NETWORK_ERROR') this.#error = this.#status.installed ? 'OLLAMA_STOPPED' : 'OLLAMA_NOT_INSTALLED';
       } finally { this.#status.checkedAt = new Date().toISOString(); this.#controller = undefined; }

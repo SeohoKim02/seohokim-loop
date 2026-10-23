@@ -65,6 +65,58 @@ test('Ollama empty model list is not executable', async () => {
   const { provider } = setup({ models: [] }); await provider.refresh();
   assert.equal(provider.status.state, 'no_models'); await assert.rejects(provider.execute(request), code('OLLAMA_NO_MODELS'));
 });
+
+test('Ollama exposes bounded model identity and declared metadata without generating or verifying quality', async () => {
+  const { provider, calls } = await ready({ override: (route) => route === '/api/show' ? json({ ...details(),
+    details: { format: 'gguf', parameter_size: '4.0B', quantization_level: 'Q4_K_M' },
+    model_info: { 'test.context_length': 262144, private_path: 'private-secret' },
+    capabilities: ['tools', 'completion'], license: 'private-license', template: 'private-template' }) : undefined });
+  const metadata = provider.status.modelMetadata![0]!;
+  assert.deepEqual(metadata.identity, { providerId: provider.id, modelId: model, digest: 'a'.repeat(64), runtimeVersion: '0.34.0' });
+  assert.deepEqual(metadata.capabilities, ['completion', 'tools']);
+  assert.equal(metadata.parameterSize, '4.0B'); assert.equal(metadata.quantization, 'Q4_K_M');
+  assert.equal(metadata.advertisedContextLength, 262144); assert.equal(metadata.licensePresent, true);
+  assert.equal(provider.modelPolicy.permitted, false); assert.deepEqual(provider.modelPolicy.evaluations, []);
+  assert.doesNotMatch(JSON.stringify(provider.status), /private-/);
+  metadata.capabilities.length = 0; assert.equal(provider.status.modelMetadata![0]!.capabilities.length, 2);
+  assert.ok(calls.every((call) => !/chat|pull/.test(call.route)));
+});
+test('Ollama absent optional metadata remains unknown rather than invented', async () => {
+  const { provider } = await ready(); const metadata = provider.status.modelMetadata![0]!;
+  assert.equal(metadata.parameterSize, undefined); assert.equal(metadata.quantization, undefined);
+  assert.equal(metadata.advertisedContextLength, undefined); assert.equal(metadata.licensePresent, false);
+});
+for (const bad of [{ digest: undefined }, { digest: 'not-a-digest' }, { model: 'different-name' }]) {
+  test(`Ollama incomplete or mismatched model identity fails closed ${JSON.stringify(bad)}`, async () => {
+    const { provider, calls } = setup({ override: (route) => route === '/api/tags' ? json({ models: [{ ...entry(), ...bad }] }) : undefined });
+    await provider.refresh(); assert.equal(provider.configured, false); assert.equal(provider.modelPolicy.model, undefined);
+    assert.ok(calls.every((call) => call.route !== '/api/chat'));
+  });
+}
+for (const bad of [{ capabilities: ['completion', 42] }, { capabilities: ['completion', 'private\nsecret'] },
+  { details: { format: 'gguf', parameter_size: 4 } }, { details: { format: 'gguf', quantization_level: {} } },
+  { model_info: { 'test.context_length': -1 } }, { model_info: { 'test.context_length': '4096' } }, { license: {} }]) {
+  test(`Ollama rejects malformed optional metadata ${JSON.stringify(bad)}`, async () => {
+    const { provider, calls } = setup({ override: (route) => route === '/api/show' ? json({ ...details(), ...bad }) : undefined });
+    await provider.refresh(); assert.equal(provider.configured, false); assert.equal(provider.status.state, 'failed');
+    assert.deepEqual(provider.status.modelMetadata, []); assert.ok(calls.every((call) => call.route !== '/api/chat'));
+  });
+}
+test('Ollama refresh observes digest changes and removes unavailable metadata without new generation', async () => {
+  let digest = 'a'.repeat(64); let online = true;
+  const { provider, calls } = await ready({ override: (route) => {
+    if (!online) throw new Error('offline');
+    return route === '/api/tags' ? json({ models: [{ ...entry(), digest }] }) : undefined;
+  } });
+  digest = 'b'.repeat(64); await provider.refresh();
+  assert.equal(provider.modelPolicy.model?.identity.digest, digest);
+  online = false; await provider.refresh();
+  const offline = provider.modelPolicy;
+  assert.equal(offline.serverAvailable, false); assert.equal(offline.model, undefined);
+  online = true; await provider.refresh(); assert.equal(provider.configured, true);
+  assert.equal(provider.modelPolicy.model?.identity.digest, digest);
+  assert.ok(calls.every((call) => call.route !== '/api/chat'));
+});
 test('Ollama cloud markers and renamed remote aliases are excluded', async () => {
   const { provider, calls } = setup({ models: [entry(), entry('test:cloud'), { ...entry('remote-alias'), remote_host: 'https://remote.invalid' }, entry('hidden-alias')],
     override: (route, init) => route === '/api/show' && JSON.parse(String(init.body)).model === 'hidden-alias' ? json({ ...details(), remote_model: 'remote' }) : undefined });

@@ -601,6 +601,39 @@ RTX 5070 Ti에 모델이 **100% GPU**, 4,096 context, 약 3.18 GB 적재된 것�
 
 기존 전체 테스트 **685/685**, Typecheck/Build, 개발/프로덕션 각각 18개 Desktop 회귀(총 **36/36**)가 통과했습니다. 회귀의 Codex·API 생성은 Fake CLI/로컬 가짜 서버를 사용했으며 실제 외부 모델을 호출하지 않았습니다. Auto/Manual, Planner Recovery, Retry/Fallback, Parallel, Cancellation, Connections, 첨부/PDF, History/재저장/검색, Export 경로를 유지했습니다. 이번 저장소 변경은 이 문서와 승인용 실제 검증 스크립트뿐입니다.
 
+## 25차 로컬 모델 정보와 Auto 역할 자격
+
+기존 Provider Registry·AutoRouter를 확장했으며 Ollama의 `singleOnly` 제한은 유지합니다. Single AI는 이전과 같이 사용할 수 있습니다. Connections에는 모델 사양, 실행 가능 여부, **Auto 참여: 추가 검증 필요**, 검증된 Auto 역할을 표시합니다. 실행 성공과 역할별 품질은 별개입니다.
+
+`TechnicalModel`은 Provider ID·실제 Model ID·전체 SHA-256 digest·Ollama 버전으로 모델을 식별합니다. [공식 목록 API](https://docs.ollama.com/api/tags)와 설치 버전의 [상세 응답 정의](https://github.com/ollama/ollama/blob/v0.40.8/api/types.go)를 기준으로 `/api/version`, `/api/tags`, `/api/show`만 조회합니다. 필요한 필드만 허용하고 누락된 선택 정보는 미확인으로 남깁니다. 형식이 잘못된 정보는 거부합니다. 프롬프트·템플릿·로컬 경로·라이선스 원문은 renderer로 보내지 않습니다. 라이선스는 응답 존재 여부만 제공하며 사용 허가 판정이 아닙니다.
+
+실제 로컬 조회 결과는 Ollama **0.40.8**, `qwen3:4b-instruct-2507-q4_K_M`, **4.0B / Q4_K_M / GGUF**, digest `0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0`입니다. 서버 선언 기능은 `completion`, `thinking`, `tools`이고 라이선스 텍스트가 존재했습니다. 선언된 context 값 **262,144**는 모델 메타데이터이며 현재 실행 context나 긴 문서 품질을 보장하지 않습니다. 24단계에서 관측한 실행 context는 4,096이었습니다. 앱은 계속 도구·이미지·첨부 없는 텍스트 실행만 제공합니다. 기능 선언으로 앱 기능이나 품질 점수를 자동 추가하지 않습니다.
+
+`QualityEvaluation`은 모델 식별·정책 버전·기술 정보 서명·역할·검증 시점·증거 출처·항목별 결과만 담습니다. 상태는 `not_evaluated`, `verified`, `failed`, `stale`입니다. 실제 결과와 명시적 사람 검토가 없으면 합격하지 않습니다. Fake 결과는 항상 미검증입니다. 이번에는 새로운 평가 실행·저장 UI나 영구 평가 저장소를 만들지 않았고, 제품의 평가 목록은 비어 있습니다. 순수 판정 함수와 메모리 기록 형식만 준비했으며 Credential Store·기존 모델 선택 저장·History는 변경하지 않았습니다. 나중에 영구 저장을 추가할 때도 같은 손상/버전/식별 검사를 통과해야 합니다.
+
+작은 평가 기준(`local-text-roles-v1`)은 다음과 같습니다. 모든 실제 평가는 별도 승인 후 동일 모델의 정상 완료 응답에 대해 수행해야 합니다.
+
+| 역할 | 필요한 객관적 확인 | 별도의 사람 검토 |
+| --- | --- | --- |
+| 계획 `planning` | 정확한 LOOP_OK, 한국어 지시, 기존 `parseTaskPlan`의 2~5단계·Final·dependsOn 검증 | 원래 요청에 맞는 실행 가능한 계획인지 |
+| 분석·정보 정리 `analyze` | 기본 텍스트·한국어·두 이전 결과를 이용한 정답 확인 | 입력 활용·비교·분석 근거·완결성 |
+| 작성 `write` | 기본 텍스트·한국어·이전 결과 활용 | 요청에 맞는 내용·완결성 |
+| 검토 `review` | 기본 텍스트·한국어·이전 결과 활용 | 검토 대상과 원래 요청에 근거한 구체적 피드백인지, 무조건 칭찬인지 |
+| 개선 `improve` | 기본 텍스트·한국어·이전 결과 활용 | 앞선 피드백의 실제 반영 여부 |
+| 최종 통합 `deliver` | 기본 텍스트·한국어·이전 결과 활용 | 필요한 결과를 통합하고 핵심 누락 없이 완결했는지 |
+
+기본 정답 fixture는 `LOOP_OK`, `확인했습니다.`, 두 이전 값 17+23의 합계 40입니다. Context fixture의 두 값은 `previousOutputs`에만 전달하고 새 요청에는 넣지 않아야 합니다. 정답 일치·계획 파싱은 자동 판정할 수 있지만 Review·Synthesis·역할 적합성은 자동 합격시키지 않습니다. 이 기준은 작은 텍스트 과제용 최소 조건이며 긴 문서·복잡한 작업·반복 안정성의 보증이 아닙니다. 새 역할 enum을 나열하지 않고 기존 다섯 작업 역할에 Planner만 추가했습니다.
+
+`roleEligibility`는 설정, 모델 설치·서버 가용성, 텍스트 기능, 해당 역할의 검증, 현재 모델/정책 일치, 기존 실행 제한, 제품 허용, 비용·동시성 조건을 모두 확인합니다. 하나라도 부족하면 제외합니다. 기존 API 연결의 configured/text 정책과 등록 순서·최소 배정 횟수·자기 검토 회피 규칙을 보존합니다. 모델 자격 정책은 공급자 이름과 무관한 선택적 확장입니다. Auto Planner, 단계 배정, Review 재배정, Fallback에 적용하며 마지막 단계는 원래 role 외에 최종 통합 자격도 요구합니다. 기존 Retry·Fallback 호출 횟수, Provider 슬롯과 병렬 실행 제한은 그대로 최종 적용됩니다.
+
+모델 ID·digest·런타임 버전·기술 정보·평가 정책이 바뀌거나 평가 데이터가 손상되면 기존 증거는 `stale`로 판정합니다. 설치 모델이 사라지거나 서버가 중지되면 즉시 후보에서 제외합니다. 같은 버전·digest로 서버가 재시작되는 것만으로 증거를 삭제하지 않습니다. 현재 Ollama는 **Single 전용 + Auto 제품 허용 false + 평가 없음**을 모두 유지하므로 Planner/Reviewer/Fallback에 배정되지 않습니다. Qwen 이름·크기·양자화로 검증된 역할을 추측하지 않습니다.
+
+24단계의 실제 로컬 실행·짧은 텍스트·기초 한국어·Single 결과·History·취소 성공은 과거 통합 증거로 유지합니다. 당시 기록을 새 정책의 전체 digest와 역할 평가에 자동 연결하지 않습니다. Planner JSON 품질, 복잡한 분석, 긴 문서, Review, 다중 AI 문맥, 반복 안정성, 복잡한 통합은 여전히 **미검증**입니다.
+
+검증은 `npm test`, `npm run typecheck`, `npm run build`와 숨긴 개발/프로덕션 Desktop으로 수행합니다. `node scripts/ollama-smoke.mjs --background`는 가짜 로컬 응답으로 모델 변경, Auto 제외, Single 완료, Final Result, History 재시작 복원, 취소/timeout을 검사하며 `--dev`로 개발 모드를 선택합니다. **실제 메타데이터만** 확인하려면 빌드 후 `node scripts/ollama-metadata-smoke.mjs --background`를 사용합니다(`--dev` 가능). 이 스크립트는 현재 설치된 Qwen/Ollama 버전을 대상으로 임시 프로필을 사용하고 생성 endpoint를 전송 전에 차단합니다. 실제 생성 또는 새 모델 다운로드를 하지 않습니다.
+
+25단계 결과: 기존 685개를 포함한 **738/738 테스트**, Typecheck/Build가 통과했습니다. 개발/프로덕션 각각 기존 18개 Desktop 회귀와 실제 메타데이터 전용 검사 1개, 총 **38/38**이 통과했고 최종 빌드의 가짜 Ollama 경로도 양쪽에서 다시 통과했습니다. Auto/Manual·Planner Recovery·Retry/Fallback·Parallel·Cancellation·Codex CLI·OpenAI/Claude·첨부/PDF·History·Export 회귀는 가짜 CLI/로컬 테스트 HTTP를 사용했습니다. 이번 단계의 실제 Ollama/Codex 생성과 외부 유료 API 요청은 **모두 0회**입니다. 실제 역할 품질을 새로 검증한 결과가 아닙니다.
+
 ## 다음 단계
 
-**Ollama 모델의 capability와 품질 기준에 따른 Auto 참여 조건을 설계**합니다. 이번 검증 성공만으로 현재 Auto/Manual 후보에 활성화하지 않습니다.
+**현재 digest에 고정된 Qwen의 짧은 작성 역할 평가를 별도 승인 후 수행하고, 객관적 결과와 사람 검토를 함께 기록**합니다. 이 결과만으로 기존 Single 전용 제한을 자동 해제하지 않습니다.

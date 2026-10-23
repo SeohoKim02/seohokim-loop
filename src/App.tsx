@@ -10,6 +10,7 @@ import { useHistorySave } from './ui/use-history-save.ts';
 import { historySaveMessage } from './application/history-ipc.ts';
 import { useAttachments } from './ui/use-attachments.ts';
 import { AttachmentPreview } from './ui/AttachmentPreview.tsx';
+import { roleEligibility } from './application/role-eligibility.ts';
 
 export function App() {
   const [request, setRequest] = useState('');
@@ -25,7 +26,7 @@ export function App() {
   const selectedReviewer = providers.find((provider) => provider.id === reviewerId);
   const collaboration = executionMode === 'collaboration';
   const automatic = executionMode === 'auto';
-  const autoAvailable = providers.some((provider) => !provider.singleOnly && provider.type !== 'mock' && provider.configured);
+  const autoAvailable = providers.some((provider) => provider.type !== 'mock' && roleEligibility(provider, 'planning').eligible);
   const selectionDisabled = isRunning || connections.isLoading || connections.isSaving || providers.length === 0;
   const validSelection = automatic ? autoAvailable : selectedProvider?.configured
     && !(selectedProvider.singleOnly && attachments.files.length)

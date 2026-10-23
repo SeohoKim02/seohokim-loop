@@ -3,6 +3,8 @@ import { ProviderError } from './provider-error.ts';
 import type { ProviderErrorCode } from './provider-error.ts';
 import type { LocalCliStatus } from './local-cli.ts';
 import type { OllamaStatus } from './ollama.ts';
+import { copyModelPolicy, copyTechnicalModel } from './model-capability.ts';
+import type { ModelAutoPolicy } from './model-capability.ts';
 
 // Public connection summary: credentials, URLs and adapter instances are excluded.
 export interface ProviderConnection {
@@ -15,6 +17,7 @@ export interface ProviderConnection {
   readonly singleOnly?: boolean;
   readonly localCli?: LocalCliStatus;
   readonly ollama?: OllamaStatus;
+  readonly modelPolicy?: ModelAutoPolicy;
 }
 
 export class ProviderRegistry {
@@ -35,9 +38,10 @@ export class ProviderRegistry {
         configured: state.configured, unavailableReason: state.unavailableReason,
         supportsConnectionCheck: typeof provider.testConnection === 'function',
         ...(state.singleOnly ? { singleOnly: true } : {}),
+        ...(state.modelPolicy !== undefined ? { modelPolicy: copyModelPolicy(state.modelPolicy) } : {}),
         ...(state.ollama ? { ollama: { state: state.ollama.state, installed: state.ollama.installed,
           version: state.ollama.version, models: [...state.ollama.models], selectedModel: state.ollama.selectedModel,
-          checkedAt: state.ollama.checkedAt } } : {}),
+          checkedAt: state.ollama.checkedAt, modelMetadata: state.ollama.modelMetadata?.map(copyTechnicalModel) } } : {}),
         ...(state.localCli ? { localCli: { state: state.localCli.state, version: state.localCli.version,
           checkedAt: state.localCli.checkedAt, lastExecution: state.localCli.lastExecution } } : {}),
       },
@@ -58,6 +62,7 @@ export class ProviderRegistry {
 
   list(): ProviderConnection[] {
     return [...this.entries.values()].map(({ connection }) => ({ ...connection, ...(connection.localCli ? { localCli: { ...connection.localCli } } : {}),
-      ...(connection.ollama ? { ollama: { ...connection.ollama, models: [...connection.ollama.models] } } : {}) }));
+      ...(connection.modelPolicy ? { modelPolicy: copyModelPolicy(connection.modelPolicy) } : {}),
+      ...(connection.ollama ? { ollama: { ...connection.ollama, models: [...connection.ollama.models], modelMetadata: connection.ollama.modelMetadata?.map(copyTechnicalModel) } } : {}) }));
   }
 }

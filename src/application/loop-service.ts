@@ -21,7 +21,7 @@ export interface LoopPlanner {
 export type LoopObserver = (loop: Loop) => void;
 
 interface AutoTextFallback {
-  select(excludedId: string, signal?: AbortSignal): Promise<AIProvider | undefined>;
+  select(excludedId: string, signal?: AbortSignal, step?: Pick<LoopStep, 'role' | 'isFinal'>): Promise<AIProvider | undefined>;
 }
 
 export class LoopService {
@@ -108,7 +108,7 @@ export class LoopService {
         // Keep all other planned assignments and completed steps untouched.
         if (automatic && this.autoTextFallback && step.role === 'review' && previous?.originalProvider
           && previous.assignedProvider.id === provider.id) {
-          const reviewer = await this.autoTextFallback.select(previous.assignedProvider.id, signal);
+          const reviewer = await this.autoTextFallback.select(previous.assignedProvider.id, signal, step);
           throwIfCancelled(signal);
           if (reviewer && reviewer.id !== previous.assignedProvider.id) {
             provider = reviewer;
@@ -156,7 +156,7 @@ export class LoopService {
           if (!fallbackAvailable || !canRetryAutoTextStep(cause)) throw cause;
           // Reserve before asynchronous lookup or provider-slot waiting.
           fallbackAvailable = false;
-          const alternative = await this.autoTextFallback!.select(provider.id, signal);
+          const alternative = await this.autoTextFallback!.select(provider.id, signal, step);
           throwIfCancelled(signal);
           if (!alternative || alternative.id === provider.id) throw new ProviderError('FALLBACK_UNAVAILABLE');
           // Deliberately outside the retry/fallback catches: exactly one alternative call.

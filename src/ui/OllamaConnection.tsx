@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react';
 import type { ProviderConnection } from '../providers/provider-registry.ts';
 import { ProviderError } from '../providers/provider-error.ts';
+import { modelRoles } from '../providers/model-capability.ts';
+import { modelQualityState } from '../application/model-quality.ts';
 
 const labels = { not_installed: '설치 확인 필요', stopped: '서버 중지', no_models: '모델 없음', select_model: '모델 선택 필요', ready: '사용 가능', failed: '확인 실패' };
 
 export function OllamaConnection({ provider, disabled, refresh }: { provider: ProviderConnection; disabled: boolean; refresh(): Promise<void> }) {
   const status = provider.ollama;
+  const metadata = status?.modelMetadata?.find((entry) => entry.identity.modelId === status.selectedModel);
+  const roleNames = { planning: '계획', analyze: '분석·정보 정리', write: '작성', review: '검토', improve: '개선', deliver: '최종 통합' };
+  const verified = modelRoles.filter((role) => modelQualityState(provider.modelPolicy?.model, role, provider.modelPolicy?.evaluations ?? []) === 'verified');
   const [model, setModel] = useState(status?.selectedModel ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
@@ -31,6 +36,13 @@ export function OllamaConnection({ provider, disabled, refresh }: { provider: Pr
     <p className="connection-detail">Cloud 모델과 외부 서버는 연결하지 않습니다. 모델별 성능과 라이선스는 다릅니다.</p>
     <p>{status?.installed ? '기본 경로에서 Ollama 설치 파일 확인됨' : '기본 경로의 설치 파일은 확인되지 않았습니다.'}</p>
     {status?.version && <p>로컬 API 버전: {status.version}</p>}
+    <div data-testid="local-model-qualification">
+      <p>실행: {provider.configured ? '사용 가능 · Single AI' : '연결 및 모델 확인 필요'}</p>
+      {metadata && <p>모델 사양: {[metadata.parameterSize, metadata.quantization, metadata.format].filter(Boolean).join(' · ')}</p>}
+      <p>Auto 참여: {verified.length ? '현재 Single AI 전용' : '추가 검증 필요'}</p>
+      <p>검증된 Auto 역할: {verified.length ? verified.map((role) => roleNames[role]).join(', ') : '아직 없음'}</p>
+      <p className="connection-check-note">모델 실행 가능 여부와 역할별 답변 품질은 별개입니다. Auto 검증 여부와 관계없이 Single AI를 사용할 수 있습니다.</p>
+    </div>
     {provider.unavailableReason && <p role="status">{new ProviderError(provider.unavailableReason).message}</p>}
     <div className="connection-settings">
       <label htmlFor="ollama-model">사용할 로컬 모델</label>

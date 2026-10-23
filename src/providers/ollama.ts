@@ -1,4 +1,5 @@
 import type { ProviderReply } from './provider-ipc.ts';
+import type { TechnicalModel } from './model-capability.ts';
 
 export interface OllamaStatus {
   state: 'not_installed' | 'stopped' | 'no_models' | 'select_model' | 'ready' | 'failed';
@@ -7,6 +8,7 @@ export interface OllamaStatus {
   models: string[];
   selectedModel?: string;
   checkedAt?: string;
+  modelMetadata?: TechnicalModel[];
 }
 
 export interface OllamaBridge {

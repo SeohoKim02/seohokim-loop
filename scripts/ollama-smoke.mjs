@@ -17,7 +17,8 @@ const artifacts = path.join(root, 'artifacts'); await mkdir(artifacts, { recursi
 const scenarioFile = path.join(profile, 'scenario'); await writeFile(scenarioFile, 'not_installed');
 const model = 'local-text:latest'; const model2 = 'second-text:q4';
 let scenario = 'not_installed'; let chatCalls = 0; let aborted = 0; let externalRequests = 0; let serverRequests = 0;
-const modelEntry = (name) => ({ name, model: name, size: 1024, digest: 'a'.repeat(64), details: { format: 'gguf' } });
+let digest = 'a'.repeat(64);
+const modelEntry = (name) => ({ name, model: name, size: 1024, digest, details: { format: 'gguf' } });
 const server = createServer(async (req, res) => {
   serverRequests++;
   try {
@@ -28,7 +29,7 @@ const server = createServer(async (req, res) => {
     const reply = (value) => res.end(JSON.stringify(value));
     if (req.url === '/api/version') return reply(scenario === 'invalid' ? { invalid: true } : { version: '0.34.0' });
     if (req.url === '/api/tags') return reply({ models: scenario === 'no_models' ? [] : [modelEntry(model), modelEntry(model2), modelEntry('remote:cloud'), modelEntry('remote-alias')] });
-    if (req.url === '/api/show') return reply({ details: { format: 'gguf' }, model_info: { architecture: 'test' }, capabilities: ['completion'],
+    if (req.url === '/api/show') return reply({ details: { format: 'gguf', parameter_size: '4.0B', quantization_level: 'Q4_K_M' }, model_info: { architecture: 'test', 'test.context_length': 4096 }, capabilities: ['completion'],
       ...(body.model === 'remote-alias' ? { remote_model: 'large', remote_host: 'https://remote.invalid' } : {}) });
     assert.equal(req.url, '/api/chat'); chatCalls++;
     assert.ok([model, model2].includes(body.model)); assert.equal(body.stream, false); assert.equal(body.tools, undefined);
@@ -98,6 +99,7 @@ try {
   await state('stopped', 'stopped'); await state('invalid', 'failed'); await state('no_models', 'no_models'); await state('ready', 'select_model');
   assert.deepEqual(await page.locator('#ollama-model option').evaluateAll((nodes) => nodes.map((node) => node.value)), ['', model, model2]);
   assert.equal(chatCalls, 0);
+  assert.ok((await card().getByTestId('local-model-qualification').innerText()).includes('Auto 참여: 추가 검증 필요'));
   const beforeProbe = serverRequests;
   assert.equal(await page.evaluate(async (url) => { try { await fetch(url); return false; } catch { return true; } }, base + '/csp-probe'), true);
   assert.equal(serverRequests, beforeProbe, 'Renderer must not reach a different local port.');
@@ -112,8 +114,16 @@ try {
   await card().getByRole('button', { name: '모델 선택 저장', exact: true }).click();
   await page.locator('[data-provider-id="ollama-local"][data-state="ready"]').waitFor();
   assert.equal(chatCalls, 0);
+  assert.ok((await card().getByTestId('local-model-qualification').innerText()).includes('4.0B · Q4_K_M · gguf'));
+  const firstPolicy = await page.evaluate(async () => (await window.seohoKimLoop.listProviders()).value.find((entry) => entry.id === 'ollama-local').modelPolicy);
+  assert.equal(firstPolicy.model.identity.digest, digest); assert.deepEqual(firstPolicy.evaluations, []); assert.equal(firstPolicy.permitted, false);
+  digest = 'b'.repeat(64); await state('ready', 'ready');
+  const changedPolicy = await page.evaluate(async () => (await window.seohoKimLoop.listProviders()).value.find((entry) => entry.id === 'ollama-local').modelPolicy);
+  assert.equal(changedPolicy.model.identity.digest, digest); assert.deepEqual(changedPolicy.evaluations, []);
+  assert.equal(chatCalls, 0);
   await card().scrollIntoViewIfNeeded();
-  await captureDesktop(desktop, page, { path: path.join(artifacts, `task23-${mode}-connections.png`) });
+  await card().getByTestId('local-model-qualification').scrollIntoViewIfNeeded();
+  await captureDesktop(desktop, page, { path: path.join(artifacts, `task25-${mode}-connections.png`) });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll('.connection-card')].some((node) => node.scrollWidth > node.clientWidth + 1)), false);
   await nav('Loop'); await page.locator('#request').fill('LOOP_OK local test');
   assert.equal(await page.getByRole('button', { name: 'Start Loop', exact: true }).isDisabled(), true, 'Local-only provider must not enable Auto.');
