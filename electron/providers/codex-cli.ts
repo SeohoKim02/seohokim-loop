@@ -146,21 +146,21 @@ export class CodexCliProvider implements AIProvider {
 
   // Main-only: the agent loop's director. Same fixed read-only, tool-less options,
   // plus the documented --output-schema file written to the private run directory.
-  decide(input: string, schema: object, signal: AbortSignal): Promise<ProviderResponse> {
+  decide(input: string, schema: object, model: string, signal: AbortSignal): Promise<ProviderResponse> {
     if (!this.#enabled) return Promise.reject(new ProviderError('CLI_DISABLED'));
     if (this.#terminationFailed) return Promise.reject(new ProviderError('CLI_TERMINATION_FAILED'));
     if (this.#work || this.#checking) return Promise.reject(new ProviderError('BUSY'));
-    return this.start(input, schema, { signal });
+    return this.start(input, { schema, model }, { signal });
   }
 
-  private start(input: string, schema?: object, options?: ProviderExecutionOptions): Promise<ProviderResponse> {
+  private start(input: string, decision?: { schema: object; model: string }, options?: ProviderExecutionOptions): Promise<ProviderResponse> {
     this.#controller = new AbortController();
     const signal = options?.signal ? AbortSignal.any([options.signal, this.#controller.signal]) : this.#controller.signal;
-    this.#work = this.work(input, schema, signal);
+    this.#work = this.work(input, decision, signal);
     return this.#work.finally(() => { this.#work = undefined; this.#controller = undefined; });
   }
 
-  private async work(input: string, schema: object | undefined, signal: AbortSignal): Promise<ProviderResponse> {
+  private async work(input: string, decision: { schema: object; model: string } | undefined, signal: AbortSignal): Promise<ProviderResponse> {
     const cwd = await mkdtemp(path.join(tmpdir(), 'seohokim-codex-run-'));
     try {
       const command = await this.inspect(cwd, signal);
@@ -168,10 +168,11 @@ export class CodexCliProvider implements AIProvider {
       this.#status.state = 'running';
       if (Buffer.byteLength(input, 'utf8') > 900_000) throw new ProviderError('INVALID_REQUEST');
       const args: string[] = [...codexExecArgs];
-      if (schema) {
+      if (decision) {
         const file = path.join(cwd, 'decision.schema.json');
-        await writeFile(file, JSON.stringify(schema));
-        args.splice(-1, 0, '--output-schema', file);
+        await writeFile(file, JSON.stringify(decision.schema));
+        // Low effort: a short decision, not a solution. Fewer reasoning tokens per round.
+        args.splice(-1, 0, '--output-schema', file, '-c', 'model_reasoning_effort="low"', ...(decision.model ? ['--model', decision.model] : []));
       }
       const result = await this.#run(command, args, { cwd, env: this.#env, signal, input, timeoutMs: this.#timeoutMs });
       throwIfCancelled(signal);

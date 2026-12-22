@@ -14,7 +14,7 @@ if (kind === 'codex') {
 } else {
   if (args[0] === '--version') { console.log('2.1.355 (Claude Code)'); process.exit(0); }
   if (args[0] === '--help') {
-    console.log(state.help ?? '--print --output-format --permission-mode "dontAsk" --permission-prompts --restricted --strict-mcp-config --disable-slash-commands --no-chrome --safe-mode --no-session-persistence --tools --allowedTools --system-prompt --json-schema --session-id --resume');
+    console.log(state.help ?? '--print --output-format --permission-mode "dontAsk" --permission-prompts --restricted --strict-mcp-config --disable-slash-commands --no-chrome --safe-mode --no-session-persistence --tools --allowedTools --system-prompt --json-schema --session-id --effort --model');
     process.exit(0);
   }
   if (args[0] === 'auth') { print(state.auth ?? { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' }); process.exit(0); }
@@ -37,7 +37,7 @@ else if (kind === 'codex') {
     { type: 'item.completed', item: { id: 'a', type: 'agent_message', text: typeof step.decision === 'string' ? step.decision : JSON.stringify(step.decision) } },
     { type: 'turn.completed', usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } }]) console.log(JSON.stringify(event));
 } else {
-  const session = args[Math.max(args.indexOf('--session-id'), args.indexOf('--resume')) + 1];
+  const session = args[args.indexOf('--session-id') + 1];
   if (step.write) writeFileSync(step.write, 'changed by fake executor\n');
   print({ type: 'result', subtype: 'success', is_error: false, session_id: step.session ?? session, result: step.report ?? 'ok',
     permission_denials: (step.denied ?? []).map((command) => ({ tool_name: 'Bash', tool_input: { command } })),

@@ -1,5 +1,5 @@
 import type { Loop, LoopStep } from './loop.ts';
-import { AGENT_COMMANDS_MAX, AGENT_ROUNDS_MAX, AGENT_TEXT, directorNames, failureMessages, validCommand } from './agent-loop.ts';
+import { AGENT_COMMANDS_MAX, AGENT_ROUNDS_MAX, AGENT_TEXT, directorNames, failureMessages, validCommand, validModels } from './agent-loop.ts';
 import type { AgentEndStatus, AgentQuestion, AgentRecord, AgentRound, AgentRun } from './agent-loop.ts';
 
 export const HISTORY_LIMIT = 100;
@@ -75,7 +75,9 @@ const verdicts = ['continue', 'done', 'ask_user'] as const;
 function validateAgent(value: unknown): AgentHistory {
   const data = object(value, ['schemaVersion', 'id', 'title', 'userRequest', 'executionMode', 'createdAt', 'startedAt', 'completedAt', 'status', 'agent']);
   oneOf(data.executionMode, ['agent']);
-  const agent = object(data.agent, ['director', 'projectName', 'criteria', 'maxRounds', 'allowedCommands', 'rounds', 'questions'], ['failure']);
+  const agent = object(data.agent, ['director', 'models', 'projectName', 'criteria', 'maxRounds', 'allowedCommands', 'rounds', 'questions'], ['failure']);
+  const director = oneOf(agent.director, ['codex', 'claude'] as const);
+  if (!validModels(director, agent.models)) throw new HistoryError('invalid');
   const maxRounds = integer(agent.maxRounds, 1, AGENT_ROUNDS_MAX);
   const rounds = list(agent.rounds, maxRounds).map((value, index): AgentRound => {
     const round = object(value, ['index', 'instruction', 'startedAt', 'denials'], ['completedAt', 'report', 'review']);
@@ -97,7 +99,7 @@ function validateAgent(value: unknown): AgentHistory {
   if ((status === 'failed') !== (agent.failure !== undefined)) throw new HistoryError('invalid');
   const result: AgentHistory = { schemaVersion: 2, id: id(data.id), title: text(data.title, 120), userRequest: text(data.userRequest, AGENT_TEXT.goal),
     executionMode: 'agent', createdAt: date(data.createdAt), startedAt: date(data.startedAt), completedAt: date(data.completedAt), status,
-    agent: { director: oneOf(agent.director, ['codex', 'claude'] as const), projectName: text(agent.projectName, 255), criteria: text(agent.criteria, AGENT_TEXT.criteria),
+    agent: { director, models: { director: agent.models.director, executor: agent.models.executor }, projectName: text(agent.projectName, 255), criteria: text(agent.criteria, AGENT_TEXT.criteria),
       maxRounds, allowedCommands, rounds, questions,
       ...(agent.failure !== undefined ? { failure: oneOf(agent.failure, Object.keys(failureMessages) as (keyof typeof failureMessages)[]) } : {}) } };
   if (result.createdAt > result.startedAt || result.startedAt > result.completedAt) throw new HistoryError('invalid');

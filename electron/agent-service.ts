@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { AgentAnswerInput, AgentBridge, AgentProject, AgentReply, AgentReplyCode, AgentStartInput } from '../src/application/agent-ipc.ts';
-import { AGENT_COMMANDS_MAX, AGENT_ROUNDS_MAX, AGENT_TEXT, decisionSchema, validCommand } from '../src/domain/agent-loop.ts';
+import { AGENT_COMMANDS_MAX, AGENT_ROUNDS_MAX, AGENT_TEXT, decisionSchema, validCommand, validModels } from '../src/domain/agent-loop.ts';
 import type { AgentRun } from '../src/domain/agent-loop.ts';
 import { directorRules } from './agent-prompts.ts';
 import { AgentLoop } from './agent-loop.ts';
@@ -13,7 +13,7 @@ export interface AgentServiceOptions {
   enabled: boolean;
   selectFolder: () => Promise<string | undefined>;
   claude: Pick<ClaudeCode, 'direct' | 'execute'>;
-  codex: { decide(input: string, schema: object, signal: AbortSignal): Promise<{ output: string }> };
+  codex: { decide(input: string, schema: object, model: string, signal: AbortSignal): Promise<{ output: string }> };
   save: (run: AgentRun) => Promise<void>;
   gitState?: (project: string, signal?: AbortSignal) => Promise<GitState>;
 }
@@ -64,13 +64,13 @@ export class AgentService implements AgentBridge {
   }
   startAgent(input: AgentStartInput): Promise<AgentReply<AgentRun>> {
     return this.exclusive(async () => {
-      if (!fields(input, ['projectId', 'director', 'goal', 'criteria', 'maxRounds', 'commands', 'acceptWarnings'])
-        || (input.director !== 'codex' && input.director !== 'claude') || !text(input.goal, AGENT_TEXT.goal) || !text(input.criteria, AGENT_TEXT.criteria)
+      if (!fields(input, ['projectId', 'director', 'models', 'goal', 'criteria', 'maxRounds', 'commands', 'acceptWarnings'])
+        || (input.director !== 'codex' && input.director !== 'claude') || !validModels(input.director, input.models) || !text(input.goal, AGENT_TEXT.goal) || !text(input.criteria, AGENT_TEXT.criteria)
         || !Number.isInteger(input.maxRounds) || input.maxRounds < 1 || input.maxRounds > AGENT_ROUNDS_MAX
         || !commandList(input.commands) || typeof input.acceptWarnings !== 'boolean'
         || !this.#project || input.projectId !== this.#project.id) return refuse('invalid');
-      const { directory } = this.#project; const { director } = input;
-      const request = { director, goal: input.goal, criteria: input.criteria, maxRounds: input.maxRounds, commands: [...input.commands] };
+      const { directory } = this.#project; const { director } = input; const models = { director: input.models.director, executor: input.models.executor };
+      const request = { director, models, goal: input.goal, criteria: input.criteria, maxRounds: input.maxRounds, commands: [...input.commands] };
       const accepted = input.acceptWarnings;
       // Re-read at start: the folder may have changed since it was selected.
       const project = await this.describe(this.#project);
@@ -78,9 +78,9 @@ export class AgentService implements AgentBridge {
       if (this.#closed) return refuse('disabled');
       const { claude, codex, save } = this.#options;
       this.#loop = new AgentLoop({ ...request, projectName: project.name }, {
-        direct: async (prompt, signal) => director === 'claude' ? claude.direct(prompt, signal)
-          : (await codex.decide(`${directorRules}\n\n${prompt}`, decisionSchema, signal)).output,
-        execute: (prompt, session, commands, signal) => claude.execute(directory, prompt, session, commands, signal),
+        direct: async (prompt, signal) => director === 'claude' ? claude.direct(prompt, models.director, signal)
+          : (await codex.decide(`${directorRules}\n\n${prompt}`, decisionSchema, models.director, signal)).output,
+        execute: (prompt, commands, signal) => claude.execute(directory, prompt, models.executor, commands, signal),
         evidence: async (signal) => (await this.#gitState(directory, signal)).status || '(변경 없음 또는 확인 불가)',
         save,
       });

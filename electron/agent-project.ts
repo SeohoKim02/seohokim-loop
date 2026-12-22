@@ -26,7 +26,7 @@ export async function readGitState(project: string, signal?: AbortSignal): Promi
   const status = await git('status', '--porcelain', '--untracked-files=all', '--', '.');
   if (status.code !== 0) return { changedFiles: 0, warnings: ['git_unavailable'], status: '' };
   const lines = status.stdout.split('\n').filter(Boolean);
-  return { changedFiles: lines.length, warnings: lines.length ? ['dirty'] : [], status: lines.slice(0, 200).join('\n').slice(0, 10_000) };
+  return { changedFiles: lines.length, warnings: lines.length ? ['dirty'] : [], status: lines.slice(0, 60).join('\n').slice(0, 3_000) };
 }
 /** Accepts only an existing folder that is not a drive root or the whole home directory. */
 export async function resolveProject(selected: string): Promise<string | undefined> {

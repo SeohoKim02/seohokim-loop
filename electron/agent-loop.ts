@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AGENT_TEXT, needsApproval, normalizeText, parseDecision } from '../src/domain/agent-loop.ts';
-import type { AgentDecision, AgentEndStatus, AgentFailure, AgentRound, AgentRun, AskSource, DirectorKind } from '../src/domain/agent-loop.ts';
+import type { AgentDecision, AgentEndStatus, AgentFailure, AgentModels, AgentRound, AgentRun, AskSource, DirectorKind } from '../src/domain/agent-loop.ts';
 import { ProviderError } from '../src/providers/provider-error.ts';
 import { directorPrompt, executorPrompt } from './agent-prompts.ts';
 
@@ -8,19 +8,21 @@ export interface ExecutionResult { report: string; denials: string[] }
 export interface AgentPorts {
   /** Returns the raw structured answer; this engine alone validates it. */
   direct(prompt: string, signal: AbortSignal): Promise<unknown>;
-  execute(prompt: string, session: { id: string; resume: boolean }, commands: readonly string[], signal: AbortSignal): Promise<ExecutionResult>;
+  /** Every call is a new session: nothing from an earlier round remains except what the prompt carries. */
+  execute(prompt: string, commands: readonly string[], signal: AbortSignal): Promise<ExecutionResult>;
   /** Independent observation of changed files, collected by the app rather than claimed by the executor. */
   evidence(signal: AbortSignal): Promise<string>;
   save(run: AgentRun): Promise<void>;
 }
 export interface AgentLoopInput {
-  director: DirectorKind; projectName: string; goal: string; criteria: string; maxRounds: number; commands: string[];
+  director: DirectorKind; models: AgentModels; projectName: string; goal: string; criteria: string; maxRounds: number; commands: string[];
 }
 
 export function agentFailure(cause: unknown, side: 'director' | 'executor'): AgentFailure {
   switch (cause instanceof ProviderError ? cause.code : undefined) {
     case 'TIMEOUT': return 'timeout';
     case 'CLI_USAGE_LIMIT': return 'usage_limit';
+    case 'CLI_MODEL_UNAVAILABLE': return 'model_unavailable';
     case 'CLI_OUTPUT_INVALID': return 'invalid_json';
     case 'CLI_LOGIN_REQUIRED': case 'CLI_AUTH_FAILED': case 'CLI_API_AUTH': return 'login_required';
     case 'CLI_NOT_INSTALLED': case 'CLI_UNTRUSTED': return 'not_installed';
@@ -37,11 +39,10 @@ export class AgentLoop {
   readonly #run: AgentRun;
   readonly #ports: AgentPorts;
   readonly #controller = new AbortController();
-  readonly #session = randomUUID();
   #work: Promise<void>;
   constructor(input: AgentLoopInput, ports: AgentPorts) {
     this.#ports = ports;
-    this.#run = { id: randomUUID(), goal: input.goal, criteria: input.criteria, director: input.director, projectName: input.projectName,
+    this.#run = { id: randomUUID(), goal: input.goal, criteria: input.criteria, director: input.director, models: { ...input.models }, projectName: input.projectName,
       maxRounds: input.maxRounds, allowedCommands: [...input.commands], rounds: [], questions: [],
       status: 'running', phase: 'directing', createdAt: now() };
     this.#work = this.loop();
@@ -113,10 +114,10 @@ export class AgentLoop {
           `삭제·배포·push·결제·외부 전송으로 보이는 지시라서 실행하지 않았습니다.\n${decision.nextInstruction}`.slice(0, AGENT_TEXT.instruction).toWellFormed());
 
         const round: AgentRound = { index: run.rounds.length + 1, instruction: decision.nextInstruction, startedAt: now(), denials: [] };
-        const resume = run.rounds.length > 0;
+        const prompt = executorPrompt(run, round.instruction);
         run.rounds.push(round);
         side = 'executor'; run.phase = 'executing';
-        const result = await this.#ports.execute(executorPrompt(round.instruction, run.allowedCommands), { id: this.#session, resume }, run.allowedCommands, signal);
+        const result = await this.#ports.execute(prompt, run.allowedCommands, signal);
         signal.throwIfAborted();
         round.report = result.report.length > AGENT_TEXT.report
           ? `${result.report.slice(0, AGENT_TEXT.report - 40).toWellFormed()}\n[보고가 길어 이후 내용을 생략했습니다]` : result.report.toWellFormed();

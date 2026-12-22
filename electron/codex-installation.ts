@@ -6,13 +6,21 @@ import type { CliCommand } from './codex-process.ts';
 
 export const CODEX_VERSION = '0.179.0';
 
+// Verifying a CLI of several hundred megabytes can take longer than ten seconds. A verified
+// file is not hashed again while its identity, size and modification time stay the same.
+const verified = new Set<string>();
 export async function signedBy(file: string, signer: 'OpenAI OpCo, LLC' | 'Anthropic, PBC', environment: NodeJS.ProcessEnv): Promise<boolean> {
+  const { dev, ino, size, mtimeMs } = await stat(file);
+  const key = JSON.stringify([file, signer, dev, ino, size, mtimeMs]);
+  if (verified.has(key)) return true;
   const literal = file.replaceAll("'", "''");
   const script = `$s=Get-AuthenticodeSignature -LiteralPath '${literal}'; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match '^CN="?${signer}"?,') { [Console]::Write('TRUSTED') } else { exit 1 }`;
   const result = await runCliProcess({ file: path.join(environment.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), prefix: [] },
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-    { cwd: path.dirname(file), env: codexEnvironment(environment), timeoutMs: 10_000, stdoutLimit: 1024, stderrLimit: 4096 });
-  return result.code === 0 && result.stdout === 'TRUSTED';
+    { cwd: path.dirname(file), env: codexEnvironment(environment), timeoutMs: 90_000, stdoutLimit: 1024, stderrLimit: 4096 });
+  const trusted = result.code === 0 && result.stdout === 'TRUSTED';
+  if (trusted) verified.add(key);
+  return trusted;
 }
 
 // Deliberately narrow v0.1: official per-user npm package, native Windows x64 binary.

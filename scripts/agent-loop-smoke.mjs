@@ -46,7 +46,9 @@ try {
   await page.getByRole('button', { name: '에이전트 반복', exact: true }).click();
   const start = page.getByRole('button', { name: '반복 시작', exact: true });
   await page.locator('#agent-goal').fill('README에 사용법 추가'); await page.locator('#agent-criteria').fill('사용법이 있고 테스트가 통과한다');
-  await page.locator('#agent-director').selectOption('claude'); assert.equal(await page.locator('#agent-rounds').inputValue(), '5');
+  assert.equal(await page.locator('#agent-director-model').inputValue(), '');
+  await page.locator('#agent-director').selectOption('claude'); assert.equal(await page.locator('#agent-director-model').inputValue(), 'sonnet');
+  await page.locator('#agent-director-model').selectOption('haiku'); await page.locator('#agent-executor-model').selectOption('opus'); assert.equal(await page.locator('#agent-rounds').inputValue(), '5');
   assert.equal(await page.locator('#agent-rounds option').count(), 10); assert.equal(await start.isDisabled(), true);
   await page.getByRole('button', { name: '폴더 선택' }).click();
   await page.getByTestId('agent-warning').getByText('커밋하지 않은 변경이 1개', { exact: false }).waitFor();
@@ -60,6 +62,7 @@ try {
   await page.locator('#agent-extra').fill('npm test'); await page.getByRole('button', { name: '답변하고 계속' }).click();
   await page.locator('[data-testid="agent-run"][data-status="completed"]').waitFor();
   assert.equal(await page.getByTestId('agent-round').count(), 2);
+  await page.getByTestId('agent-run').getByText('haiku · 실행 AI Claude Code, opus', { exact: false }).waitFor();
   assert.equal(await page.locator('[data-round="1"] [data-testid="agent-report"]').textContent(), 'README를 수정했습니다. <b>태그</b>');
   // safeStorage encryption is Windows-only; other platforms must refuse to write plaintext.
   await page.locator(`[data-testid="agent-history"][data-phase="${process.platform === 'win32' ? 'saved' : 'failed'}"]`).waitFor();

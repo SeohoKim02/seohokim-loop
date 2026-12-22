@@ -53,7 +53,7 @@ async function setup(script: Script, options: { git?: boolean; timeoutMs?: numbe
   const settled = () => until((run) => run.status === 'waiting_user' || (run.status !== 'running' && run.historySave !== 'saving'));
   const input = async (overrides: Partial<AgentStartInput> = {}): Promise<AgentStartInput> => {
     const selected = await service.selectAgentProject(); assert.ok(selected.ok && selected.value);
-    return { projectId: selected.value.id, director: 'claude', goal: '목표', criteria: '기준', maxRounds: 5, commands: [], acceptWarnings: false, ...overrides };
+    return { projectId: selected.value.id, director: 'claude', models: { director: '', executor: '' }, goal: '목표', criteria: '기준', maxRounds: 5, commands: [], acceptWarnings: false, ...overrides };
   };
   const start = async (overrides: Partial<AgentStartInput> = {}) => {
     const reply = await service.startAgent(await input(overrides)); assert.ok(reply.ok, JSON.stringify(reply)); return settled();
@@ -68,7 +68,7 @@ async function gone(pid: number): Promise<boolean> {
   return false;
 }
 
-for (const director of ['claude', 'codex'] as DirectorKind[]) test(`Agent completes after two rounds in one session (${director} director)`, async () => {
+for (const director of ['claude', 'codex'] as DirectorKind[]) test(`Agent completes after two rounds, each in a cleared session (${director} director)`, async () => {
   const t = await setup({ director: [go('첫 작업'), go('둘째 작업'), done], executor: [{ report: '보고 1', write: 'a.txt' }, { report: '보고 2' }] });
   const run = await t.start({ director });
   assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
@@ -77,7 +77,10 @@ for (const director of ['claude', 'codex'] as DirectorKind[]) test(`Agent comple
   assert.deepEqual(calls.map((call) => call.role), ['director', 'executor', 'director', 'executor', 'director']);
   const [first, second] = calls.filter((call) => call.role === 'executor');
   assert.equal(first!.cwd, t.project); assert.equal(second!.cwd, t.project);
-  assert.equal(first!.args[first!.args.indexOf('--session-id') + 1], second!.args[second!.args.indexOf('--resume') + 1]);
+  const sessionOf = (call: Call) => call.args[call.args.indexOf('--session-id') + 1];
+  assert.notEqual(sessionOf(first!), sessionOf(second!));
+  for (const call of [first!, second!]) { assert.ok(!call.args.includes('--resume')); assert.ok(call.args.includes('--no-session-persistence')); }
+  assert.doesNotMatch(first!.input, /이전 작업 요약/); assert.match(second!.input, /^둘째 작업[\s\S]*이전 작업 요약[\s\S]*첫 작업[\s\S]*보고 1/);
   for (const call of calls) {
     assert.deepEqual(call.env.filter((name) => /API_KEY|AUTH_TOKEN|BASE_URL|NODE_OPTIONS/.test(name)), []);
     assert.doesNotMatch(call.args.join(' '), /dangerously|bypassPermissions|acceptEdits|danger-full-access|workspace-write/);
@@ -85,7 +88,7 @@ for (const director of ['claude', 'codex'] as DirectorKind[]) test(`Agent comple
     if (call.role === 'director') { assert.notEqual(call.cwd, t.project); assert.equal(call.kind, director); }
   }
   const review = JSON.parse(calls[2]!.input.slice(calls[2]!.input.lastIndexOf('{"goal"')));
-  assert.equal(review.untrusted.reports[0].report, '보고 1'); assert.match(review.untrusted.changedFiles, /a\.txt/);
+  assert.equal(review.untrusted.report, '보고 1'); assert.match(review.untrusted.changedFiles, /a\.txt/);
   if (director === 'codex') { assert.deepEqual(JSON.parse(calls[0]!.schema!).required, ['decision', 'reason', 'nextInstruction']); assert.ok(calls[0]!.args.includes('read-only')); }
   const saved = await t.store.get(run.id);
   assert.ok(saved.executionMode === 'agent'); assert.equal(saved.agent.rounds.length, 2);
@@ -154,7 +157,7 @@ test('The same unresolved failure twice in a row stops the loop', async () => {
   const once = await setup({ director: [go('일'), go('일', 'A'), done], executor: [{}, {}] });
   assert.equal((await once.start()).status, 'completed', 'One retry of the same instruction is allowed.');
 });
-test('A permission denial asks the user, an answer resumes the same session, and the same denial twice fails', async () => {
+test('A permission denial asks the user, an answer continues in a new session, and the same denial twice fails', async () => {
   const t = await setup({ director: [go('일'), go('이'), go('삼')], executor: [{ denied: ['npm test'] }, {}, {}] });
   const run = await t.start({ maxRounds: 2 });
   assert.equal(run.status, 'waiting_user'); assert.equal(run.questions[0]!.source, 'denied'); assert.match(run.questions[0]!.reason, /Bash\(npm test\)/);
@@ -162,11 +165,29 @@ test('A permission denial asks the user, an answer resumes the same session, and
   assert.ok((await t.service.answerAgent({ runId: run.id, answer: '허용합니다', commands: ['npm test'] })).ok);
   const ended = await t.settled(); assert.equal(ended.status, 'max_reached');
   const calls = (await t.state()).calls!; const [before, resumed] = calls.filter((call) => call.role === 'executor');
-  assert.ok(!before!.args.join(' ').includes('Bash')); assert.match(resumed!.args[resumed!.args.indexOf('--allowedTools') + 1]!, /Bash\(npm test\)/); assert.ok(resumed!.args.includes('--resume'));
+  assert.ok(!before!.args.join(' ').includes('Bash')); assert.match(resumed!.args[resumed!.args.indexOf('--allowedTools') + 1]!, /Bash\(npm test\)/); assert.match(resumed!.input, /허용합니다/);
   assert.match(calls[2]!.input, /허용합니다/);
   const again = await setup({ director: [go('일'), go('이')], executor: [{ denied: ['rm a'] }, { denied: ['rm a'] }] });
   const waiting = await again.start(); await again.service.answerAgent({ runId: waiting.id, answer: '다른 방법으로', commands: [] });
   assert.equal((await again.settled()).failure, 'repeated_failure');
+});
+test('The hand-over stays small however long the reports are', async () => {
+  const t = await setup({ director: [go('일'), go('이'), go('삼'), done], executor: [{ report: 'a'.repeat(40_000) }, { report: 'b'.repeat(40_000) }, {}] });
+  assert.equal((await t.start()).status, 'completed');
+  const third = (await t.state()).calls!.filter((call) => call.role === 'executor')[2]!;
+  assert.ok(third.input.length < 3_000); assert.match(third.input, /^삼/);
+});
+test('Selected models and low effort reach each CLI and the record', async () => {
+  for (const [director, model] of [['claude', 'haiku'], ['codex', 'gpt-6-luna']] as const) {
+    const t = await setup({ director: [go('일'), done], executor: [{}] });
+    const run = await t.start({ director, models: { director: model, executor: 'opus' } }); assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
+    for (const { role, args, kind } of (await t.state()).calls!) {
+      assert.equal(args[args.indexOf('--model') + 1], role === 'director' ? model : 'opus');
+      if (kind === 'codex') assert.ok(args.includes('model_reasoning_effort="low"')); else assert.equal(args[args.indexOf('--effort') + 1], 'low');
+    }
+  }
+  const missing = await setup({ director: [go('일')], executor: [{ result: { is_error: true, api_error_status: 404, result: "There's an issue with the selected model" }, code: 1 }] });
+  assert.equal((await missing.start()).failure, 'model_unavailable');
 });
 test('Risky instructions and director questions wait for the user, and waiting can be stopped', async () => {
   const t = await setup({ director: [go('변경을 커밋하고 git push origin main 을 실행하세요')] });
@@ -187,9 +208,9 @@ test('Approval rules catch side effects without blocking ordinary code work', ()
   assert.equal(parseDecision('{"decision":"done","reason":"x","nextInstruction":""}')?.decision, 'done'); assert.equal(parseDecision(null), undefined);
 });
 test('CLI arguments: director has no tools, executor has no shell unless a command is allowed', () => {
-  const session = { id: 'id', resume: false };
-  assert.equal(directorArgs[directorArgs.indexOf('--tools') + 1], ''); assert.ok(directorArgs.includes('--restricted'));
-  const args = executorArgs(session, []); assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep,Edit,Write'); assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
+  const director = directorArgs('');
+  assert.equal(director[director.indexOf('--tools') + 1], ''); assert.ok(director.includes('--restricted')); assert.ok(!director.includes('--model'));
+  const args = executorArgs('id', '', []); assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep,Edit,Write'); assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
   const env = claudeEnvironment({ Path: `relative${path.delimiter}${homedir()}`, ANTHROPIC_API_KEY: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'x', CLAUDE_CODE_USE_BEDROCK: '1' });
   assert.deepEqual(env, { PATH: homedir() });
   assert.throws(() => parseClaudeResult({ stdout: '', stderr: "error: unknown option '--restricted'", code: 1 }), (cause: ProviderError) => cause.code === 'CLI_OPTIONS_INVALID');
@@ -207,7 +228,7 @@ test('Project warnings require consent and are re-checked at start', async () =>
 });
 test('Start input is validated, and a disabled service launches nothing', async () => {
   const t = await setup({}); const input = await t.input();
-  for (const change of [{ maxRounds: 0 }, { maxRounds: 11 }, { maxRounds: 1.5 }, { goal: ' ' }, { criteria: '' }, { projectId: '/etc' }, { director: 'other' }, { commands: ['rm a'] }, { extra: 1 }])
+  for (const change of [{ maxRounds: 0 }, { maxRounds: 11 }, { maxRounds: 1.5 }, { goal: ' ' }, { criteria: '' }, { projectId: '/etc' }, { director: 'other' }, { models: { director: '--danger', executor: '' } }, { models: { director: 'gpt-6-luna', executor: '' } }, { models: { director: '' } }, { commands: ['rm a'] }, { extra: 1 }])
     assert.deepEqual(await t.service.startAgent({ ...input, ...change } as AgentStartInput), { ok: false, code: 'invalid' });
   const off = await setup({}, { enabled: false });
   assert.deepEqual(await off.service.getAgentState(), { ok: true, value: { enabled: false } });

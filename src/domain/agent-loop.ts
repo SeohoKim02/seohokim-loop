@@ -5,12 +5,25 @@ export const AGENT_COMMANDS_MAX = 10;
 
 export type DirectorKind = 'codex' | 'claude';
 export const directorNames: Record<DirectorKind, string> = { codex: 'Codex CLI (ChatGPT 로그인)', claude: 'Claude Code (Claude 로그인)' };
+/** An empty string means the CLI's own default. Codex names come from the catalog bundled with the supported CLI version. */
+export interface AgentModels { director: string; executor: string }
+export const claudeModels = ['haiku', 'sonnet', 'opus', 'fable'] as const;
+export const codexModels = ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna',
+  'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5'] as const;
+export const directorModels: Record<DirectorKind, readonly string[]> = { codex: codexModels, claude: claudeModels };
+export const defaultModels: Record<DirectorKind, string> = { codex: '', claude: 'sonnet' };
+export function validModels(director: DirectorKind, value: unknown): value is AgentModels {
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 2) return false;
+  const models = value as AgentModels;
+  return (models.director === '' || directorModels[director].includes(models.director))
+    && (models.executor === '' || (claudeModels as readonly string[]).includes(models.executor));
+}
 export type AgentVerdict = 'continue' | 'done' | 'ask_user';
 export interface AgentDecision { decision: AgentVerdict; reason: string; nextInstruction: string }
 export type AgentStatus = 'running' | 'waiting_user' | 'completed' | 'max_reached' | 'cancelled' | 'failed';
 export type AgentEndStatus = Exclude<AgentStatus, 'running' | 'waiting_user'>;
 export type AgentFailure = 'director_error' | 'executor_error' | 'timeout' | 'usage_limit' | 'invalid_json' | 'repeated_failure'
-  | 'login_required' | 'not_installed' | 'unsupported' | 'termination_failed';
+  | 'model_unavailable' | 'login_required' | 'not_installed' | 'unsupported' | 'termination_failed';
 export type AskSource = 'director' | 'denied' | 'risky';
 
 export interface AgentRound {
@@ -20,7 +33,7 @@ export interface AgentRound {
 /** `afterRound` 0 means the director asked before the first execution. */
 export interface AgentQuestion { afterRound: number; source: AskSource; reason: string; answer?: string }
 export interface AgentRecord {
-  director: DirectorKind; projectName: string; criteria: string; maxRounds: number; allowedCommands: string[];
+  director: DirectorKind; models: AgentModels; projectName: string; criteria: string; maxRounds: number; allowedCommands: string[];
   rounds: AgentRound[]; questions: AgentQuestion[]; failure?: AgentFailure;
 }
 export interface AgentRun extends AgentRecord {
@@ -39,6 +52,7 @@ export const failureMessages: Record<AgentFailure, string> = {
   usage_limit: '구독 사용량 한도에 도달했습니다. API 과금으로 전환하지 않습니다.',
   invalid_json: 'AI 응답을 약속된 JSON 형식으로 해석하지 못했습니다.',
   repeated_failure: '같은 실패가 2회 연속 발생해 중단했습니다.',
+  model_unavailable: '현재 계정 또는 CLI에서 선택한 모델을 사용할 수 없습니다. 다른 모델을 선택해주세요.',
   login_required: '구독 계정 로그인을 확인하지 못했습니다. 공식 CLI에서 로그인한 뒤 다시 시작해주세요.',
   not_installed: '지원하는 공식 CLI 설치를 찾거나 서명을 확인하지 못했습니다.',
   unsupported: '설치된 CLI 버전이 필요한 옵션을 지원하지 않습니다.',
