@@ -44,7 +44,8 @@ export const runCliProcess: CliRunner = (command, args, options) => new Promise(
     killTimer = setTimeout(() => fail('CLI_TERMINATION_FAILED'), 5_000);
   };
   const cancel = () => stop('CANCELLED');
-  const timer = setTimeout(() => stop('TIMEOUT'), options.timeoutMs);
+  // `Infinity`: the caller sets no time limit. The run still ends on cancellation or an output limit.
+  const timer = Number.isFinite(options.timeoutMs) ? setTimeout(() => stop('TIMEOUT'), options.timeoutMs) : undefined;
   options.signal?.addEventListener('abort', cancel, { once: true });
   if (options.signal?.aborted) cancel();
   child.stdout.on('data', (chunk: Buffer) => {

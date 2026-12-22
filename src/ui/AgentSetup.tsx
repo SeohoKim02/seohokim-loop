@@ -66,7 +66,7 @@ export function AgentSetup({ value, disabled, accounts, onChange }: { value: Age
           {t('회 반복하면 멈춤 (그 전에 완성되면 끝)')}</label>
       </fieldset>
       <label>{t('한 번 작업의 제한 시간')}<select data-testid="agent-minutes" value={settings.minutes} disabled={disabled} onChange={(event) => set({ minutes: Number(event.target.value) })}>
-        {executorMinutes.map((minutes) => <option key={minutes} value={minutes}>{t('{0}분', minutes)}</option>)}</select></label>
+        {executorMinutes.map((minutes) => <option key={minutes} value={minutes}>{minutes ? t('{0}분', minutes) : t('제한 없음')}</option>)}</select></label>
     </div>
   </div>;
 }

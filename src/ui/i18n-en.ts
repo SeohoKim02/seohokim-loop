@@ -249,6 +249,8 @@ export const en: Record<string, string> = {
   '어느 폴더에서 작업할까요?': 'Which folder is the work in?', '작업하는 곳은 이 폴더 안에서만 실행합니다.': 'Workers act only inside this folder.',
   '{0}에게 맡길 일을 적으세요': 'Tell {0} what you want', '먼저 마쳐야 할 설정': 'Finish the setup first', '맡길 일': 'What you want done', '이렇게 되면 완성': 'It is done when',
   '구독 사용량을 씁니다. 맡긴 일, 보고, 바뀐 파일 이름이 지시하는 곳에 전송됩니다.': 'This uses your subscriptions. Your request, the reports and the names of changed files are sent to the director.',
+  '확인이 필요합니다.': 'Your answer is needed.', '답변하면 이어서 진행합니다.': 'The run continues once you answer.',
+  '제한 없음': 'no limit', '한 번 작업 시간 제한 없음': 'no time limit per task',
   '시작': 'Start', '사용량 한도에 도달했습니다.': 'A usage limit was reached.', '{0}에 자동으로 다시 시도합니다.': 'The next automatic attempt is at {0}.',
   '앱과 PC를 켜 두면 초기화된 뒤 이어서 작업합니다. 아래에서 다른 계정이나 모델로 바꾸면 바로 이어갑니다.':
     'Keep the app and the PC on and the work continues after the reset. Switch to another account or model below to continue at once.',

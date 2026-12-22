@@ -60,17 +60,23 @@ export async function captureDesktop(desktop, page, options) {
     const window = BrowserWindow.getAllWindows()[0];
     if (window.isVisible()) throw new Error('Background smoke window became visible.');
     const contents = window.webContents;
-    const image = await new Promise((resolve, reject) => {
+    const frame = () => new Promise((resolve, reject) => {
       const painted = (_event, _rect, image) => { clearTimeout(timer); resolve(image); };
       const timer = setTimeout(() => { contents.removeListener('paint', painted); reject(new Error('Hidden render timed out.')); }, 5000);
       contents.once('paint', painted);
       contents.invalidate();
     });
+    // A frame painted while the page is being replaced can be empty. Such a frame is asked for again.
+    let image; let dark = 0;
+    for (let attempt = 0; attempt < 5 && dark < 300; attempt++) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, 300));
+      image = await frame(); dark = 0;
+      if (image.isEmpty()) continue;
+      const pixels = image.toBitmap();
+      for (let i = 0; i < pixels.length; i += 4) if (pixels[i] < 120 && pixels[i + 1] < 120 && pixels[i + 2] < 120) dark++;
+    }
     if (image.isEmpty()) throw new Error('Hidden capture returned no pixels.');
-    const pixels = image.toBitmap();
-    let dark = 0;
-    for (let i = 0; i < pixels.length; i += 4) if (pixels[i] < 120 && pixels[i + 1] < 120 && pixels[i + 2] < 120) dark++;
-    if (dark < 300) throw new Error('Hidden capture contains no readable content.');
+    if (dark < 300) { const { width, height } = image.getSize(); throw new Error(`Hidden capture contains no readable content (${width}x${height}, ${dark} dark pixels).`); }
     if (window.isVisible()) throw new Error('Capture activated the window.');
     return image.toPNG().toString('base64');
   });

@@ -50,7 +50,7 @@ export function AgentProgress({ goal, status, record, phase, children }: { goal:
       <p>{t('프로젝트')}: {record.projectName}</p>
       <p>{t('지시하는 곳')}: {directorNames[record.director]}, {choice(settings.directorModel, settings.directorEffort)}</p>
       {settings.workers.map((worker, index) => <p key={index}>{settings.workers.length > 1 ? t('작업하는 곳 {0}', index + 1) : t('작업하는 곳')}: {workerNames[worker.kind]}, {choice(worker.model, worker.effort)} · {t(permissionLabels[worker.kind][worker.permission] ?? '')}</p>)}
-      <p>{t('끝내는 조건')}: {record.maxRounds ? t('{0}회 반복하면 멈춤', record.maxRounds) : t('완성되면 끝')} · {t('한 번 작업 {0}분', settings.minutes)}</p>
+      <p>{t('끝내는 조건')}: {record.maxRounds ? t('{0}회 반복하면 멈춤', record.maxRounds) : t('완성되면 끝')} · {settings.minutes ? t('한 번 작업 {0}분', settings.minutes) : t('한 번 작업 시간 제한 없음')}</p>
       {record.allowedCommands.length > 0 && <p>{t('허용 명령')}: {record.allowedCommands.join(', ')}</p>}
     </details>
     <Questions items={questions(0)} />

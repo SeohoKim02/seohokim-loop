@@ -16,7 +16,8 @@ import { resetTime, UsageLimitError } from '../electron/usage-limit.ts';
 import type { AgentTiming } from '../electron/agent-loop.ts';
 import { LoopHistoryStore } from '../electron/history-store.ts';
 import { agentHistory, validateHistory } from '../src/domain/loop-history.ts';
-import { decisionSchema, needsApproval, parseDecision, validCommand } from '../src/domain/agent-loop.ts';
+import { decisionSchema, needsApproval, parseDecision, parseSettings, taskTimeoutMs, validCommand } from '../src/domain/agent-loop.ts';
+import { runCliProcess } from '../electron/codex-process.ts';
 import type { AgentRun, DirectorKind, AgentSettings, Worker } from '../src/domain/agent-loop.ts';
 import { readPreferences } from '../src/ui/agent-preferences.ts';
 import type { AgentStartInput } from '../src/application/agent-ipc.ts';
@@ -439,4 +440,32 @@ test('Closing during an account check or right after choosing a folder leaves no
   assert.deepEqual(await t.service.getAgentState(), { ok: true, value: { project: selected.value } });
   const check = t.service.getAgentAccounts(); assert.equal(t.service.pending, true);
   await t.service.close(); assert.equal(t.service.pending, false); await check;
+});
+
+test('A task can run without a time limit and still be stopped', async () => {
+  assert.equal(parseSettings('claude', { ...base, minutes: 0 })?.minutes, 0); assert.equal(parseSettings('claude', { ...base, minutes: 5 }), undefined);
+  assert.equal(taskTimeoutMs(0), Infinity); assert.equal(taskTimeoutMs(20), 1_200_000);
+  const node = { file: process.execPath, prefix: [] as string[] }; const options = { cwd: tmpdir(), env: process.env, timeoutMs: Infinity };
+  assert.equal((await runCliProcess(node, ['-e', 'setTimeout(() => console.log("done"), 150)'], options)).stdout.trim(), 'done');
+  const controller = new AbortController(); const hanging = runCliProcess(node, ['-e', 'setInterval(() => {}, 1000)'], { ...options, signal: controller.signal });
+  setTimeout(() => controller.abort(), 100);
+  await assert.rejects(hanging, (error: unknown) => error instanceof ProviderError && error.code === 'CANCELLED');
+  // The chosen limit reaches the worker's process: none for 0, the minutes otherwise.
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'agent-test-'))); roots.push(root);
+  const file = path.join(root, 'state.json'); await writeFile(file, JSON.stringify({ executor: [{ report: 'a' }, { report: 'b' }] }));
+  const limits: number[] = [];
+  const claude = new ClaudeCode({ discover: async () => ({ file: process.execPath, prefix: [fixture, 'claude', file] }),
+    run: (command, args, run) => { if (args.includes('--session-id')) limits.push(run.timeoutMs); return runCliProcess(command, args, run); } });
+  for (const minutes of [0, 40]) await claude.execute(root, 'task', 'none', { model: 'sonnet', effort: 'low', permission: 'edit', minutes }, [], new AbortController().signal);
+  assert.deepEqual(limits, [Infinity, 2_400_000]);
+  const t = await setup({ director: [go('일'), done], executor: [{ report: '했습니다.' }] });
+  const run = await t.start({ settings: { ...base, minutes: 0 } }); assert.equal(run.status, 'completed'); assert.equal(run.settings.minutes, 0);
+  assert.ok(validateHistory(agentHistory(run)), 'A record of a run without a time limit can be stored.');
+});
+
+test('An account check asked for again while it runs gives one answer instead of a refusal', async () => {
+  const t = await setup({});
+  const [first, second] = await Promise.all([t.service.getAgentAccounts(), t.service.getAgentAccounts()]);
+  assert.deepEqual(first, { ok: true, value: { codex: 'ready', claude: 'ready' } }); assert.deepEqual(second, first);
+  assert.deepEqual(await t.service.getAgentAccounts(), first, 'A later check runs again.');
 });

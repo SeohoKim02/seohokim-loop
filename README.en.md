@@ -49,7 +49,7 @@ Step 3 stays locked until steps 1 and 2 are complete. Once started, every round 
 | Worker permission | Claude Code: read only / edit files / edit files + allowed commands. Codex: read only / edit and run commands in the folder (no network). |
 | Several workers | Up to 3. The director picks a suitable worker for each step. They share one folder, so one works at a time. |
 | When to stop | **When it is done** (safety limit: 30 rounds) or **after N rounds** (earlier if done). |
-| Time limit per task | 10 to 60 minutes. |
+| Time limit per task | 10 to 60 minutes, or **no limit**. Without a limit the app waits until the task reports or you stop it. |
 | Changes while running | Under **Change settings while running** you can change the models, the director, the workers, permissions and the stop condition. They apply from the next step. |
 | Language | Korean / English, top right. The instructions and reasons written by the AIs follow it too. |
 

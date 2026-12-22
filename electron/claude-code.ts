@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { taskTimeoutMs } from '../src/domain/agent-loop.ts';
 import type { AgentUsage, ModelChoice, Permission } from '../src/domain/agent-loop.ts';
 import { ProviderError } from '../src/providers/provider-error.ts';
 import type { ExecutionResult } from './agent-loop.ts';
@@ -170,7 +171,7 @@ export class ClaudeCode {
     const command = await this.isolated((cwd) => this.inspect(cwd, signal));
     const session = randomUUID();
     const result = parseClaudeResult(await this.#run(command, executorArgs(session, choice, choice.permission, commands),
-      { cwd: project, env: this.#env, signal, input, timeoutMs: this.#executorTimeout ?? choice.minutes * 60_000, stdoutLimit: 4 * 1_048_576 }));
+      { cwd: project, env: this.#env, signal, input, timeoutMs: this.#executorTimeout ?? taskTimeoutMs(choice.minutes), stdoutLimit: 4 * 1_048_576 }));
     if (result.session_id !== session || typeof result.result !== 'string') throw new ProviderError('CLI_OUTPUT_INVALID');
     const denials = denialLabels(result.permission_denials);
     if (!result.result.trim() && !denials.length) throw new ProviderError('CLI_OUTPUT_INVALID');

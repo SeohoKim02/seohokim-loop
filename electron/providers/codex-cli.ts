@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { AIProvider, ProviderRequest, ProviderExecutionOptions, ProviderResponse } from '../../src/providers/ai-provider.ts';
 import type { LocalCliStatus } from '../../src/providers/local-cli.ts';
 import { ProviderError, toProviderFailure } from '../../src/providers/provider-error.ts';
+import { taskTimeoutMs } from '../../src/domain/agent-loop.ts';
 import type { AgentUsage, ModelChoice, Permission } from '../../src/domain/agent-loop.ts';
 import type { ExecutionResult } from '../agent-loop.ts';
 import { UsageLimitError } from '../usage-limit.ts';
@@ -226,7 +227,7 @@ export class CodexCliProvider implements AIProvider {
         args.splice(-1, 0, '--output-schema', file, '-c', `model_reasoning_effort="${decision.effort}"`, ...(decision.model ? ['--model', decision.model] : []));
       }
       const result = task
-        ? await this.#run(command, codexWorkArgs(task.permission, task), { cwd: task.project, env: this.#env, signal, input, timeoutMs: this.#workTimeoutMs ?? task.minutes * 60_000, stdoutLimit: 32 * 1_048_576 })
+        ? await this.#run(command, codexWorkArgs(task.permission, task), { cwd: task.project, env: this.#env, signal, input, timeoutMs: this.#workTimeoutMs ?? taskTimeoutMs(task.minutes), stdoutLimit: 32 * 1_048_576 })
         : await this.#run(command, args, { cwd, env: this.#env, signal, input, timeoutMs: this.#timeoutMs });
       throwIfCancelled(signal);
       if (result.code !== 0) throw cliError(`${result.stderr}\n${result.stdout}`);

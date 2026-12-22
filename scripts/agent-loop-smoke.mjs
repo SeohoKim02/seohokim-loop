@@ -40,7 +40,7 @@ const errors = []; let desktop;
 try {
   desktop = await open([]); const page = await desktop.firstWindow();
   page.on('pageerror', (error) => errors.push(error.message));
-  const shot = (name) => captureDesktop(desktop, page, { path: path.join(artifacts, `${name}.png`), fullPage: true });
+  const shot = async (name) => { await page.evaluate(() => scrollTo(0, 0)); await captureDesktop(desktop, page, { path: path.join(artifacts, `${name}.png`), fullPage: true }); };
   // The agent loop is the first screen. Nothing can be requested before the setup is complete.
   await page.getByTestId('agent-page').waitFor();
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0, 'Nothing is stored before the user chooses something.');
@@ -70,6 +70,7 @@ try {
   // When to stop: until done, or after a number of rounds.
   assert.equal(await page.getByTestId('agent-rounds').inputValue(), '5'); assert.equal(await page.getByTestId('agent-rounds').locator('option').count(), 30);
   await page.getByTestId('agent-until-done').check(); await page.getByTestId('agent-limited').check(); await page.getByTestId('agent-rounds').selectOption('4');
+  assert.deepEqual(await page.getByTestId('agent-minutes').locator('option').allTextContents(), ['10분', '20분', '40분', '60분', '제한 없음']);
 
   await page.getByRole('button', { name: '폴더 선택' }).click();
   await page.getByTestId('agent-warning').getByText('커밋하지 않은 변경이 1개', { exact: false }).waitFor();
@@ -84,6 +85,9 @@ try {
   await page.locator('[data-testid="agent-run"][data-status="waiting_user"]').waitFor();
   assert.equal(await page.getByTestId('agent-form').count(), 0, 'A run in progress replaces the form.');
   await page.locator('[data-testid="agent-question"][data-source="denied"]').getByText('Bash(npm test)', { exact: false }).waitFor();
+  // What needs an answer is at the top of the card, with the place to answer it.
+  await page.getByTestId('agent-answer').getByTestId('agent-pending').getByText('Bash(npm test)', { exact: false }).waitFor();
+  assert.ok((await page.getByTestId('agent-answer').boundingBox()).y < (await page.getByTestId('agent-config').boundingBox()).y);
   await shot('agent-waiting');
   await page.locator('#agent-reply').fill('실행해도 됩니다.'); await page.locator('#agent-extra').fill('rm -rf .');
   assert.equal(await page.getByRole('button', { name: '답변하고 계속' }).isDisabled(), true);
@@ -103,6 +107,8 @@ try {
   await shot('agent-completed');
 
   // A usage limit: the run waits, shows when it tries again, and continues at once after a change of model.
+  // This run has no time limit per task: it ends only by a report or by the stop button.
+  await page.getByTestId('agent-minutes').selectOption('0');
   await start.click();
   const limited = page.getByTestId('agent-limit'); await limited.getByText('에 자동으로 다시 시도합니다.', { exact: false }).waitFor();
   await page.locator('[data-testid="agent-run"][data-status="waiting_limit"]').waitFor(); await limited.getByRole('button', { name: '지금 다시 시도' }).waitFor();
@@ -115,6 +121,7 @@ try {
   await live.getByText('적용했습니다. 다음 단계부터 바뀐 설정으로 진행합니다.').waitFor();
   assert.match(await page.locator('[data-round="1"] summary').textContent(), /1회차 · Claude Code haiku · 작업 중/);
   await page.getByText('회 · 완성될 때까지').waitFor();
+  assert.match(await page.getByTestId('agent-config').textContent(), /끝내는 조건: 완성되면 끝 · 한 번 작업 시간 제한 없음/);
   await page.getByRole('button', { name: '작업 중지', exact: true }).click();
   await page.locator('[data-testid="agent-run"][data-status="cancelled"]').waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);

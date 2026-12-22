@@ -42,6 +42,7 @@ export class AgentService implements AgentBridge {
   #login?: { controller: AbortController; done: Promise<unknown> };
   readonly #closing = new AbortController();
   #exclusive?: Promise<unknown>;
+  #accountCheck?: Promise<AgentReply<Record<DirectorKind, AccountState>>>;
   constructor(options: AgentServiceOptions) { this.#options = options; this.#gitState = options.gitState ?? readGitState; }
   get pending(): boolean { return this.#busy || this.#updating || !!this.#login || !!this.#loop && (this.#loop.active || this.#loop.snapshot.historySave === 'saving'); }
 
@@ -56,10 +57,15 @@ export class AgentService implements AgentBridge {
     }
   }
   getAgentAccounts(): Promise<AgentReply<Record<DirectorKind, AccountState>>> {
-    return this.exclusive(async () => {
+    // A page that reloaded while a check was running (a language change) asks again: it gets that check's answer.
+    if (this.#accountCheck) return this.#accountCheck;
+    const check = this.exclusive(async () => {
       const [codex, claude] = await Promise.all([this.account('codex'), this.account('claude')]);
-      return { ok: true, value: { codex, claude } };
+      return { ok: true as const, value: { codex, claude } };
     });
+    this.#accountCheck = check;
+    void check.finally(() => { this.#accountCheck = undefined; });
+    return check;
   }
   loginAgent(kind: DirectorKind): Promise<AgentReply<AccountState>> {
     if (kind !== 'codex' && kind !== 'claude') return Promise.resolve(refuse('invalid'));

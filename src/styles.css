@@ -254,7 +254,14 @@ summary { cursor: pointer; width: fit-content; }
 .agent-todo { margin-bottom: 12px; padding: 10px 14px; border-radius: 8px; background: #eef2fd; color: #3658c6; font-size: 14px; font-weight: 600; }
 .agent-live { margin-top: 14px; }
 .agent-live .execution-actions { margin-top: 12px; }
-.agent-limit { padding: 12px 14px; border-radius: 8px; background: #fff5de; color: #7d5210; font-size: 14px; }
+.agent-limit, .agent-ask { padding: 12px 14px; border-radius: 8px; background: #fff5de; color: #7d5210; font-size: 14px; }
+.agent-ask { display: grid; gap: 10px; margin-bottom: 12px; }
+.agent-ask > p { margin: 0; }
+.agent-ask .step-output { background: #fff; color: #24304d; }
+.agent-ask .primary-button { justify-self: end; }
+.agent-ask textarea { min-height: 72px; margin-top: 6px; padding: 10px 12px; font-size: 15px; }
+.agent-ask textarea.agent-commands { min-height: 44px; font-family: Consolas, monospace; font-size: 14px; }
+.agent-ask .agent-field { margin: 0; }
 .agent-limit .secondary-button { margin-top: 10px; padding: 6px 12px; font-size: 13px; }
 .agent-stats { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 14px; font-size: 13px; color: #647086; }
 .agent-stats strong { font-size: 18px; color: #243047; }

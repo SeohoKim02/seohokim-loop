@@ -17,7 +17,10 @@ export const efforts = ['low', 'medium', 'high', 'xhigh'] as const;
 export const effortLabels: Record<Effort, string> = { low: '낮음 (토큰 절약)', medium: '보통', high: '높음', xhigh: '매우 높음' };
 export type Effort = typeof efforts[number];
 export interface ModelChoice { model: string; effort: Effort }
-export const executorMinutes = [10, 20, 40, 60] as const;
+/** Time limit of one task. 0: no limit, the task runs until it reports or the user stops it. */
+export const executorMinutes = [10, 20, 40, 60, 0] as const;
+/** For the CLI runner: `Infinity` sets no timer. */
+export const taskTimeoutMs = (minutes: number): number => minutes > 0 ? minutes * 60_000 : Infinity;
 /** read: look only. edit: change files. commands: also run the commands the user listed (Claude Code only). */
 export type Permission = 'read' | 'edit' | 'commands';
 /** Codex has no command list: it runs commands inside its own sandbox, so "edit" there includes sandboxed commands. */

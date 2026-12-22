@@ -25,7 +25,15 @@ export function App() {
   const [page, setPage] = useState<Page>(() => pages.includes(pageAfterReload as Page) ? pageAfterReload as Page : 'agent');
   const agent = useAgentLoop();
   const { accounts, checkAccounts } = agent;
-  useEffect(() => { if (page === 'agent' && !accounts) void checkAccounts(); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const accountsKnown = !!accounts;
+  useEffect(() => {
+    if (page !== 'agent' || accountsKnown) return;
+    // Main may still be busy for the page shown before a reload: ask again until it answers.
+    let timer: ReturnType<typeof setTimeout> | undefined; let left = false;
+    const check = async () => { if (await checkAccounts() || left) return; timer = setTimeout(() => void check(), 3_000); };
+    void check();
+    return () => { left = true; clearTimeout(timer); };
+  }, [page, accountsKnown]); // eslint-disable-line react-hooks/exhaustive-deps
   const connections = useConnections();
   const { providers } = connections;
   const { loop, error, isRunning, isCancelling, start, cancel, providerId, setProviderId, reviewerId, setReviewerId, executionMode, setExecutionMode } = useLoop(providers);

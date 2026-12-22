@@ -32,6 +32,7 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
   // A run in progress has its own copy of the plan; it is edited separately and applied on request.
   const [draft, setDraft] = useState<{ runId: string; plan: AgentPlan; applied?: boolean }>();
   const active = agentActive(run?.status);
+  const pending = run?.status === 'waiting_user' ? run.questions.findLast((item) => item.answer === undefined) : undefined;
   const commands = listsCommands(preferences) ? lines(commandText) : []; const extra = lines(extraCommands);
   // Consent covers exactly the warnings shown; a changed state asks again.
   const warningKey = project?.warnings.length ? `${project.id}:${project.changedFiles}:${project.warnings.join()}` : undefined;
@@ -103,6 +104,17 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
           <p className="agent-note">{t('앱과 PC를 켜 두면 초기화된 뒤 이어서 작업합니다. 아래에서 다른 계정이나 모델로 바꾸면 바로 이어갑니다.')}</p>
           <button className="secondary-button" type="button" disabled={busy} onClick={() => void resume()}>{t('지금 다시 시도')}</button>
         </div>}
+            {run.status === 'waiting_user' && <form className="agent-ask" onSubmit={(event) => void submitAnswer(event)} data-testid="agent-answer">
+              <p><strong>{t('확인이 필요합니다.')}</strong> {t('답변하면 이어서 진행합니다.')}</p>
+              {pending && <p className="step-output" data-testid="agent-pending">{pending.reason}</p>}
+          <div className="agent-field"><label htmlFor="agent-reply">{t('답변')}</label>
+            <textarea id="agent-reply" rows={3} maxLength={AGENT_TEXT.answer} value={reply} disabled={busy} onChange={(event) => setReply(event.target.value)} />
+            <p className="agent-note">{t('삭제·배포·push·결제·외부 전송은 답변으로 허락해도 앱이 실행하지 않습니다. 직접 처리한 뒤 결과를 적어주세요.')}</p></div>
+          {listsCommands({ director: run.director, settings: run.settings, maxRounds: run.maxRounds }) && <div className="agent-field"><label htmlFor="agent-extra">{t('추가로 허용할 명령 (선택, 한 줄에 하나)')}</label>
+            <textarea id="agent-extra" className="agent-commands" rows={2} value={extraCommands} disabled={busy} onChange={(event) => setExtraCommands(event.target.value)} />
+            {commandError(extra) && <p className="step-error" role="alert">{commandError(extra)}</p>}</div>}
+          <button className="primary-button" type="submit" disabled={busy || !reply.trim() || !!commandError(extra)}>{t('답변하고 계속')}</button>
+            </form>}
         <div className="execution-actions"><button className="stop-button" type="button" disabled={busy} onClick={() => void stop()}>{t('작업 중지')}</button></div>
         {livePlan && <details className="agent-settings" data-testid="agent-live-settings">
           <summary><strong>{t('실행 중 설정 바꾸기')}</strong><span>{t('모델, 지시·작업하는 곳, 권한, 끝내는 조건')}</span></summary>
@@ -113,15 +125,6 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
         {error && <p className="error-message" role="alert">{t(error)}</p>}
       </div>}
     </AgentProgress>}
-    {run?.status === 'waiting_user' && <form className="card request-card agent-form" onSubmit={(event) => void submitAnswer(event)} data-testid="agent-answer">
-      <div className="agent-field"><label htmlFor="agent-reply">{t('답변')}</label>
-        <textarea id="agent-reply" rows={3} maxLength={AGENT_TEXT.answer} value={reply} disabled={busy} onChange={(event) => setReply(event.target.value)} />
-        <p className="agent-note">{t('삭제·배포·push·결제·외부 전송은 답변으로 허락해도 앱이 실행하지 않습니다. 직접 처리한 뒤 결과를 적어주세요.')}</p></div>
-      {listsCommands({ director: run.director, settings: run.settings, maxRounds: run.maxRounds }) && <div className="agent-field"><label htmlFor="agent-extra">{t('추가로 허용할 명령 (선택, 한 줄에 하나)')}</label>
-        <textarea id="agent-extra" className="agent-commands" rows={2} value={extraCommands} disabled={busy} onChange={(event) => setExtraCommands(event.target.value)} />
-        {commandError(extra) && <p className="step-error" role="alert">{commandError(extra)}</p>}</div>}
-      <button className="primary-button" type="submit" disabled={busy || !reply.trim() || !!commandError(extra)}>{t('답변하고 계속')}</button>
-    </form>}
     {run?.historySave && <div className="history-save" data-testid="agent-history" data-phase={run.historySave}>
       <p className={run.historySave === 'failed' ? 'error-message' : 'history-save-notice'} role="status">
         {run.historySave === 'saving' ? t('기록을 보관하는 중…') : run.historySave === 'saved' ? t('기록에 보관되었습니다.') : t('기록을 저장하지 못했습니다. 암호화 지원과 보관 한도를 확인한 뒤 다시 시도할 수 있습니다.')}</p>
