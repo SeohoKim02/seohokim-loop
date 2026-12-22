@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { launchDesktop, captureDesktop, bridgeMethods } from './smoke-window.mjs';
+import { launchDesktop, captureDesktop, bridgeMethods, enabled } from './smoke-window.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const artifacts = path.join(root, 'artifacts');
@@ -136,7 +136,7 @@ try {
     await deadline(current.closed.promise, 'Client HTTP connection did not close after cancellation.');
     assert.ok(Date.now() - cancelStarted < 5000);
     assert.equal(requests.length, before + holdAt + 1); assert.equal(await page.getByTestId('final-result').count(), 0);
-    assert.equal(await page.getByRole('alert').count(), 0); assert.equal(await stop.count(), 0); assert.equal(await start.isEnabled(), true);
+    assert.equal(await page.getByRole('alert').count(), 0); assert.equal(await stop.count(), 0); await enabled(start);
     const cancelledIndex = holdAt - (kind === 'auto' ? 1 : 0);
     if (cancelledIndex >= 0) {
       const steps = page.getByTestId('step'); assert.equal(await steps.nth(cancelledIndex).getAttribute('data-status'), 'cancelled');
@@ -163,7 +163,7 @@ try {
     const before = requests.length; const current = prepare(kind, sequence);
     await start.click(); await page.locator('[data-testid="loop"][data-status="completed"]').waitFor();
     assert.equal(requests.length, before + sequence.length); assert.equal(await page.getByTestId('final-result').innerText(), current.outputs.at(-1));
-    assert.equal(await stop.count(), 0); assert.equal(await start.isEnabled(), true);
+    assert.equal(await stop.count(), 0); await enabled(start);
     const unknown = await page.evaluate(() => window.seohoKimLoop.cancelExecution(crypto.randomUUID()));
     assert.deepEqual(unknown, { ok: true, value: { cancelled: false } });
     assert.equal(await page.getByTestId('loop').getAttribute('data-status'), 'completed');

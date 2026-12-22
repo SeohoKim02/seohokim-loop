@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { launchDesktop, captureDesktop, bridgeMethods } from './smoke-window.mjs';
+import { launchDesktop, captureDesktop, bridgeMethods, enabled } from './smoke-window.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const artifacts = path.join(root, 'artifacts');
@@ -131,7 +131,7 @@ try {
     const start = page.getByRole('button', { name: 'Start Loop', exact: true }); const stop = page.getByRole('button', { name: '작업 중지', exact: true });
     for (const kind of kinds) {
       const before = requests.length; const current = prepare(kind);
-      await start.evaluate((button) => { button.click(); button.click(); });
+      await enabled(start); await start.evaluate((button) => { button.click(); button.click(); });
       if (kind === 'removed') {
         await page.locator('[data-testid="step"][data-retry-pending="true"]').waitFor();
         assert.equal((await page.evaluate(() => window.seohoKimLoop.removeConfiguration('anthropic'))).ok, true);
@@ -176,7 +176,7 @@ try {
       if (kind === 'forward') assert.equal(await page.getByTestId('step').nth(1).getAttribute('data-provider-id'), ids[0]);
       if (kind === 'final') assert.match(await page.locator('.demo-tag').innerText(), /Claude/);
       if (['removed', 'no-candidate'].includes(kind)) assert.match(await page.getByRole('alert').innerText(), /다른 사용 가능한 AI가 없어/);
-      assert.equal(await start.isEnabled(), true); await noSecrets(page);
+      await enabled(start); await noSecrets(page);
       if (background) assert.equal(await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), false);
       checks.push({ scenario: kind, status: expected, plannerCalls: current.planner, stepAttempts: current.attempts });
     }

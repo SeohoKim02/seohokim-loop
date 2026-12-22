@@ -4,6 +4,13 @@ import path from 'node:path';
 import { _electron } from 'playwright-core';
 
 export const background = process.argv.includes('--background');
+/** Resolves once the control can be used. A finished run is stored first, and that takes longer on a slow machine. */
+export async function enabled(locator, timeoutMs = 15_000) {
+  for (const end = Date.now() + timeoutMs; !(await locator.isEnabled());) {
+    if (Date.now() > end) throw new Error('The control stayed disabled.');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
 /** Everything the preload script exposes to the page, and nothing else. */
 export const bridgeMethods = ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration',
   'saveConfiguration', 'saveHistory', 'selectOllamaModel', 'selectTextFiles', 'testConnection',

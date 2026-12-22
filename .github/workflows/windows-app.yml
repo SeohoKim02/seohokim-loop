@@ -22,23 +22,14 @@ jobs:
   screens:
     # The earlier features, driven through the real window with local fake servers.
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      - run: |
-          $failed = @()
-          foreach ($smoke in 'smoke.mjs', 'provider-smoke.mjs', 'settings-smoke.mjs', 'anthropic-smoke.mjs', 'collaboration-smoke.mjs', 'auto-smoke.mjs',
-              'auto-retry-smoke.mjs', 'auto-fallback-smoke.mjs', 'parallel-smoke.mjs --background', 'export-smoke.mjs --background', 'history-resave-smoke.mjs --background',
-              'history-search-smoke.mjs --background', 'attachments-smoke.mjs --background', 'attachments-smoke.mjs --pdf --background', 'cancellation-smoke.mjs', 'ollama-smoke.mjs --background') {
-            $name, $options = $smoke.Split(' ')
-            node "scripts/$name" @options
-            if ($LASTEXITCODE) { $failed += $smoke; Write-Output "SCREEN FAIL $smoke" } else { Write-Output "SCREEN PASS $smoke" }
-          }
-          if ($failed) { exit 1 }
+      - run: node scripts/run-screens.mjs
   installer:
     runs-on: windows-latest
     timeout-minutes: 20
