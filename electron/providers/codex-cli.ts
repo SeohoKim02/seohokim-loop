@@ -4,10 +4,10 @@ import path from 'node:path';
 import type { AIProvider, ProviderRequest, ProviderExecutionOptions, ProviderResponse } from '../../src/providers/ai-provider.ts';
 import type { LocalCliStatus } from '../../src/providers/local-cli.ts';
 import { ProviderError, toProviderFailure } from '../../src/providers/provider-error.ts';
-import type { ModelChoice } from '../../src/domain/agent-loop.ts';
+import type { AgentUsage, ModelChoice } from '../../src/domain/agent-loop.ts';
 import { throwIfCancelled } from '../../src/providers/cancellation.ts';
 import { findCodex, supportedCodex } from '../codex-installation.ts';
-import { cliFailure, parseCodexEvents } from '../codex-events.ts';
+import { cliFailure, codexUsage, parseCodexEvents } from '../codex-events.ts';
 import { codexEnvironment, runCliProcess } from '../codex-process.ts';
 import type { CliCommand, CliRunner } from '../codex-process.ts';
 
@@ -108,7 +108,7 @@ export class CodexCliProvider implements AIProvider {
   private async inspect(cwd: string, signal?: AbortSignal): Promise<CliCommand> {
     this.#authenticated = false;
     const command = await this.#discover();
-    const options = { cwd, env: this.#env, signal, timeoutMs: 10_000, stdoutLimit: 32_768, stderrLimit: 16_384 };
+    const options = { cwd, env: this.#env, signal, timeoutMs: 30_000, stdoutLimit: 32_768, stderrLimit: 16_384 };
     const version = await this.#run(command, ['--version'], options);
     const installed = /^codex-cli (\S+)$/.exec(version.stdout.trim())?.[1];
     if (version.code !== 0 || !supportedCodex(installed)) throw new ProviderError('CLI_UNSUPPORTED');
@@ -164,21 +164,21 @@ export class CodexCliProvider implements AIProvider {
 
   // Main-only: the agent loop's director. Same fixed read-only, tool-less options,
   // plus the documented --output-schema file written to the private run directory.
-  decide(input: string, schema: object, choice: ModelChoice, signal: AbortSignal): Promise<ProviderResponse> {
+  decide(input: string, schema: object, choice: ModelChoice, signal: AbortSignal): Promise<ProviderResponse & { usage?: AgentUsage }> {
     if (!this.#enabled) return Promise.reject(new ProviderError('CLI_DISABLED'));
     if (this.#terminationFailed) return Promise.reject(new ProviderError('CLI_TERMINATION_FAILED'));
     if (this.#work || this.#checking) return Promise.reject(new ProviderError('BUSY'));
     return this.start(input, { schema, ...choice }, { signal });
   }
 
-  private start(input: string, decision?: { schema: object } & ModelChoice, options?: ProviderExecutionOptions): Promise<ProviderResponse> {
+  private start(input: string, decision?: { schema: object } & ModelChoice, options?: ProviderExecutionOptions): Promise<ProviderResponse & { usage?: AgentUsage }> {
     this.#controller = new AbortController();
     const signal = options?.signal ? AbortSignal.any([options.signal, this.#controller.signal]) : this.#controller.signal;
     this.#work = this.work(input, decision, signal);
     return this.#work.finally(() => { this.#work = undefined; this.#controller = undefined; });
   }
 
-  private async work(input: string, decision: ({ schema: object } & ModelChoice) | undefined, signal: AbortSignal): Promise<ProviderResponse> {
+  private async work(input: string, decision: ({ schema: object } & ModelChoice) | undefined, signal: AbortSignal): Promise<ProviderResponse & { usage?: AgentUsage }> {
     const cwd = await mkdtemp(path.join(tmpdir(), 'seohokim-codex-run-'));
     try {
       const command = await this.inspect(cwd, signal);
@@ -196,7 +196,8 @@ export class CodexCliProvider implements AIProvider {
       if (result.code !== 0) throw new ProviderError(cliFailure(`${result.stderr}\n${result.stdout}`));
       const output = parseCodexEvents(result.stdout);
       this.#status.state = 'ready'; this.#status.lastExecution = 'completed';
-      return { output };
+      const usage = decision && codexUsage(result.stdout);
+      return { output, ...(usage ? { usage } : {}) };
     } catch (cause) {
       this.failure(cause);
       this.#status.lastExecution = cause instanceof ProviderError && cause.code === 'CANCELLED' ? 'cancelled' : 'failed';

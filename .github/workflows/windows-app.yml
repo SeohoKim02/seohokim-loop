@@ -28,8 +28,11 @@ jobs:
         with: { node-version: 24 }
       - run: npm ci --no-audit --no-fund
       - run: npm run installer
-      - name: Install the official CLIs (not signed in)
-        run: npm install -g --prefix "$env:APPDATA\npm" --allow-scripts=@anthropic-ai/claude-code @openai/codex @anthropic-ai/claude-code
+      - name: Install the official CLIs the way the app tells the user to (not signed in)
+        run: |
+          npm install -g --prefix "$env:APPDATA\npm" @openai/codex
+          irm https://claude.ai/install.ps1 | iex
+          & "$env:USERPROFILE\.local\bin\claude.exe" --version
       - name: Install and start from the desktop icon
         run: |
           Start-Process -Wait (Get-Item artifacts\installer\*.exe).FullName -ArgumentList '/S'
@@ -46,7 +49,7 @@ jobs:
           "APP=$target" >> $env:GITHUB_ENV
       - run: node scripts/installed-app-smoke.mjs
       - uses: actions/upload-artifact@v4
-        with: { name: installer, path: artifacts/installer/*.exe, retention-days: 7, compression-level: 0 }
+        with: { name: installer, path: artifacts/installer/*.exe, retention-days: 30, compression-level: 0 }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screens, path: artifacts/*.png, retention-days: 1 }

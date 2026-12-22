@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { AccountState, AgentAnswerInput, AgentBridge, AgentProject, AgentReply, AgentReplyCode, AgentStartInput } from '../src/application/agent-ipc.ts';
 import { AGENT_COMMANDS_MAX, AGENT_ROUNDS_MAX, AGENT_TEXT, decisionSchema, parseSettings, validCommand } from '../src/domain/agent-loop.ts';
-import type { AgentRun, DirectorKind, ModelChoice } from '../src/domain/agent-loop.ts';
+import type { AgentRun, AgentStatus, AgentUsage, DirectorKind, ModelChoice } from '../src/domain/agent-loop.ts';
 import { directorRules } from './agent-prompts.ts';
 import { agentFailure, AgentLoop } from './agent-loop.ts';
 import { readGitState, resolveProject } from './agent-project.ts';
@@ -12,9 +12,11 @@ import type { ClaudeCode } from './claude-code.ts';
 export interface AgentServiceOptions {
   selectFolder: () => Promise<string | undefined>;
   claude: Pick<ClaudeCode, 'direct' | 'execute' | 'account' | 'login'>;
-  codex: { decide(input: string, schema: object, choice: ModelChoice, signal: AbortSignal): Promise<{ output: string }>;
+  codex: { decide(input: string, schema: object, choice: ModelChoice, signal: AbortSignal): Promise<{ output: string; usage?: AgentUsage }>;
     account(): Promise<void>; login(signal: AbortSignal): Promise<void> };
   save: (run: AgentRun) => Promise<void>;
+  onStatus?: (status: AgentStatus) => void;
+  retryDelayMs?: number;
   gitState?: (project: string, signal?: AbortSignal) => Promise<GitState>;
 }
 const refuse = (code: AgentReplyCode) => ({ ok: false, code }) as const;
@@ -101,16 +103,19 @@ export class AgentService implements AgentBridge {
       // Re-read at start: the folder may have changed since it was selected.
       const project = await this.describe(this.#project);
       if (project.warnings.length && !accepted) return { ok: false, code: 'warning', project };
+      // Both sign-ins are verified before anything is spent.
+      const states = await Promise.all((director === 'codex' ? ['claude', 'codex'] as const : ['claude'] as const).map((kind) => this.account(kind)));
+      if (states.some((state) => state !== 'ready')) return refuse('account');
       if (this.#closed) return refuse('closed');
-      const { claude, codex, save } = this.#options;
+      const { claude, codex, save, onStatus, retryDelayMs } = this.#options;
       const choice = { model: settings.directorModel, effort: settings.directorEffort };
       this.#loop = new AgentLoop({ ...request, projectName: project.name }, {
         direct: async (prompt, signal) => director === 'claude' ? claude.direct(prompt, choice, signal)
-          : (await codex.decide(`${directorRules}\n\n${prompt}`, decisionSchema, choice, signal)).output,
+          : codex.decide(`${directorRules}\n\n${prompt}`, decisionSchema, choice, signal).then(({ output, usage }) => ({ answer: output, usage })),
         execute: (prompt, commands, signal) => claude.execute(directory, prompt, { model: settings.executorModel, effort: settings.executorEffort, minutes: settings.minutes }, commands, signal),
         evidence: async (signal) => (await this.#gitState(directory, signal)).status || '(변경 없음 또는 확인 불가)',
-        save,
-      });
+        save, status: onStatus,
+      }, retryDelayMs);
       return { ok: true, value: this.#loop.snapshot };
     });
   }

@@ -45,7 +45,7 @@ else if (kind === 'codex') {
 } else {
   const session = args[args.indexOf('--session-id') + 1];
   if (step.write) writeFileSync(step.write, 'changed by fake executor\n');
-  print({ type: 'result', subtype: 'success', is_error: false, session_id: step.session ?? session, result: step.report ?? 'ok',
+  print({ type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 100, cache_creation_input_tokens: 0, cache_read_input_tokens: 50, output_tokens: 10 }, session_id: step.session ?? session, result: step.report ?? 'ok',
     permission_denials: (step.denied ?? []).map((command) => ({ tool_name: 'Bash', tool_input: { command } })),
     ...(role === 'director' ? { structured_output: step.decision } : {}), ...step.result });
   process.exitCode = step.code ?? 0;

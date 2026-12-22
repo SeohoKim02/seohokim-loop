@@ -42,8 +42,12 @@ export interface AgentRound {
 }
 /** `afterRound` 0 means the director asked before the first execution. */
 export interface AgentQuestion { afterRound: number; source: AskSource; reason: string; answer?: string }
+/** Tokens of every call in the run, both AIs together. Input includes cached input. */
+export interface AgentUsage { input: number; output: number }
 export interface AgentRecord {
-  director: DirectorKind; settings: AgentSettings; projectName: string; criteria: string; maxRounds: number; allowedCommands: string[];
+  director: DirectorKind; settings: AgentSettings; usage: AgentUsage;
+  /** Automatic second attempts after a temporary error. */
+  retries: number; projectName: string; criteria: string; maxRounds: number; allowedCommands: string[];
   rounds: AgentRound[]; questions: AgentQuestion[]; failure?: AgentFailure;
 }
 export interface AgentRun extends AgentRecord {

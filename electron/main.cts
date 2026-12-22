@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, safeStorage } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ProviderRuntime } from './provider-runtime.ts';
@@ -16,12 +16,17 @@ import { CodexCliProvider } from './providers/codex-cli.ts';
 import { ClaudeCode } from './claude-code.ts';
 import { AgentService } from './agent-service.ts';
 import { registerAgentIpc } from './agent-ipc.ts';
+import type { AgentStatus } from '../src/domain/agent-loop.ts';
 import { agentHistory } from '../src/domain/loop-history.ts';
 import { OllamaProvider } from './providers/ollama.ts';
 import { OllamaStore } from './ollama-store.ts';
 
 const isDevelopment = process.argv.includes('--dev') && !app.isPackaged;
 app.setName('SeohoKim Loop');
+// Windows shows notifications only for an app with this id; it matches the installer's shortcut.
+app.setAppUserModelId('app.seohokim.loop');
+const agentNotices: Record<Exclude<AgentStatus, 'running'>, string> = { waiting_user: '에이전트가 답변을 기다리고 있습니다.', completed: '에이전트 반복을 완료했습니다.',
+  max_reached: '최대 횟수까지 실행했지만 완료하지 못했습니다.', failed: '에이전트 반복이 오류로 중단되었습니다.', cancelled: '에이전트 반복을 중지했습니다.' };
 
 async function createWindow(): Promise<void> {
   const encryption: SecretEncryption = {
@@ -65,7 +70,19 @@ async function createWindow(): Promise<void> {
   const removeHistoryIpc = registerHistoryIpc(ipcMain, window.webContents, rendererUrl, history);
   // This Codex instance is separate from the Single AI connection.
   const agentCodex = new CodexCliProvider(true, { timeoutMs: 180_000 });
-  const agent = new AgentService({ claude: new ClaudeCode(), codex: agentCodex,
+  let awake: number | undefined;
+  const onStatus = (status: AgentStatus) => {
+    // A sleeping PC would stall the CLI until its time limit. The display may still turn off.
+    if (status === 'running') { awake ??= powerSaveBlocker.start('prevent-app-suspension'); return; }
+    if (awake !== undefined) { powerSaveBlocker.stop(awake); awake = undefined; }
+    if (window.isDestroyed() || window.isFocused()) return;
+    window.flashFrame(true); window.once('focus', () => window.flashFrame(false));
+    if (!Notification.isSupported()) return;
+    const notice = new Notification({ title: 'SeohoKim Loop', body: agentNotices[status] });
+    notice.on('click', () => { if (window.isDestroyed()) return; if (window.isMinimized()) window.restore(); window.show(); window.focus(); });
+    notice.show();
+  };
+  const agent = new AgentService({ claude: new ClaudeCode(), codex: agentCodex, onStatus,
     selectFolder: async () => (await dialog.showOpenDialog(window, { title: '에이전트가 작업할 프로젝트 폴더', properties: ['openDirectory'] })).filePaths[0],
     save: async (run) => { await history.save(agentHistory(run)); } });
   const removeAgentIpc = registerAgentIpc(ipcMain, window.webContents, rendererUrl, agent);

@@ -58,6 +58,7 @@ try {
   await page.locator('#agent-extra').fill('npm test'); await page.getByRole('button', { name: '답변하고 계속' }).click();
   await page.locator('[data-testid="agent-run"][data-status="completed"]').waitFor();
   assert.equal(await page.getByTestId('agent-round').count(), 2);
+  assert.equal(await page.getByTestId('agent-usage').textContent(), '사용 토큰: 입력 750 · 출력 50');
   await page.getByTestId('agent-run').getByText('haiku(낮음) · 실행 AI Claude Code, opus(높음)', { exact: false }).waitFor();
   assert.equal(await page.locator('[data-round="1"] [data-testid="agent-report"]').textContent(), 'README를 수정했습니다. <b>태그</b>');
   // safeStorage encryption is Windows-only; other platforms must refuse to write plaintext.

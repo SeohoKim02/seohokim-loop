@@ -11,6 +11,17 @@ export function cliFailure(text: string): ProviderErrorCode {
   return 'EXECUTION_FAILED';
 }
 
+/** Token counts of an already validated event stream. Missing or malformed counts are left out. */
+export function codexUsage(stdout: string): { input: number; output: number } | undefined {
+  for (const line of stdout.split(/\r?\n/).filter(Boolean).reverse()) {
+    const event = JSON.parse(line);
+    if (event?.type !== 'turn.completed') continue;
+    const input = event.usage?.input_tokens; const output = event.usage?.output_tokens;
+    return Number.isSafeInteger(input) && input >= 0 && Number.isSafeInteger(output) && output >= 0 ? { input, output } : undefined;
+  }
+  return undefined;
+}
+
 export function parseCodexEvents(stdout: string): string {
   if (!stdout.endsWith('\n') || stdout.includes('\uFFFD')) throw new ProviderError('CLI_OUTPUT_INVALID');
   let thread = ''; let started = false; let completed = false; let final = '';

@@ -75,10 +75,11 @@ const verdicts = ['continue', 'done', 'ask_user'] as const;
 function validateAgent(value: unknown): AgentHistory {
   const data = object(value, ['schemaVersion', 'id', 'title', 'userRequest', 'executionMode', 'createdAt', 'startedAt', 'completedAt', 'status', 'agent']);
   oneOf(data.executionMode, ['agent']);
-  const agent = object(data.agent, ['director', 'settings', 'projectName', 'criteria', 'maxRounds', 'allowedCommands', 'rounds', 'questions'], ['failure']);
+  const agent = object(data.agent, ['director', 'settings', 'usage', 'retries', 'projectName', 'criteria', 'maxRounds', 'allowedCommands', 'rounds', 'questions'], ['failure']);
   const director = oneOf(agent.director, ['codex', 'claude'] as const);
   const settings = parseSettings(director, agent.settings);
   if (!settings) throw new HistoryError('invalid');
+  const usage = object(agent.usage, ['input', 'output']);
   const maxRounds = integer(agent.maxRounds, 1, AGENT_ROUNDS_MAX);
   const rounds = list(agent.rounds, maxRounds).map((value, index): AgentRound => {
     const round = object(value, ['index', 'instruction', 'startedAt', 'denials'], ['completedAt', 'report', 'review']);
@@ -100,7 +101,7 @@ function validateAgent(value: unknown): AgentHistory {
   if ((status === 'failed') !== (agent.failure !== undefined)) throw new HistoryError('invalid');
   const result: AgentHistory = { schemaVersion: 2, id: id(data.id), title: text(data.title, 120), userRequest: text(data.userRequest, AGENT_TEXT.goal),
     executionMode: 'agent', createdAt: date(data.createdAt), startedAt: date(data.startedAt), completedAt: date(data.completedAt), status,
-    agent: { director, settings, projectName: text(agent.projectName, 255), criteria: text(agent.criteria, AGENT_TEXT.criteria),
+    agent: { director, settings, usage: { input: integer(usage.input, 0, Number.MAX_SAFE_INTEGER), output: integer(usage.output, 0, Number.MAX_SAFE_INTEGER) }, retries: integer(agent.retries, 0, 100), projectName: text(agent.projectName, 255), criteria: text(agent.criteria, AGENT_TEXT.criteria),
       maxRounds, allowedCommands, rounds, questions,
       ...(agent.failure !== undefined ? { failure: oneOf(agent.failure, Object.keys(failureMessages) as (keyof typeof failureMessages)[]) } : {}) } };
   if (result.createdAt > result.startedAt || result.startedAt > result.completedAt) throw new HistoryError('invalid');

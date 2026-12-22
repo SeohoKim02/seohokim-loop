@@ -8,7 +8,7 @@ export interface AgentStartInput {
   commands: string[]; acceptWarnings: boolean;
 }
 export interface AgentAnswerInput { runId: string; answer: string; commands: string[] }
-export type AgentReplyCode = 'closed' | 'invalid' | 'busy' | 'forbidden' | 'warning' | 'unavailable';
+export type AgentReplyCode = 'closed' | 'invalid' | 'busy' | 'forbidden' | 'warning' | 'account' | 'unavailable';
 export type AgentReply<T> = { ok: true; value: T } | { ok: false; code: AgentReplyCode; project?: AgentProject };
 export type AccountState = 'ready' | 'login_required' | 'not_installed' | 'unsupported' | 'failed';
 export interface AgentBridge {

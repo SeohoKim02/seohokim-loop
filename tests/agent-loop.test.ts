@@ -43,7 +43,8 @@ async function setup(script: Script, options: { git?: boolean; timeoutMs?: numbe
   const store = new LoopHistoryStore(root, { isAvailable: async () => true,
     encrypt: async (value) => Buffer.from(value, 'utf8').map((byte) => byte ^ 0x5a) as Buffer,
     decrypt: async (value) => Buffer.from(value.map((byte) => byte ^ 0x5a)).toString('utf8') });
-  const service = new AgentService({ selectFolder: async () => project,
+  const statuses: string[] = [];
+  const service = new AgentService({ retryDelayMs: 0, onStatus: (status) => { statuses.push(status); throw new Error('ignored'); }, selectFolder: async () => project,
     claude: new ClaudeCode({ discover: command('claude'), environment, directorTimeoutMs: timeoutMs, executorTimeoutMs: timeoutMs }),
     codex: new CodexCliProvider(true, { discover: command('codex'), environment, timeoutMs }),
     save: async (run) => { await store.save(agentHistory(run)); } });
@@ -61,7 +62,7 @@ async function setup(script: Script, options: { git?: boolean; timeoutMs?: numbe
   const start = async (overrides: Partial<AgentStartInput> = {}) => {
     const reply = await service.startAgent(await input(overrides)); assert.ok(reply.ok, JSON.stringify(reply)); return settled();
   };
-  return { root, project, service, store, state, run, until, settled, input, start };
+  return { statuses, root, project, service, store, state, run, until, settled, input, start };
 }
 async function gone(pid: number): Promise<boolean> {
   for (let n = 0; n < 80; n++) {
@@ -75,6 +76,9 @@ for (const director of ['claude', 'codex'] as DirectorKind[]) test(`Agent comple
   const t = await setup({ director: [go('첫 작업'), go('둘째 작업'), done], executor: [{ report: '보고 1', write: 'a.txt' }, { report: '보고 2' }] });
   const run = await t.start({ director });
   assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
+  // Three director calls and two executor calls. The fake Claude reports 150 in / 10 out, the fake Codex 1 / 1.
+  assert.deepEqual(run.usage, director === 'claude' ? { input: 750, output: 50 } : { input: 303, output: 23 });
+  assert.deepEqual(t.statuses, ['running', 'completed']);
   assert.deepEqual(run.rounds.map(({ instruction, report, review }) => [instruction, report, review?.decision]), [['첫 작업', '보고 1', 'continue'], ['둘째 작업', '보고 2', 'done']]);
   const calls = (await t.state()).calls!;
   assert.deepEqual(calls.map((call) => call.role), ['director', 'executor', 'director', 'executor', 'director']);
@@ -139,18 +143,27 @@ for (const [name, step, failure] of [
   ['usage limit', { result: { is_error: true, api_error_status: 429, result: "You've hit your session limit" }, code: 1 }, 'usage_limit'],
   ['login', { result: { is_error: true, result: 'Not logged in · Please run /login' }, code: 1 }, 'login_required'],
 ] as const) test(`Executor failure stops the loop: ${name}`, async () => {
-  const t = await setup({ director: [go('작업'), done], executor: [step] });
-  const run = await t.start(); assert.equal(run.status, 'failed'); assert.equal(run.failure, failure);
-  assert.equal((await t.state()).calls!.length, 2); assert.doesNotMatch(JSON.stringify(run), /private diagnostic/); assert.equal(run.historySave, 'saved');
+  // A temporary failure gets one more attempt; a limit or a lost sign-in stops at once.
+  const temporary = failure === 'invalid_json' || failure === 'executor_error';
+  const t = await setup({ director: [go('작업'), done], executor: [step, step] });
+  const run = await t.start(); assert.equal(run.status, 'failed'); assert.equal(run.failure, failure); assert.equal(run.retries, temporary ? 1 : 0);
+  assert.equal((await t.state()).calls!.length, temporary ? 3 : 2); assert.doesNotMatch(JSON.stringify(run), /private diagnostic/); assert.equal(run.historySave, 'saved');
+});
+test('A temporary failure is retried once and the run continues', async () => {
+  const t = await setup({ director: [{ decision: '완료했습니다' }, go('작업'), done], executor: [{ raw: 'private diagnostic', code: 1 }, { report: '다시 해서 끝냄' }] });
+  const run = await t.start(); assert.equal(run.status, 'completed'); assert.equal(run.retries, 2); assert.equal(run.rounds.length, 1); assert.equal(run.rounds[0]!.report, '다시 해서 끝냄');
+  const [first, second] = (await t.state()).calls!.filter((call) => call.role === 'executor');
+  assert.doesNotMatch(first!.input, /직전 시도가 오류/); assert.match(second!.input, /^작업[\s\S]*직전 시도가 오류/);
 });
 test('Only a verified subscription login may start a model', async () => {
   for (const auth of [{ loggedIn: false }, { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty' }, { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'bedrock' },
     { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' }]) {
-    const t = await setup({ auth, director: [go('작업')] }); assert.equal((await t.start()).failure, 'login_required'); assert.equal((await t.state()).calls, undefined);
+    const t = await setup({ auth, director: [go('작업')] }); assert.deepEqual(await t.service.startAgent(await t.input()), { ok: false, code: 'account' }); assert.equal((await t.state()).calls, undefined);
   }
-  const codex = await setup({ codexLogin: 'Logged in using an API key', director: [go('작업')] });
-  assert.equal((await codex.start({ director: 'codex' })).failure, 'login_required'); assert.equal((await codex.state()).calls, undefined);
-  const old = await setup({ help: '--print' }); assert.equal((await old.start()).failure, 'unsupported');
+  const codex = await setup({ codexLogin: 'Logged in using an API key', director: [go('작업'), done] });
+  assert.deepEqual(await codex.service.startAgent(await codex.input({ director: 'codex' })), { ok: false, code: 'account' }); assert.equal((await codex.state()).calls, undefined);
+  assert.equal((await codex.start()).status, 'completed', 'The ChatGPT sign-in is not needed when Claude directs.');
+  const old = await setup({ help: '--print' }); assert.deepEqual(await old.service.startAgent(await old.input()), { ok: false, code: 'account' });
 });
 test('The same unresolved failure twice in a row stops the loop', async () => {
   const reason = await setup({ director: [go('일'), go('이', '테스트 실패'), go('삼', ' 테스트  실패 ')], executor: [{}, {}, {}] });
@@ -175,10 +188,10 @@ test('A permission denial asks the user, an answer continues in a new session, a
   assert.equal((await again.settled()).failure, 'repeated_failure');
 });
 test('The hand-over stays small however long the reports are', async () => {
-  const t = await setup({ director: [go('일'), go('이'), go('삼'), done], executor: [{ report: 'a'.repeat(40_000) }, { report: 'b'.repeat(40_000) }, {}] });
+  const t = await setup({ director: [go('일'), go('이'), go('삼'), done], executor: [{ report: 'a'.repeat(40_000) }, { report: `처음${'b'.repeat(20_000)}마지막` }, {}] });
   assert.equal((await t.start()).status, 'completed');
   const third = (await t.state()).calls!.filter((call) => call.role === 'executor')[2]!;
-  assert.ok(third.input.length < 3_000); assert.match(third.input, /^삼/);
+  assert.ok(third.input.length < 5_000); assert.match(third.input, /^삼[\s\S]*처음b+ …\[중간 생략\]… b+마지막/);
 });
 test('Selected models and effort reach each CLI and the record', async () => {
   for (const [director, model] of [['claude', 'haiku'], ['codex', 'gpt-6-luna']] as const) {

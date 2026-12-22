@@ -30,6 +30,8 @@ export function AgentProgress({ goal, status, record, phase }: { goal: string; s
     <p className="provider-name">완료 기준: {record.criteria}</p>
     <p className="provider-name">프로젝트 {record.projectName} · 지시 AI {directorNames[record.director]}, {record.settings.directorModel || 'CLI 기본 모델'}({effortLabels[record.settings.directorEffort].split(' ')[0]}) · 실행 AI Claude Code, {record.settings.executorModel || 'CLI 기본 모델'}({effortLabels[record.settings.executorEffort].split(' ')[0]}) · 허용 명령 {record.allowedCommands.join(', ') || '없음'}</p>
     <div className="progress-meta"><span>{record.rounds.length} / {record.maxRounds}회 실행</span>
+      <span data-testid="agent-usage">사용 토큰: 입력 {record.usage.input.toLocaleString('ko-KR')} · 출력 {record.usage.output.toLocaleString('ko-KR')}</span>
+      {record.retries > 0 && <span>일시적 오류로 자동 재시도 {record.retries}회</span>}
       {status === 'running' && <span>{phase === 'executing' ? 'Claude Code가 작업하고 있습니다.' : '지시 AI가 검토하고 있습니다.'}</span>}</div>
     <progress aria-label="반복 횟수" max={record.maxRounds} value={record.rounds.length} />
     <Questions items={questions(0)} />

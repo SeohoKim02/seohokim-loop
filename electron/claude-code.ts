@@ -3,7 +3,7 @@ import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { decisionSchema } from '../src/domain/agent-loop.ts';
-import type { ModelChoice } from '../src/domain/agent-loop.ts';
+import type { AgentUsage, ModelChoice } from '../src/domain/agent-loop.ts';
 import { ProviderError } from '../src/providers/provider-error.ts';
 import { directorRules } from './agent-prompts.ts';
 import type { ExecutionResult } from './agent-loop.ts';
@@ -90,6 +90,15 @@ export function parseClaudeResult({ stdout, stderr, code }: CliExit): Record<str
   throw new ProviderError('EXECUTION_FAILED');
 }
 
+/** Missing or malformed counts are left out rather than guessed. */
+export function claudeUsage(result: Record<string, unknown>): AgentUsage | undefined {
+  if (!object(result.usage)) return undefined;
+  const { input_tokens, cache_creation_input_tokens = 0, cache_read_input_tokens = 0, output_tokens } = result.usage;
+  const counts = [input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens];
+  if (!counts.every((count) => Number.isSafeInteger(count) && (count as number) >= 0)) return undefined;
+  return { input: (input_tokens as number) + (cache_creation_input_tokens as number) + (cache_read_input_tokens as number), output: output_tokens as number };
+}
+
 export function denialLabels(value: unknown): string[] {
   if (!Array.isArray(value)) throw new ProviderError('CLI_OUTPUT_INVALID');
   const labels = value.map((item) => {
@@ -120,7 +129,7 @@ export class ClaudeCode {
   // Metadata only. Runs before every model call, so a changed login or update is noticed.
   private async inspect(cwd: string, signal: AbortSignal): Promise<CliCommand> {
     const command = await this.#discover();
-    const options = { cwd, env: this.#env, signal, timeoutMs: 15_000, stdoutLimit: 131_072, stderrLimit: 16_384 };
+    const options = { cwd, env: this.#env, signal, timeoutMs: 30_000, stdoutLimit: 131_072, stderrLimit: 16_384 };
     const [version, help, auth] = await Promise.all([this.#run(command, ['--version'], options), this.#run(command, ['--help'], options),
       this.#run(command, ['auth', 'status', '--json'], options)]);
     if (version.code !== 0 || !/^\d+\.\d+\.\d+ \(Claude Code\)$/.test(version.stdout.trim())
@@ -146,11 +155,11 @@ export class ClaudeCode {
     });
   }
   /** Director: no tools, no session, an empty directory instead of the project. */
-  direct(input: string, choice: ModelChoice, signal: AbortSignal): Promise<unknown> {
+  direct(input: string, choice: ModelChoice, signal: AbortSignal): Promise<{ answer: unknown; usage?: AgentUsage }> {
     return this.isolated(async (cwd) => {
       const command = await this.inspect(cwd, signal);
       const result = parseClaudeResult(await this.#run(command, directorArgs(choice), { cwd, env: this.#env, signal, input, timeoutMs: this.#directorTimeout }));
-      return result.structured_output;
+      return { answer: result.structured_output, usage: claudeUsage(result) };
     });
   }
   async execute(project: string, input: string, choice: ModelChoice & { minutes: number }, commands: readonly string[], signal: AbortSignal): Promise<ExecutionResult> {
@@ -161,6 +170,6 @@ export class ClaudeCode {
     if (result.session_id !== session || typeof result.result !== 'string') throw new ProviderError('CLI_OUTPUT_INVALID');
     const denials = denialLabels(result.permission_denials);
     if (!result.result.trim() && !denials.length) throw new ProviderError('CLI_OUTPUT_INVALID');
-    return { report: result.result.trim() || '(보고 없음)', denials };
+    return { report: result.result.trim() || '(보고 없음)', denials, usage: claudeUsage(result) };
   }
 }
