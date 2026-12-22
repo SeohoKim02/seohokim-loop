@@ -206,9 +206,64 @@ summary { cursor: pointer; width: fit-content; }
 .agent-progress h4 { margin: 12px 0 0; font-size: 13px; color: #58667f; }
 .agent-progress .step-error { white-space: pre-wrap; }
 .agent-form > .primary-button { margin-top: 16px; }
-.agent-accounts { margin-bottom: 24px; }
-.agent-account { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; font-size: 14px; }
-.agent-account > span { color: #64748b; }
-.agent-account[data-state="ready"] > span { color: #22805f; font-weight: 600; }
-.agent-account .agent-note { flex-basis: 100%; margin-top: 0; }
-.agent-account code { user-select: all; padding: 2px 6px; border-radius: 6px; background: #f1f3f7; }
+.agent-accounts { margin-bottom: 16px; padding: 14px 24px; }
+.agent-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; }
+.agent-account { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.agent-account > span[role="status"] { color: #64748b; }
+.agent-dot { width: 9px; height: 9px; border-radius: 50%; background: #c3cbd9; }
+.agent-account[data-state="ready"] .agent-dot { background: #2fa37a; }
+.agent-account[data-state="ready"] > span[role="status"] { color: #22805f; font-weight: 600; }
+.agent-account[data-state="login_required"] .agent-dot, .agent-account[data-state="not_installed"] .agent-dot, .agent-account[data-state="unsupported"] .agent-dot { background: #e0a030; }
+.agent-account[data-state="failed"] .agent-dot { background: #d05656; }
+.agent-account .secondary-button, .agent-recheck { padding: 5px 12px; font-size: 13px; }
+.agent-recheck { margin-left: auto; }
+.agent-accounts code { user-select: all; padding: 2px 6px; border-radius: 6px; background: #f1f3f7; }
+.agent-project { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 14px; color: #58667f; }
+.agent-settings { margin-top: 16px; border: 1px solid #e2e7ef; border-radius: 10px; padding: 0 16px; }
+.agent-settings > summary { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 12px 0; cursor: pointer; font-size: 14px; color: #58667f; }
+.agent-settings > summary > span { color: #748096; }
+.agent-settings[open] { padding-bottom: 14px; }
+.agent-step { display: flex; align-items: center; gap: 10px; margin: 26px 0 14px; font-size: 17px; }
+.agent-step:first-child { margin-top: 0; }
+.agent-step > span { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #4263d6; color: #fff; font-size: 14px; flex-shrink: 0; }
+.agent-roles { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; align-items: start; }
+.agent-arrow { align-self: center; color: #9aa6ba; font-size: 24px; }
+.agent-workers { display: grid; gap: 10px; }
+.agent-role { border: 1px solid #dfe5ee; border-radius: 12px; padding: 14px 16px; background: #fbfcfe; display: grid; gap: 10px; }
+.agent-role h3 { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: #58667f; letter-spacing: 0.2px; }
+.agent-role label, .agent-ending label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #58667f; }
+.agent-role label { justify-content: space-between; }
+.agent-role select, .agent-ending select { min-width: 0; padding: 6px 9px; border: 1px solid #d9e0ec; border-radius: 8px; background: #fff; color: #243047; font-size: 14px; }
+.agent-role label > select { flex: 0 1 62%; }
+.agent-role .agent-note { margin-top: 0; }
+.agent-role-warning { font-size: 13px; color: #9a6410; font-weight: 600; }
+.agent-choice { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #d9e0ec; border-radius: 9px; overflow: hidden; background: #fff; }
+.agent-choice button { border: 0; padding: 8px 6px; background: transparent; color: #58667f; font-weight: 600; font-size: 14px; }
+.agent-choice button[aria-pressed="true"] { background: #4263d6; color: #fff; }
+.agent-choice button:disabled { opacity: 0.6; }
+.agent-remove { border: 0; background: transparent; color: #8a96aa; font-size: 13px; padding: 0 4px; }
+.agent-add { justify-self: start; padding: 6px 12px; font-size: 13px; }
+.agent-caution { color: #7d5210; }
+.agent-ending { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; margin-top: 14px; }
+.agent-ending fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.agent-ending legend { float: left; padding: 0; margin-right: 4px; font-size: 13px; font-weight: 600; color: #58667f; }
+.agent-ending small { color: #8a96aa; }
+.agent-request { border: 0; padding: 0; margin: 0; min-width: 0; }
+.agent-request:disabled { opacity: 0.55; }
+.agent-request .agent-field:first-child { margin-top: 0; }
+.agent-todo { margin-bottom: 12px; padding: 10px 14px; border-radius: 8px; background: #eef2fd; color: #3658c6; font-size: 14px; font-weight: 600; }
+.agent-live { margin-top: 14px; }
+.agent-live .execution-actions { margin-top: 12px; }
+.agent-limit { padding: 12px 14px; border-radius: 8px; background: #fff5de; color: #7d5210; font-size: 14px; }
+.agent-limit .secondary-button { margin-top: 10px; padding: 6px 12px; font-size: 13px; }
+.agent-stats { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 14px; font-size: 13px; color: #647086; }
+.agent-stats strong { font-size: 18px; color: #243047; }
+.agent-phase { display: flex; align-items: center; gap: 10px; margin-top: 14px; color: #4263d6; font-weight: 600; font-size: 14px; }
+.agent-config { margin-top: 12px; font-size: 13px; color: #64748b; }
+.agent-config > summary { cursor: pointer; }
+.agent-config p { margin-top: 6px; overflow-wrap: anywhere; }
+.header-tools { display: flex; align-items: center; gap: 12px; }
+.language-switch { display: flex; border: 1px solid #dbe1eb; border-radius: 20px; overflow: hidden; background: #fff; }
+.language-switch button { border: 0; padding: 5px 12px; background: transparent; color: #647086; font-size: 13px; }
+.language-switch button[aria-pressed="true"] { background: #e8edfd; color: #3658c6; font-weight: 600; }
+@media (max-width: 720px) { .agent-roles { grid-template-columns: minmax(0, 1fr); } .agent-arrow { justify-self: center; transform: rotate(90deg); } }

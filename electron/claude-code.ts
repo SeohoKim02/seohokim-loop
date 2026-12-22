@@ -2,12 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { decisionSchema } from '../src/domain/agent-loop.ts';
-import type { AgentUsage, ModelChoice } from '../src/domain/agent-loop.ts';
+import type { AgentUsage, ModelChoice, Permission } from '../src/domain/agent-loop.ts';
 import { ProviderError } from '../src/providers/provider-error.ts';
-import { directorRules } from './agent-prompts.ts';
 import type { ExecutionResult } from './agent-loop.ts';
 import { signedBy } from './codex-installation.ts';
+import { resetTime, UsageLimitError } from './usage-limit.ts';
 import { runCliProcess } from './codex-process.ts';
 import type { CliCommand, CliExit, CliRunner } from './codex-process.ts';
 
@@ -56,18 +55,23 @@ export async function findClaude(environment: NodeJS.ProcessEnv = process.env): 
 // and confines the file tools to the working directory.
 const common = ['-p', '--output-format', 'json', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
   '--restricted', '--strict-mcp-config', '--disable-slash-commands', '--no-chrome', '--no-session-persistence'] as const;
-const fileTools = ['Read', 'Glob', 'Grep', 'Edit', 'Write'];
+const readTools = ['Read', 'Glob', 'Grep'];
+const fileTools = [...readTools, 'Edit', 'Write'];
 const shellTools = process.platform === 'win32' ? ['Bash', 'PowerShell'] : ['Bash'];
 
 const modelArgs = ({ model, effort }: ModelChoice) => [...(model ? ['--model', model] : []), '--effort', effort];
-export const directorArgs = (choice: ModelChoice): string[] => [...common, ...modelArgs(choice), '--safe-mode', '--tools', '',
-  '--system-prompt', directorRules, '--json-schema', JSON.stringify(decisionSchema)];
+export const directorArgs = (choice: ModelChoice, rules: string, schema: object): string[] => [...common, ...modelArgs(choice), '--safe-mode', '--tools', '',
+  '--system-prompt', rules, '--json-schema', JSON.stringify(schema)];
 
-/** Without an allowed command the shell tools do not exist at all, not even for read-only commands. */
-export function executorArgs(session: string, choice: ModelChoice, commands: readonly string[]): string[] {
-  const shells = commands.length ? shellTools : [];
-  return [...common, ...modelArgs(choice), '--tools', [...fileTools, ...shells].join(','),
-    '--allowedTools', [...fileTools, ...shells.flatMap((shell) => commands.map((command) => `${shell}(${command})`))].join(','),
+/**
+ * read: the editing tools do not exist. edit: files only. commands: also the listed commands.
+ * Without an allowed command the shell tools do not exist at all, not even for read-only commands.
+ */
+export function executorArgs(session: string, choice: ModelChoice, permission: Permission, commands: readonly string[]): string[] {
+  const shells = permission === 'commands' && commands.length ? shellTools : [];
+  const files = permission === 'read' ? readTools : fileTools;
+  return [...common, ...modelArgs(choice), '--tools', [...files, ...shells].join(','),
+    '--allowedTools', [...files, ...shells.flatMap((shell) => commands.map((command) => `${shell}(${command})`))].join(','),
     '--session-id', session];
 }
 const requiredOptions = ['--print', '--output-format', '--permission-mode', '"dontAsk"', '--permission-prompts', '--restricted', '--strict-mcp-config',
@@ -83,7 +87,7 @@ export function parseClaudeResult({ stdout, stderr, code }: CliExit): Record<str
   if (code === 0 && parsed?.is_error === false && parsed.subtype === 'success') return parsed;
   if (code === 0 && !parsed) throw new ProviderError('CLI_OUTPUT_INVALID');
   const text = `${parsed ? parsed.result ?? '' : stdout}\n${stderr}`;
-  if (parsed?.api_error_status === 429 || /(usage|session|weekly|rate|hit your)[ _-]?limit|limit (reached|exceeded)|hit your .{0,30}limit/i.test(text)) throw new ProviderError('CLI_USAGE_LIMIT');
+  if (parsed?.api_error_status === 429 || /(usage|session|weekly|rate|hit your)[ _-]?limit|limit (reached|exceeded)|hit your .{0,30}limit/i.test(text)) throw new UsageLimitError(resetTime(text));
   if (parsed?.api_error_status === 401 || /not logged in|\/login|authenticat|unauthorized|oauth token/i.test(text)) throw new ProviderError('CLI_LOGIN_REQUIRED');
   if (parsed?.api_error_status === 404 || /issue with the selected model/i.test(text)) throw new ProviderError('CLI_MODEL_UNAVAILABLE');
   if (/unknown option|unexpected argument/i.test(stderr)) throw new ProviderError('CLI_OPTIONS_INVALID');
@@ -155,21 +159,21 @@ export class ClaudeCode {
     });
   }
   /** Director: no tools, no session, an empty directory instead of the project. */
-  direct(input: string, choice: ModelChoice, signal: AbortSignal): Promise<{ answer: unknown; usage?: AgentUsage }> {
+  direct(input: string, rules: string, schema: object, choice: ModelChoice, signal: AbortSignal): Promise<{ answer: unknown; usage?: AgentUsage }> {
     return this.isolated(async (cwd) => {
       const command = await this.inspect(cwd, signal);
-      const result = parseClaudeResult(await this.#run(command, directorArgs(choice), { cwd, env: this.#env, signal, input, timeoutMs: this.#directorTimeout }));
+      const result = parseClaudeResult(await this.#run(command, directorArgs(choice, rules, schema), { cwd, env: this.#env, signal, input, timeoutMs: this.#directorTimeout }));
       return { answer: result.structured_output, usage: claudeUsage(result) };
     });
   }
-  async execute(project: string, input: string, choice: ModelChoice & { minutes: number }, commands: readonly string[], signal: AbortSignal): Promise<ExecutionResult> {
+  async execute(project: string, input: string, noReport: string, choice: ModelChoice & { minutes: number; permission: Permission }, commands: readonly string[], signal: AbortSignal): Promise<ExecutionResult> {
     const command = await this.isolated((cwd) => this.inspect(cwd, signal));
     const session = randomUUID();
-    const result = parseClaudeResult(await this.#run(command, executorArgs(session, choice, commands),
+    const result = parseClaudeResult(await this.#run(command, executorArgs(session, choice, choice.permission, commands),
       { cwd: project, env: this.#env, signal, input, timeoutMs: this.#executorTimeout ?? choice.minutes * 60_000, stdoutLimit: 4 * 1_048_576 }));
     if (result.session_id !== session || typeof result.result !== 'string') throw new ProviderError('CLI_OUTPUT_INVALID');
     const denials = denialLabels(result.permission_denials);
     if (!result.result.trim() && !denials.length) throw new ProviderError('CLI_OUTPUT_INVALID');
-    return { report: result.result.trim() || '(보고 없음)', denials, usage: claudeUsage(result) };
+    return { report: result.result.trim() || noReport, denials, usage: claudeUsage(result) };
   }
 }

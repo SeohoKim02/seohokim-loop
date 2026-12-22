@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { launchDesktop, captureDesktop } from './smoke-window.mjs';
+import { launchDesktop, captureDesktop, bridgeMethods } from './smoke-window.mjs';
 import { TaskPlanner } from '../src/application/task-planner.ts';
 import { IpcProvider } from '../src/providers/ipc-provider.ts';
 
@@ -136,7 +136,7 @@ async function launch(ids, bases) {
   assert.equal(preferences.contextIsolation, true); assert.equal(preferences.nodeIntegration, false); assert.equal(preferences.sandbox, true);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined'); assert.equal(await page.evaluate(() => typeof window.process), 'undefined');
   assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()),
-    ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'saveHistory', 'selectOllamaModel', 'selectTextFiles', 'testConnection']);
+    bridgeMethods);
   assert.equal(await page.locator('#execution-mode').inputValue(), 'auto');
   assert.equal(await page.locator('#provider, #reviewer').count(), 0);
   await page.getByRole('textbox', { name: '새 작업' }).fill(requestText);

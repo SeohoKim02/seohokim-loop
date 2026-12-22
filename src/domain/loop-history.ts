@@ -1,5 +1,5 @@
 import type { Loop, LoopStep } from './loop.ts';
-import { AGENT_COMMANDS_MAX, AGENT_ROUNDS_MAX, AGENT_TEXT, directorNames, failureMessages, parseSettings, validCommand } from './agent-loop.ts';
+import { AGENT_COMMANDS_MAX, AGENT_ROUNDS_MAX, AGENT_TEXT, AGENT_WORKERS_MAX, directorNames, failureMessages, parseSettings, validCommand, workerNames } from './agent-loop.ts';
 import type { AgentEndStatus, AgentQuestion, AgentRecord, AgentRound, AgentRun } from './agent-loop.ts';
 
 export const HISTORY_LIMIT = 100;
@@ -75,16 +75,18 @@ const verdicts = ['continue', 'done', 'ask_user'] as const;
 function validateAgent(value: unknown): AgentHistory {
   const data = object(value, ['schemaVersion', 'id', 'title', 'userRequest', 'executionMode', 'createdAt', 'startedAt', 'completedAt', 'status', 'agent']);
   oneOf(data.executionMode, ['agent']);
-  const agent = object(data.agent, ['director', 'settings', 'usage', 'retries', 'projectName', 'criteria', 'maxRounds', 'allowedCommands', 'rounds', 'questions'], ['failure']);
+  const agent = object(data.agent, ['director', 'settings', 'language', 'usage', 'retries', 'projectName', 'criteria', 'maxRounds', 'allowedCommands', 'rounds', 'questions'], ['failure']);
   const director = oneOf(agent.director, ['codex', 'claude'] as const);
   const settings = parseSettings(director, agent.settings);
   if (!settings) throw new HistoryError('invalid');
   const usage = object(agent.usage, ['input', 'output']);
-  const maxRounds = integer(agent.maxRounds, 1, AGENT_ROUNDS_MAX);
-  const rounds = list(agent.rounds, maxRounds).map((value, index): AgentRound => {
-    const round = object(value, ['index', 'instruction', 'startedAt', 'denials'], ['completedAt', 'report', 'review']);
+  const maxRounds = integer(agent.maxRounds, 0, AGENT_ROUNDS_MAX);
+  // The limit can be lowered while a run is in progress, so it does not bound the rounds already made.
+  const rounds = list(agent.rounds, AGENT_ROUNDS_MAX).map((value, index): AgentRound => {
+    const round = object(value, ['index', 'instruction', 'startedAt', 'denials', 'worker', 'kind', 'model'], ['completedAt', 'report', 'review']);
     const review = round.review === undefined ? undefined : object(round.review, ['decision', 'reason']);
     return { index: integer(round.index, index + 1, index + 1), instruction: text(round.instruction, AGENT_TEXT.instruction), startedAt: date(round.startedAt),
+      worker: integer(round.worker, 1, AGENT_WORKERS_MAX), kind: oneOf(round.kind, ['codex', 'claude'] as const), model: round.model === '' ? '' : text(round.model, 100),
       ...(round.completedAt !== undefined ? { completedAt: date(round.completedAt) } : {}),
       ...(round.report !== undefined ? { report: text(round.report, AGENT_TEXT.report) } : {}),
       denials: list(round.denials, 20).map((item) => text(item, 300)),
@@ -101,7 +103,7 @@ function validateAgent(value: unknown): AgentHistory {
   if ((status === 'failed') !== (agent.failure !== undefined)) throw new HistoryError('invalid');
   const result: AgentHistory = { schemaVersion: 2, id: id(data.id), title: text(data.title, 120), userRequest: text(data.userRequest, AGENT_TEXT.goal),
     executionMode: 'agent', createdAt: date(data.createdAt), startedAt: date(data.startedAt), completedAt: date(data.completedAt), status,
-    agent: { director, settings, usage: { input: integer(usage.input, 0, Number.MAX_SAFE_INTEGER), output: integer(usage.output, 0, Number.MAX_SAFE_INTEGER) }, retries: integer(agent.retries, 0, 100), projectName: text(agent.projectName, 255), criteria: text(agent.criteria, AGENT_TEXT.criteria),
+    agent: { director, settings, language: oneOf(agent.language, ['ko', 'en'] as const), usage: { input: integer(usage.input, 0, Number.MAX_SAFE_INTEGER), output: integer(usage.output, 0, Number.MAX_SAFE_INTEGER) }, retries: integer(agent.retries, 0, 100), projectName: text(agent.projectName, 255), criteria: text(agent.criteria, AGENT_TEXT.criteria),
       maxRounds, allowedCommands, rounds, questions,
       ...(agent.failure !== undefined ? { failure: oneOf(agent.failure, Object.keys(failureMessages) as (keyof typeof failureMessages)[]) } : {}) } };
   if (result.createdAt > result.startedAt || result.startedAt > result.completedAt) throw new HistoryError('invalid');
@@ -109,7 +111,7 @@ function validateAgent(value: unknown): AgentHistory {
   return result;
 }
 export function agentHistory(run: AgentRun): HistoryRecord {
-  const { id, goal, createdAt, completedAt, status, phase: _phase, historySave: _save, ...agent } = run;
+  const { id, goal, createdAt, completedAt, status, phase: _phase, historySave: _save, resumeAt: _resume, ...agent } = run;
   return validateHistory({ schemaVersion: 2, id, title: titleOf(goal), userRequest: goal, executionMode: 'agent',
     createdAt, startedAt: createdAt, completedAt, status, agent });
 }
@@ -160,7 +162,7 @@ export function historySnapshot(loop: Loop): LoopHistory {
 export function historySummary(record: HistoryRecord): HistorySummary {
   if (record.executionMode === 'agent') return { id: record.id, title: record.title, executionMode: 'agent', completedAt: record.completedAt,
     status: record.status, stepCount: record.agent.rounds.length,
-    providers: [{ id: `agent-director-${record.agent.director}`, displayName: directorNames[record.agent.director] }, { id: 'agent-executor-claude', displayName: 'Claude Code' }] };
+    providers: [{ id: `agent-director-${record.agent.director}`, displayName: directorNames[record.agent.director] }, ...[...new Set(record.agent.rounds.map((round) => round.kind))].map((kind) => ({ id: `agent-worker-${kind}`, displayName: workerNames[kind] }))] };
   const providers = [...new Map(record.steps.map((step) => [step.assignedProvider.id, { ...step.assignedProvider }])).values()];
   return { id: record.id, title: record.title, executionMode: record.executionMode, completedAt: record.completedAt,
     status: 'completed', stepCount: record.steps.length, providers };

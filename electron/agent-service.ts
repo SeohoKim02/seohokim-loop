@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import type { AccountState, AgentAnswerInput, AgentBridge, AgentProject, AgentReply, AgentReplyCode, AgentStartInput } from '../src/application/agent-ipc.ts';
-import { AGENT_COMMANDS_MAX, AGENT_ROUNDS_MAX, AGENT_TEXT, decisionSchema, parseSettings, validCommand } from '../src/domain/agent-loop.ts';
-import type { AgentRun, AgentStatus, AgentUsage, DirectorKind, ModelChoice } from '../src/domain/agent-loop.ts';
-import { directorRules } from './agent-prompts.ts';
+import type { AccountState, AgentAnswerInput, AgentBridge, AgentProject, AgentReply, AgentReplyCode, AgentStartInput, AgentUpdateInput } from '../src/application/agent-ipc.ts';
+import { AGENT_COMMANDS_MAX, AGENT_TEXT, decisionSchema, kindsUsed, parseSettings, validCommand, validRounds } from '../src/domain/agent-loop.ts';
+import type { AgentRun, AgentStatus, AgentUsage, DirectorKind, Language, ModelChoice } from '../src/domain/agent-loop.ts';
+import type { CodexCliProvider } from './providers/codex-cli.ts';
+import { agentTexts, directorRules, workerCommands } from './agent-prompts.ts';
 import { agentFailure, AgentLoop } from './agent-loop.ts';
+import type { AgentTiming } from './agent-loop.ts';
 import { readGitState, resolveProject } from './agent-project.ts';
 import type { GitState } from './agent-project.ts';
 import type { ClaudeCode } from './claude-code.ts';
@@ -13,10 +15,10 @@ export interface AgentServiceOptions {
   selectFolder: () => Promise<string | undefined>;
   claude: Pick<ClaudeCode, 'direct' | 'execute' | 'account' | 'login'>;
   codex: { decide(input: string, schema: object, choice: ModelChoice, signal: AbortSignal): Promise<{ output: string; usage?: AgentUsage }>;
-    account(): Promise<void>; login(signal: AbortSignal): Promise<void> };
+    work: CodexCliProvider['work']; account(): Promise<void>; login(signal: AbortSignal): Promise<void> };
   save: (run: AgentRun) => Promise<void>;
-  onStatus?: (status: AgentStatus) => void;
-  retryDelayMs?: number;
+  onStatus?: (status: AgentStatus, language: Language) => void;
+  timing?: Partial<AgentTiming>;
   gitState?: (project: string, signal?: AbortSignal) => Promise<GitState>;
 }
 const refuse = (code: AgentReplyCode) => ({ ok: false, code }) as const;
@@ -32,18 +34,22 @@ export class AgentService implements AgentBridge {
   readonly #options: AgentServiceOptions;
   readonly #gitState: NonNullable<AgentServiceOptions['gitState']>;
   #project?: { id: string; directory: string };
+  #described?: AgentProject;
   #loop?: AgentLoop;
   #busy = false;
+  #updating = false;
   #closed = false;
   #login?: { controller: AbortController; done: Promise<unknown> };
+  readonly #closing = new AbortController();
+  #exclusive?: Promise<unknown>;
   constructor(options: AgentServiceOptions) { this.#options = options; this.#gitState = options.gitState ?? readGitState; }
-  get pending(): boolean { return !!this.#login || !!this.#loop && (this.#loop.active || this.#loop.snapshot.historySave === 'saving'); }
+  get pending(): boolean { return this.#busy || this.#updating || !!this.#login || !!this.#loop && (this.#loop.active || this.#loop.snapshot.historySave === 'saving'); }
 
-  async getAgentState(): Promise<AgentReply<{ run?: AgentRun }>> {
-    return { ok: true, value: this.#loop ? { run: this.#loop.snapshot } : {} };
+  async getAgentState(): Promise<AgentReply<{ run?: AgentRun; project?: AgentProject }>> {
+    return { ok: true, value: { ...(this.#loop ? { run: this.#loop.snapshot } : {}), ...(this.#described ? { project: this.#described } : {}) } };
   }
   private async account(kind: DirectorKind): Promise<AccountState> {
-    try { await this.#options[kind].account(AbortSignal.timeout(120_000)); return 'ready'; }
+    try { await this.#options[kind].account(AbortSignal.any([AbortSignal.timeout(120_000), this.#closing.signal])); return 'ready'; }
     catch (cause) {
       const failure = agentFailure(cause, 'director');
       return failure === 'login_required' || failure === 'not_installed' || failure === 'unsupported' ? failure : 'failed';
@@ -72,7 +78,8 @@ export class AgentService implements AgentBridge {
     // A process whose exit is unconfirmed may still be editing: never start another one beside it.
     if (this.#busy || this.#loop?.active || this.#loop?.snapshot.failure === 'termination_failed') return refuse('busy');
     this.#busy = true;
-    try { return await work(); } catch { return refuse('unavailable'); } finally { this.#busy = false; }
+    const running = work(); this.#exclusive = running.catch(() => {});
+    try { return await running; } catch { return refuse('unavailable'); } finally { this.#busy = false; this.#exclusive = undefined; }
   }
   private async describe(project: { id: string; directory: string }): Promise<AgentProject> {
     const { changedFiles, warnings } = await this.#gitState(project.directory);
@@ -86,38 +93,66 @@ export class AgentService implements AgentBridge {
       if (!directory) return refuse('invalid');
       const project = { id: randomUUID(), directory };
       const described = await this.describe(project);
-      this.#project = project;
+      this.#project = project; this.#described = described;
       return { ok: true, value: described };
     });
   }
   startAgent(input: AgentStartInput): Promise<AgentReply<AgentRun>> {
     return this.exclusive(async () => {
-      if (!fields(input, ['projectId', 'director', 'settings', 'goal', 'criteria', 'maxRounds', 'commands', 'acceptWarnings'])
-        || (input.director !== 'codex' && input.director !== 'claude') || !parseSettings(input.director, input.settings) || !text(input.goal, AGENT_TEXT.goal) || !text(input.criteria, AGENT_TEXT.criteria)
-        || !Number.isInteger(input.maxRounds) || input.maxRounds < 1 || input.maxRounds > AGENT_ROUNDS_MAX
-        || !commandList(input.commands) || typeof input.acceptWarnings !== 'boolean'
+      if (!fields(input, ['projectId', 'director', 'settings', 'language', 'goal', 'criteria', 'maxRounds', 'commands', 'acceptWarnings'])
+        || (input.director !== 'codex' && input.director !== 'claude') || !parseSettings(input.director, input.settings) || (input.language !== 'ko' && input.language !== 'en') || !text(input.goal, AGENT_TEXT.goal) || !text(input.criteria, AGENT_TEXT.criteria)
+        || !validRounds(input.maxRounds) || !commandList(input.commands) || typeof input.acceptWarnings !== 'boolean'
         || !this.#project || input.projectId !== this.#project.id) return refuse('invalid');
-      const { directory } = this.#project; const { director } = input; const settings = parseSettings(director, input.settings)!;
-      const request = { director, settings, goal: input.goal, criteria: input.criteria, maxRounds: input.maxRounds, commands: [...input.commands] };
+      const { directory } = this.#project; const { director, language } = input; const settings = parseSettings(director, input.settings)!;
+      const request = { director, settings, language, goal: input.goal, criteria: input.criteria, maxRounds: input.maxRounds, commands: [...input.commands] };
       const accepted = input.acceptWarnings;
       // Re-read at start: the folder may have changed since it was selected.
-      const project = await this.describe(this.#project);
+      const project = this.#described = await this.describe(this.#project);
       if (project.warnings.length && !accepted) return { ok: false, code: 'warning', project };
-      // Both sign-ins are verified before anything is spent.
-      const states = await Promise.all((director === 'codex' ? ['claude', 'codex'] as const : ['claude'] as const).map((kind) => this.account(kind)));
+      // Every sign-in the run needs is verified before anything is spent.
+      const states = await Promise.all(kindsUsed(director, settings).map((kind) => this.account(kind)));
       if (states.some((state) => state !== 'ready')) return refuse('account');
       if (this.#closed) return refuse('closed');
-      const { claude, codex, save, onStatus, retryDelayMs } = this.#options;
-      const choice = { model: settings.directorModel, effort: settings.directorEffort };
+      const { claude, codex, save, onStatus, timing } = this.#options;
+      const noReport = agentTexts[language].noReport;
       this.#loop = new AgentLoop({ ...request, projectName: project.name }, {
-        direct: async (prompt, signal) => director === 'claude' ? claude.direct(prompt, choice, signal)
-          : codex.decide(`${directorRules}\n\n${prompt}`, decisionSchema, choice, signal).then(({ output, usage }) => ({ answer: output, usage })),
-        execute: (prompt, commands, signal) => claude.execute(directory, prompt, { model: settings.executorModel, effort: settings.executorEffort, minutes: settings.minutes }, commands, signal),
-        evidence: async (signal) => (await this.#gitState(directory, signal)).status || '(변경 없음 또는 확인 불가)',
+        // The director, the workers and their models are read from the run each time: they can be changed while it runs.
+        direct: async (run, prompt, signal) => {
+          const workers = run.settings.workers.length; const rules = directorRules(language, workers); const schema = decisionSchema(workers);
+          const choice = { model: run.settings.directorModel, effort: run.settings.directorEffort };
+          return run.director === 'claude' ? claude.direct(prompt, rules, schema, choice, signal)
+            : codex.decide(`${rules}\n\n${prompt}`, schema, choice, signal).then(({ output, usage }) => ({ answer: output, usage }));
+        },
+        execute: (run, worker, prompt, signal) => {
+          const choice = { model: worker.model, effort: worker.effort, permission: worker.permission, minutes: run.settings.minutes };
+          return worker.kind === 'claude' ? claude.execute(directory, prompt, noReport, choice, workerCommands(run, worker), signal)
+            : codex.work(directory, prompt, noReport, choice, signal);
+        },
+        evidence: async (signal) => (await this.#gitState(directory, signal)).status || agentTexts[language].noEvidence,
         save, status: onStatus,
-      }, retryDelayMs);
+      }, timing);
       return { ok: true, value: this.#loop.snapshot };
     });
+  }
+  /** Changes who directs, who works, the models and the round limit of the run in progress. */
+  async updateAgent(input: AgentUpdateInput): Promise<AgentReply<AgentRun>> {
+    if (this.#closed) return refuse('closed');
+    if (!fields(input, ['runId', 'director', 'settings', 'maxRounds']) || (input.director !== 'codex' && input.director !== 'claude')
+      || !validRounds(input.maxRounds) || !this.#loop || this.#loop.snapshot.id !== input.runId) return refuse('invalid');
+    const settings = parseSettings(input.director, input.settings);
+    if (!settings) return refuse('invalid');
+    if (this.#updating) return refuse('busy');
+    this.#updating = true;
+    try {
+      // Only a newly added account needs checking: the ones in use are verified before every call anyway.
+      const current = this.#loop.snapshot; const known = kindsUsed(current.director, current.settings);
+      for (const kind of kindsUsed(input.director, settings)) if (!known.includes(kind) && await this.account(kind) !== 'ready') return refuse('account');
+      return this.#loop.update({ director: input.director, settings, maxRounds: input.maxRounds }) ? { ok: true, value: this.#loop.snapshot } : refuse('busy');
+    } finally { this.#updating = false; }
+  }
+  async resumeAgent(runId: string): Promise<AgentReply<null>> {
+    if (!this.#loop || this.#loop.snapshot.id !== runId) return refuse('invalid');
+    return this.#loop.resume() ? { ok: true, value: null } : refuse('busy');
   }
   async answerAgent(input: AgentAnswerInput): Promise<AgentReply<AgentRun>> {
     if (this.#closed) return refuse('closed');
@@ -136,5 +171,10 @@ export class AgentService implements AgentBridge {
     await this.#loop.save();
     return { ok: true, value: null };
   }
-  async close(): Promise<void> { this.#closed = true; await this.cancelAgentLogin(); if (this.#loop?.active) await this.#loop.stop(); else await this.#loop?.settled(); }
+  async close(): Promise<void> {
+    this.#closed = true; this.#closing.abort(); await this.cancelAgentLogin();
+    // An account check or a start in progress is over before this resolves.
+    await this.#exclusive;
+    if (this.#loop?.active) await this.#loop.stop(); else await this.#loop?.settled();
+  }
 }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { launchDesktop } from './smoke-window.mjs';
+import { launchDesktop, bridgeMethods } from './smoke-window.mjs';
 import { ATTACHMENT_POLICY } from '../src/providers/text-attachments.ts';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
@@ -185,7 +185,7 @@ try {
   }, base);
   const preferences = await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences());
   assert.equal(preferences.contextIsolation, true); assert.equal(preferences.nodeIntegration, false); assert.equal(preferences.sandbox, true);
-  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', 14]);
+  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', bridgeMethods.length]);
   const unexpectedUrls = [];
   await page.route(/^https?:\/\//, async (route) => {
     const url = new URL(route.request().url());

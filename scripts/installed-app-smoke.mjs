@@ -15,6 +15,9 @@ const browsers = () => execFileSync('tasklist', ['/fo', 'csv', '/nh'], { encodin
 try {
   assert.equal(await desktop.evaluate(({ app }) => app.isPackaged), true);
   const page = await desktop.firstWindow();
+  // The agent loop is the first screen, and nothing can be requested before the setup is complete.
+  await page.getByTestId('agent-todo').waitFor(); assert.equal(await page.locator('#agent-goal').isDisabled(), true);
+  await page.getByRole('button', { name: 'Loop', exact: true }).click();
   await page.locator('#execution-mode').waitFor();
   await desktop.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, pdf);
   await page.getByRole('button', { name: '파일 첨부', exact: true }).click();
@@ -26,6 +29,14 @@ try {
     assert.equal(state, 'login_required', `${kind}: ${state}`); console.log(`PASS ${kind} found, signature and options verified, sign-in requested`);
   }
   await page.screenshot({ path: 'artifacts/installed-app.png', fullPage: true });
+  // The language switch reloads the packaged page and keeps the open tab.
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await page.getByRole('heading', { name: 'Who directs, and who works?' }).waitFor();
+  assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+  await page.screenshot({ path: 'artifacts/installed-app-en.png', fullPage: true });
+  await page.getByRole('button', { name: '한국어', exact: true }).click();
+  await page.getByRole('heading', { name: '누가 지시하고, 누가 작업할까요?' }).waitFor(); console.log('PASS Korean and English');
+  for (const kind of ['claude', 'codex']) await page.locator(`[data-account="${kind}"][data-state="login_required"]`).waitFor({ timeout: 200_000 });
   for (const kind of ['claude', 'codex']) {
     const card = page.locator(`[data-account="${kind}"]`); const before = browsers();
     await card.getByRole('button', { name: '로그인', exact: true }).click();

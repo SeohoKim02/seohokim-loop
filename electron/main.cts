@@ -16,7 +16,7 @@ import { CodexCliProvider } from './providers/codex-cli.ts';
 import { ClaudeCode } from './claude-code.ts';
 import { AgentService } from './agent-service.ts';
 import { registerAgentIpc } from './agent-ipc.ts';
-import type { AgentStatus } from '../src/domain/agent-loop.ts';
+import type { AgentStatus, Language } from '../src/domain/agent-loop.ts';
 import { agentHistory } from '../src/domain/loop-history.ts';
 import { OllamaProvider } from './providers/ollama.ts';
 import { OllamaStore } from './ollama-store.ts';
@@ -25,8 +25,12 @@ const isDevelopment = process.argv.includes('--dev') && !app.isPackaged;
 app.setName('SeohoKim Loop');
 // Windows shows notifications only for an app with this id; it matches the installer's shortcut.
 app.setAppUserModelId('app.seohokim.loop');
-const agentNotices: Record<Exclude<AgentStatus, 'running'>, string> = { waiting_user: '에이전트가 답변을 기다리고 있습니다.', completed: '에이전트 반복을 완료했습니다.',
-  max_reached: '최대 횟수까지 실행했지만 완료하지 못했습니다.', failed: '에이전트 반복이 오류로 중단되었습니다.', cancelled: '에이전트 반복을 중지했습니다.' };
+const agentNotices: Record<Language, Record<Exclude<AgentStatus, 'running'>, string>> = {
+  ko: { waiting_user: '에이전트가 답변을 기다리고 있습니다.', waiting_limit: '사용량 한도에 도달했습니다. 초기화되면 자동으로 이어갑니다.', completed: '에이전트 반복을 완료했습니다.',
+    max_reached: '최대 횟수까지 실행했지만 완료하지 못했습니다.', failed: '에이전트 반복이 오류로 중단되었습니다.', cancelled: '에이전트 반복을 중지했습니다.' },
+  en: { waiting_user: 'The agent is waiting for your answer.', waiting_limit: 'A usage limit was reached. The run continues by itself after the reset.', completed: 'The agent loop is complete.',
+    max_reached: 'The maximum number of rounds was reached without completion.', failed: 'The agent loop stopped with an error.', cancelled: 'The agent loop was stopped.' },
+};
 
 async function createWindow(): Promise<void> {
   const encryption: SecretEncryption = {
@@ -71,28 +75,30 @@ async function createWindow(): Promise<void> {
   // This Codex instance is separate from the Single AI connection.
   const agentCodex = new CodexCliProvider(true, { timeoutMs: 180_000 });
   let awake: number | undefined;
-  const onStatus = (status: AgentStatus) => {
-    // A sleeping PC would stall the CLI until its time limit. The display may still turn off.
-    if (status === 'running') { awake ??= powerSaveBlocker.start('prevent-app-suspension'); return; }
-    if (awake !== undefined) { powerSaveBlocker.stop(awake); awake = undefined; }
+  const onStatus = (status: AgentStatus, language: Language) => {
+    // A sleeping PC would stall the CLI until its time limit, and would not continue after a usage limit resets. The display may still turn off.
+    if (status === 'running' || status === 'waiting_limit') awake ??= powerSaveBlocker.start('prevent-app-suspension');
+    else if (awake !== undefined) { powerSaveBlocker.stop(awake); awake = undefined; }
+    if (status === 'running') return;
     if (window.isDestroyed() || window.isFocused()) return;
     window.flashFrame(true); window.once('focus', () => window.flashFrame(false));
     if (!Notification.isSupported()) return;
-    const notice = new Notification({ title: 'SeohoKim Loop', body: agentNotices[status] });
+    const notice = new Notification({ title: 'SeohoKim Loop', body: agentNotices[language][status] });
     notice.on('click', () => { if (window.isDestroyed()) return; if (window.isMinimized()) window.restore(); window.show(); window.focus(); });
     notice.show();
   };
   const agent = new AgentService({ claude: new ClaudeCode(), codex: agentCodex, onStatus,
-    selectFolder: async () => (await dialog.showOpenDialog(window, { title: '에이전트가 작업할 프로젝트 폴더', properties: ['openDirectory'] })).filePaths[0],
+    selectFolder: async () => (await dialog.showOpenDialog(window, { title: '프로젝트 폴더 선택 · Select the project folder', properties: ['openDirectory'] })).filePaths[0],
     save: async (run) => { await history.save(agentHistory(run)); } });
   const removeAgentIpc = registerAgentIpc(ipcMain, window.webContents, rendererUrl, agent);
-  let drainingHistory = false;
+  // Quitting waits once for running CLIs to stop and for records to be written. After that nothing may hold the app open.
+  let draining = false; let drained = false;
   app.on('before-quit', (event) => {
-    if (!history.pending && !localCli.pending && !agent.pending) return;
+    if (drained || (!history.pending && !localCli.pending && !agent.pending && !agentCodex.pending)) return;
     event.preventDefault();
-    if (drainingHistory) return;
-    drainingHistory = true;
-    void Promise.allSettled([agent.close().finally(() => history.close()), localCli.close()]).finally(() => app.quit());
+    if (draining) return;
+    draining = true;
+    void Promise.allSettled([agent.close().finally(() => history.close()), localCli.close(), agentCodex.close()]).finally(() => { drained = true; app.quit(); });
   });
   const removeProviderIpc = registerProviderIpc(ipcMain, window.webContents, rendererUrl, gateway);
   const removeResultExportIpc = registerResultExportIpc(ipcMain, window.webContents, rendererUrl,
@@ -112,7 +118,8 @@ async function createWindow(): Promise<void> {
 
   Menu.setApplicationMenu(null);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  window.webContents.on('will-navigate', (event) => event.preventDefault());
+  // The page may only reload itself (a language change does). It can never leave the app.
+  window.webContents.on('will-navigate', (event, url) => { if (url !== rendererUrl) event.preventDefault(); });
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => {
     callback(false);
   });

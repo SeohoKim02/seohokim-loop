@@ -4,14 +4,16 @@ import path from 'node:path';
 import type { AIProvider, ProviderRequest, ProviderExecutionOptions, ProviderResponse } from '../../src/providers/ai-provider.ts';
 import type { LocalCliStatus } from '../../src/providers/local-cli.ts';
 import { ProviderError, toProviderFailure } from '../../src/providers/provider-error.ts';
-import type { AgentUsage, ModelChoice } from '../../src/domain/agent-loop.ts';
+import type { AgentUsage, ModelChoice, Permission } from '../../src/domain/agent-loop.ts';
+import type { ExecutionResult } from '../agent-loop.ts';
+import { UsageLimitError } from '../usage-limit.ts';
 import { throwIfCancelled } from '../../src/providers/cancellation.ts';
 import { findCodex, supportedCodex } from '../codex-installation.ts';
-import { cliFailure, codexUsage, parseCodexEvents } from '../codex-events.ts';
+import { cliError, cliFailure, codexUsage, parseCodexEvents, parseCodexWork } from '../codex-events.ts';
 import { codexEnvironment, runCliProcess } from '../codex-process.ts';
 import type { CliCommand, CliRunner } from '../codex-process.ts';
 
-const codexOverrides = ['approval_policy="never"', 'forced_login_method="chatgpt"', 'model_provider="openai"',
+const settings = ['approval_policy="never"', 'forced_login_method="chatgpt"', 'model_provider="openai"',
     // The strict config parser rejects tools.view_image even with a boolean value. Keep the
     // supported features.view_image=false below; do not weaken image restrictions.
     'web_search="disabled"', 'project_doc_max_bytes=0', 'history.persistence="none"',
@@ -21,12 +23,25 @@ const codexOverrides = ['approval_policy="never"', 'forced_login_method="chatgpt
     'features.computer_use=false', 'features.multi_agent=false', 'features.multi_agent_v2=false',
     'features.remote_plugin=false', 'features.plugins=false', 'features.hooks=false', 'features.image_generation=false',
     'features.view_image=false', 'features.goals=false', 'features.skill_search=false', 'features.skill_mcp_dependency_install=false',
-    'features.skip_host_skill_discovery=true', 'mcp_servers={}'].flatMap((setting) => ['-c', setting]);
+    'features.skip_host_skill_discovery=true', 'mcp_servers={}'];
+const codexOverrides = settings.flatMap((setting) => ['-c', setting]);
+
+/**
+ * A worker of the agent loop: the same isolation, but with Codex's own shell and patch tools.
+ * Nothing asks for approval ("never"): the sandbox is the limit. read-only cannot change anything;
+ * workspace-write can change only the project folder, and has no network.
+ */
+export const codexWorkArgs = (permission: Permission, { model, effort }: ModelChoice): string[] => [
+  'exec', '--json', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--strict-config',
+  '--sandbox', permission === 'read' ? 'read-only' : 'workspace-write', '--skip-git-repo-check', '--color', 'never',
+  ...settings.filter((setting) => !/^features\.(shell_tool|unified_exec)=/.test(setting)).flatMap((setting) => ['-c', setting]),
+  '-c', 'sandbox_workspace_write.network_access=false', '-c', `model_reasoning_effort="${effort}"`, ...(model ? ['--model', model] : []), '-'];
 
 // No prompt/RPC: stdin is closed immediately. This loads the version's strict
 // config parser in an empty temporary CLI home, without reading/copying auth.
 export const codexConfigCheckArgs = ['app-server', '--stdio', '--strict-config',
-  ...codexOverrides, '-c', 'sandbox_mode="read-only"'] as const;
+  // The one extra setting of a worker run is checked by the same parser.
+  ...codexOverrides, '-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_mode="read-only"'] as const;
 
 export const codexExecArgs = [
   'exec', '--json', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--strict-config',
@@ -34,11 +49,16 @@ export const codexExecArgs = [
   '-',
 ] as const;
 
+type Job = ({ schema: object } | { project: string; minutes: number; permission: Permission }) & ModelChoice;
+type Result = ProviderResponse & { usage?: AgentUsage; commands?: string[] };
+
 interface Dependencies {
   discover?: () => Promise<CliCommand>;
   run?: CliRunner;
   environment?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  /** Replaces the per-round time limit of a worker run. */
+  workTimeoutMs?: number;
 }
 
 export class CodexCliProvider implements AIProvider {
@@ -49,6 +69,7 @@ export class CodexCliProvider implements AIProvider {
   readonly #run: CliRunner;
   readonly #env: NodeJS.ProcessEnv;
   readonly #timeoutMs: number;
+  readonly #workTimeoutMs?: number;
   #status: LocalCliStatus;
   #authenticated = false;
   #checking?: Promise<void>;
@@ -64,6 +85,7 @@ export class CodexCliProvider implements AIProvider {
     this.#discover = dependencies.discover ?? (() => findCodex(this.#env));
     this.#run = dependencies.run ?? runCliProcess;
     this.#timeoutMs = dependencies.timeoutMs ?? 60_000;
+    this.#workTimeoutMs = dependencies.workTimeoutMs;
     this.#status = { state: enabled ? 'installed' : 'disabled' };
   }
 
@@ -118,6 +140,8 @@ export class CodexCliProvider implements AIProvider {
     // Help validates syntax only; the separate no-RPC probe also loads config.
     const config = await this.#run(command, [...codexExecArgs.slice(0, -1), '--help'], options);
     if (config.code !== 0) throw new ProviderError('CLI_OPTIONS_INVALID');
+    const worker = await this.#run(command, [...codexWorkArgs('edit', { model: '', effort: 'low' }).slice(0, -1), '--help'], options);
+    if (worker.code !== 0) throw new ProviderError('CLI_OPTIONS_INVALID');
     const checkHelp = await this.#run(command, ['app-server', '--help'], options);
     if (checkHelp.code !== 0 || !['--stdio', '--strict-config'].every((option) => checkHelp.stdout.includes(option))) throw new ProviderError('CLI_OPTIONS_INVALID');
     const configHome = path.join(cwd, 'configuration-check-home');
@@ -171,14 +195,24 @@ export class CodexCliProvider implements AIProvider {
     return this.start(input, { schema, ...choice }, { signal });
   }
 
-  private start(input: string, decision?: { schema: object } & ModelChoice, options?: ProviderExecutionOptions): Promise<ProviderResponse & { usage?: AgentUsage }> {
+  /** Main-only: a worker of the agent loop, inside the selected project folder. */
+  async work(project: string, input: string, noReport: string, choice: ModelChoice & { minutes: number; permission: Permission }, signal: AbortSignal): Promise<ExecutionResult> {
+    if (!this.#enabled) throw new ProviderError('CLI_DISABLED');
+    if (this.#terminationFailed) throw new ProviderError('CLI_TERMINATION_FAILED');
+    if (this.#work || this.#checking) throw new ProviderError('BUSY');
+    const { output, usage, commands = [] } = await this.start(input, { project, ...choice }, { signal });
+    return { report: output || noReport, denials: [], commands, usage };
+  }
+
+  private start(input: string, job?: Job, options?: ProviderExecutionOptions): Promise<Result> {
     this.#controller = new AbortController();
     const signal = options?.signal ? AbortSignal.any([options.signal, this.#controller.signal]) : this.#controller.signal;
-    this.#work = this.work(input, decision, signal);
+    this.#work = this.run(input, job, signal);
     return this.#work.finally(() => { this.#work = undefined; this.#controller = undefined; });
   }
 
-  private async work(input: string, decision: ({ schema: object } & ModelChoice) | undefined, signal: AbortSignal): Promise<ProviderResponse & { usage?: AgentUsage }> {
+  private async run(input: string, job: Job | undefined, signal: AbortSignal): Promise<Result> {
+    const decision = job && 'schema' in job ? job : undefined; const task = job && 'project' in job ? job : undefined;
     const cwd = await mkdtemp(path.join(tmpdir(), 'seohokim-codex-run-'));
     try {
       const command = await this.inspect(cwd, signal);
@@ -191,18 +225,22 @@ export class CodexCliProvider implements AIProvider {
         await writeFile(file, JSON.stringify(decision.schema));
         args.splice(-1, 0, '--output-schema', file, '-c', `model_reasoning_effort="${decision.effort}"`, ...(decision.model ? ['--model', decision.model] : []));
       }
-      const result = await this.#run(command, args, { cwd, env: this.#env, signal, input, timeoutMs: this.#timeoutMs });
+      const result = task
+        ? await this.#run(command, codexWorkArgs(task.permission, task), { cwd: task.project, env: this.#env, signal, input, timeoutMs: this.#workTimeoutMs ?? task.minutes * 60_000, stdoutLimit: 32 * 1_048_576 })
+        : await this.#run(command, args, { cwd, env: this.#env, signal, input, timeoutMs: this.#timeoutMs });
       throwIfCancelled(signal);
-      if (result.code !== 0) throw new ProviderError(cliFailure(`${result.stderr}\n${result.stdout}`));
-      const output = parseCodexEvents(result.stdout);
+      if (result.code !== 0) throw cliError(`${result.stderr}\n${result.stdout}`);
+      const work = task && parseCodexWork(result.stdout);
+      const output = work ? work.report : parseCodexEvents(result.stdout);
       this.#status.state = 'ready'; this.#status.lastExecution = 'completed';
-      const usage = decision && codexUsage(result.stdout);
-      return { output, ...(usage ? { usage } : {}) };
+      const usage = job && codexUsage(result.stdout);
+      return { output, ...(work ? { commands: work.commands } : {}), ...(usage ? { usage } : {}) };
     } catch (cause) {
       this.failure(cause);
       this.#status.lastExecution = cause instanceof ProviderError && cause.code === 'CANCELLED' ? 'cancelled' : 'failed';
       if (this.#status.lastExecution === 'cancelled') this.#status.state = this.#authenticated ? 'ready' : 'login_required';
-      throw this.#error;
+      // The reset time of a usage limit is needed to continue afterwards.
+      throw cause instanceof UsageLimitError ? cause : this.#error;
     } finally {
       // Only the directory returned by mkdtemp for this invocation is removed.
       await rm(cwd, { recursive: true, force: true });

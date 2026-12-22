@@ -4,8 +4,26 @@ import path from 'node:path';
 import { _electron } from 'playwright-core';
 
 export const background = process.argv.includes('--background');
+/** Everything the preload script exposes to the page, and nothing else. */
+export const bridgeMethods = ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration',
+  'saveConfiguration', 'saveHistory', 'selectOllamaModel', 'selectTextFiles', 'testConnection',
+  'answerAgent', 'cancelAgentLogin', 'getAgentAccounts', 'getAgentState', 'loginAgent', 'resumeAgent', 'retryAgentSave', 'selectAgentProject', 'startAgent', 'stopAgent', 'updateAgent'].sort();
 
-export async function launchDesktop(options) {
+// The app opens on the agent loop. The older checks drive the Loop page, so their first window is taken there.
+function onLoopPage(desktop, options) {
+  if (options.startPage === 'agent') return desktop;
+  const firstWindow = desktop.firstWindow.bind(desktop);
+  const openLoop = (page) => page.getByRole('button', { name: 'Loop', exact: true }).click();
+  desktop.firstWindow = async (...args) => {
+    const page = await firstWindow(...args); const reload = page.reload.bind(page);
+    page.reload = async (...options) => { const response = await reload(...options); await openLoop(page); return response; };
+    await openLoop(page); return page;
+  };
+  return desktop;
+}
+export async function launchDesktop({ startPage, ...options }) { return onLoopPage(await launch(options), { startPage }); }
+
+async function launch(options) {
   if (!background) return _electron.launch(options);
   const profileArg = options.args.find((arg) => arg.startsWith('--user-data-dir='));
   assert.ok(profileArg, 'Background smoke requires an isolated profile.');

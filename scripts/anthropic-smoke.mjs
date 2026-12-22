@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { launchDesktop, captureDesktop, background } from './smoke-window.mjs';
+import { launchDesktop, captureDesktop, background, bridgeMethods } from './smoke-window.mjs';
 
 const live = process.argv.includes('--live');
 const development = process.argv.includes('--dev');
@@ -138,7 +138,7 @@ async function noSecrets(page) {
   for (const key of [secret, replacement, openaiSecret, fallback]) assert.ok(!text.includes(key), 'No credentials in public objects, DOM or logs.');
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
   assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()),
-    ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'saveHistory', 'selectOllamaModel', 'selectTextFiles', 'testConnection']);
+    bridgeMethods);
 }
 async function loop(page, id, expected) {
   await page.getByRole('navigation').getByRole('button', { name: 'Loop', exact: true }).click();

@@ -1,25 +1,41 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { AGENT_TEXT, needsApproval, normalizeText, parseDecision } from '../src/domain/agent-loop.ts';
-import type { AgentDecision, AgentEndStatus, AgentFailure, AgentSettings, AgentRound, AgentRun, AgentStatus, AgentUsage, AskSource, DirectorKind } from '../src/domain/agent-loop.ts';
+import { AGENT_TEXT, agentActive, needsApproval, normalizeText, parseDecision, roundLimit } from '../src/domain/agent-loop.ts';
+import type { AgentDecision, AgentEndStatus, AgentFailure, AgentSettings, AgentRound, AgentRun, AgentStatus, AgentUsage, AskSource, DirectorKind, Language, Worker } from '../src/domain/agent-loop.ts';
 import { ProviderError } from '../src/providers/provider-error.ts';
-import { directorPrompt, executorPrompt } from './agent-prompts.ts';
+import { agentTexts, directorPrompt, executorPrompt } from './agent-prompts.ts';
+import { UsageLimitError } from './usage-limit.ts';
 
-export interface ExecutionResult { report: string; denials: string[]; usage?: AgentUsage }
+/** `commands`: what a worker without a command list (Codex) actually ran, for the app's own check. */
+export interface ExecutionResult { report: string; denials: string[]; commands?: string[]; usage?: AgentUsage }
+/** Both calls read the director, the workers and the models from the run at call time: they can change while it runs. */
 export interface AgentPorts {
   /** Returns the raw structured answer; this engine alone validates it. */
-  direct(prompt: string, signal: AbortSignal): Promise<{ answer: unknown; usage?: AgentUsage }>;
+  direct(run: Readonly<AgentRun>, prompt: string, signal: AbortSignal): Promise<{ answer: unknown; usage?: AgentUsage }>;
   /** Every call is a new session: nothing from an earlier round remains except what the prompt carries. */
-  execute(prompt: string, commands: readonly string[], signal: AbortSignal): Promise<ExecutionResult>;
-  /** Independent observation of changed files, collected by the app rather than claimed by the executor. */
+  execute(run: Readonly<AgentRun>, worker: Worker, prompt: string, signal: AbortSignal): Promise<ExecutionResult>;
+  /** Independent observation of changed files, collected by the app rather than claimed by a worker. */
   evidence(signal: AbortSignal): Promise<string>;
   save(run: AgentRun): Promise<void>;
   /** Told about every status change, for notifications. Must not affect the run. */
-  status?(status: AgentStatus): void;
+  status?(status: AgentStatus, language: Language): void;
 }
 export interface AgentLoopInput {
-  director: DirectorKind; settings: AgentSettings; projectName: string; goal: string; criteria: string; maxRounds: number; commands: string[];
+  director: DirectorKind; settings: AgentSettings; language: Language; projectName: string; goal: string; criteria: string; maxRounds: number; commands: string[];
 }
+export type AgentChange = Pick<AgentLoopInput, 'director' | 'settings' | 'maxRounds'>;
+export interface AgentTiming {
+  /** Pause before the single second attempt after a temporary error. */
+  retryDelayMs: number;
+  /** How long to wait when the CLI did not say when a usage limit ends. */
+  limitPollMs: number;
+  /** Added to a stated reset time. */
+  limitMarginMs: number;
+  /** A limit that has not ended after this long stops the run. */
+  limitMaxMs: number;
+  tickMs: number;
+}
+const timing: AgentTiming = { retryDelayMs: 3_000, limitPollMs: 10 * 60_000, limitMarginMs: 60_000, limitMaxMs: 8 * 24 * 3_600_000, tickMs: 30_000 };
 
 export function agentFailure(cause: unknown, side: 'director' | 'executor'): AgentFailure {
   switch (cause instanceof ProviderError ? cause.code : undefined) {
@@ -39,16 +55,18 @@ export function agentFailure(cause: unknown, side: 'director' | 'executor'): Age
 const retryable = (failure: AgentFailure) => failure === 'director_error' || failure === 'executor_error' || failure === 'invalid_json';
 const now = () => new Date().toISOString();
 
-/** One run. Every stop condition is decided here, never by either AI. */
+/** One run. Every stop condition is decided here, never by an AI. */
 export class AgentLoop {
   readonly #run: AgentRun;
   readonly #ports: AgentPorts;
   readonly #controller = new AbortController();
-  readonly #retryDelay: number;
+  readonly #timing: AgentTiming;
   #work: Promise<void>;
-  constructor(input: AgentLoopInput, ports: AgentPorts, retryDelayMs = 3_000) {
-    this.#ports = ports; this.#retryDelay = retryDelayMs;
-    this.#run = { id: randomUUID(), goal: input.goal, criteria: input.criteria, director: input.director, settings: { ...input.settings }, usage: { input: 0, output: 0 }, retries: 0, projectName: input.projectName,
+  #limitSince?: number;
+  #wake?: AbortController;
+  constructor(input: AgentLoopInput, ports: AgentPorts, options: Partial<AgentTiming> = {}) {
+    this.#ports = ports; this.#timing = { ...timing, ...options };
+    this.#run = { id: randomUUID(), goal: input.goal, criteria: input.criteria, director: input.director, settings: structuredClone(input.settings), language: input.language, usage: { input: 0, output: 0 }, retries: 0, projectName: input.projectName,
       maxRounds: input.maxRounds, allowedCommands: [...input.commands], rounds: [], questions: [],
       status: 'running', phase: 'directing', createdAt: now() };
     this.#work = this.loop();
@@ -56,24 +74,53 @@ export class AgentLoop {
   }
   private status(status: AgentStatus): void {
     this.#run.status = status;
-    try { this.#ports.status?.(status); } catch { /* a notification never stops a run */ }
+    try { this.#ports.status?.(status, this.#run.language); } catch { /* a notification never stops a run */ }
   }
   private count(usage?: AgentUsage): void {
     if (usage) { this.#run.usage.input += usage.input; this.#run.usage.output += usage.output; }
   }
-  /** One more attempt for a temporary failure. Sign-in, limits, time-outs and a stop are never retried. */
-  private async attempt<T>(side: 'director' | 'executor', work: (retry: boolean) => Promise<T>): Promise<T> {
+  /**
+   * A usage limit is waited out and the same step tried again, as often as needed.
+   * Any other temporary failure gets one more attempt. Sign-in problems, time-outs and a stop are never retried.
+   */
+  private async attempt<T>(side: 'director' | 'executor', work: (again: boolean) => Promise<T>): Promise<T> {
     const { signal } = this.#controller;
-    try { return await work(false); }
-    catch (cause) {
-      if (signal.aborted || !retryable(agentFailure(cause, side))) throw cause;
-      this.#run.retries += 1;
-      await delay(this.#retryDelay, undefined, { signal });
-      return work(true);
+    let again = false; let temporary = 0;
+    for (;;) {
+      try { const result = await work(again); this.#limitSince = undefined; return result; }
+      catch (cause) {
+        const failure = agentFailure(cause, side);
+        if (signal.aborted) throw cause;
+        if (failure === 'usage_limit') { if (!await this.waitForReset(cause)) throw cause; }
+        else {
+          if (!retryable(failure) || temporary++) throw cause;
+          this.#run.retries += 1;
+          await delay(this.#timing.retryDelayMs, undefined, { signal });
+        }
+        again = true;
+      }
     }
   }
+  /** False when the limit has lasted too long to keep waiting. */
+  private async waitForReset(cause: unknown): Promise<boolean> {
+    const run = this.#run; const { signal } = this.#controller; const { limitPollMs, limitMarginMs, limitMaxMs, tickMs } = this.#timing;
+    const start = Date.now();
+    this.#limitSince ??= start;
+    if (start - this.#limitSince > limitMaxMs) return false;
+    const stated = cause instanceof UsageLimitError ? cause.resetAt : undefined;
+    const at = stated !== undefined && stated > start ? stated + limitMarginMs : start + limitPollMs;
+    const { phase } = run; const wake = this.#wake = new AbortController();
+    run.resumeAt = new Date(at).toISOString(); run.phase = 'idle'; this.status('waiting_limit');
+    try {
+      // Short steps against the wall clock, so a PC that slept neither stretches nor skips the wait.
+      while (Date.now() < at) await delay(Math.min(tickMs, at - Date.now()), undefined, { signal: AbortSignal.any([signal, wake.signal]) });
+    } catch (stopped) { if (signal.aborted) throw stopped; /* woken: try now */ }
+    finally { delete run.resumeAt; this.#wake = undefined; }
+    run.phase = phase; this.status('running');
+    return true;
+  }
   get snapshot(): AgentRun { return structuredClone(this.#run); }
-  get active(): boolean { return this.#run.status === 'running' || this.#run.status === 'waiting_user'; }
+  get active(): boolean { return agentActive(this.#run.status); }
   /** Settles when the run pauses for the user or has ended and been saved. */
   settled(): Promise<void> { return this.#work; }
 
@@ -84,6 +131,20 @@ export class AgentLoop {
     this.#run.allowedCommands = [...new Set([...this.#run.allowedCommands, ...commands])];
     this.#work = this.loop();
     this.status('running');
+    return true;
+  }
+  /** Applies to every call that starts afterwards; a call in progress finishes as it began. */
+  update(change: AgentChange): boolean {
+    if (!this.active) return false;
+    Object.assign(this.#run, { director: change.director, settings: structuredClone(change.settings), maxRounds: change.maxRounds });
+    // Another account or model may not be limited: try at once.
+    this.#wake?.abort();
+    return true;
+  }
+  /** Ends the wait for a usage limit and tries now. */
+  resume(): boolean {
+    if (this.#run.status !== 'waiting_limit') return false;
+    this.#wake?.abort();
     return true;
   }
   async stop(): Promise<void> {
@@ -105,7 +166,7 @@ export class AgentLoop {
     await this.save();
   }
   private ask(source: AskSource, reason: string): void {
-    this.#run.questions.push({ afterRound: this.#run.rounds.length, source, reason });
+    this.#run.questions.push({ afterRound: this.#run.rounds.length, source, reason: reason.slice(0, AGENT_TEXT.instruction).toWellFormed() });
     this.#run.phase = 'idle'; this.status('waiting_user');
   }
   /** Same denied actions, or the same unresolved reason/instruction, after two consecutive rounds. */
@@ -118,18 +179,18 @@ export class AgentLoop {
   }
 
   private async loop(): Promise<void> {
-    const run = this.#run; const { signal } = this.#controller;
+    const run = this.#run; const { signal } = this.#controller; const text = agentTexts[run.language];
     let side: 'director' | 'executor' = 'director';
     try {
       while (true) {
         side = 'director'; run.phase = 'directing';
         const evidence = run.rounds.length ? await this.#ports.evidence(signal) : '';
-        const review = directorPrompt(run, evidence);
         const decision = await this.attempt('director', async () => {
-          const { answer, usage } = await this.#ports.direct(review, signal);
+          const workers = run.settings.workers.length;
+          const { answer, usage } = await this.#ports.direct(run, directorPrompt(run, evidence), signal);
           this.count(usage);
           signal.throwIfAborted();
-          const parsed = parseDecision(answer);
+          const parsed = parseDecision(answer, workers);
           // "done" before anything ran cannot have been reviewed.
           if (!parsed || (parsed.decision === 'done' && !run.rounds.length)) throw new ProviderError('CLI_OUTPUT_INVALID');
           return parsed;
@@ -140,25 +201,35 @@ export class AgentLoop {
         if (decision.decision === 'done') return await this.finish('completed');
         if (decision.decision === 'ask_user') return this.ask('director', decision.reason);
         if (repeated) return await this.finish('failed', 'repeated_failure');
-        if (run.rounds.length >= run.maxRounds) return await this.finish('max_reached');
-        if (needsApproval(decision.nextInstruction)) return this.ask('risky',
-          `삭제·배포·push·결제·외부 전송으로 보이는 지시라서 실행하지 않았습니다.\n${decision.nextInstruction}`.slice(0, AGENT_TEXT.instruction).toWellFormed());
+        if (run.rounds.length >= roundLimit(run.maxRounds)) return await this.finish('max_reached');
+        if (needsApproval(decision.nextInstruction)) return this.ask('risky', `${text.risky}\n${decision.nextInstruction}`);
 
-        const round: AgentRound = { index: run.rounds.length + 1, instruction: decision.nextInstruction, startedAt: now(), denials: [] };
-        const prompt = executorPrompt(run, round.instruction);
+        const earlier = [...run.rounds];
+        // The settings can change before each attempt, so the worker is resolved inside it.
+        const assigned = () => { const index = Math.min(decision.worker, run.settings.workers.length) - 1; return { index, worker: run.settings.workers[index]! }; };
+        const first = assigned();
+        const round: AgentRound = { index: run.rounds.length + 1, instruction: decision.nextInstruction, startedAt: now(), denials: [],
+          worker: first.index + 1, kind: first.worker.kind, model: first.worker.model };
         run.rounds.push(round);
         side = 'executor'; run.phase = 'executing';
-        const result = await this.attempt('executor', (retry) => this.#ports.execute(retry
-          ? `${prompt}\n- 직전 시도가 오류로 끝났습니다. 이미 바뀐 파일이 있을 수 있으니 현재 상태를 먼저 확인하고 이어서 하세요.` : prompt, run.allowedCommands, signal));
+        const result = await this.attempt('executor', (again) => {
+          const { index, worker } = assigned();
+          Object.assign(round, { worker: index + 1, kind: worker.kind, model: worker.model });
+          const prompt = executorPrompt(run, worker, round.instruction, earlier);
+          return this.#ports.execute(run, worker, again ? `${prompt}\n${text.retry}` : prompt, signal);
+        });
         this.count(result.usage);
         signal.throwIfAborted();
         round.report = result.report.length > AGENT_TEXT.report
-          ? `${result.report.slice(0, AGENT_TEXT.report - 40).toWellFormed()}\n[보고가 길어 이후 내용을 생략했습니다]` : result.report.toWellFormed();
+          ? `${result.report.slice(0, AGENT_TEXT.report - 40).toWellFormed()}\n${text.truncated}` : result.report.toWellFormed();
         round.denials = result.denials; round.completedAt = now();
         if (round.denials.length) {
           if (this.repeated()) return await this.finish('failed', 'repeated_failure');
-          return this.ask('denied', `허용되지 않은 작업이 거절되었습니다: ${round.denials.join(', ')}`.slice(0, AGENT_TEXT.instruction).toWellFormed());
+          return this.ask('denied', `${text.denied} ${round.denials.join(', ')}`);
         }
+        // A worker without a command list is checked afterwards: its sandbox is the limit, this is the notice.
+        const flagged = (result.commands ?? []).filter(needsApproval);
+        if (flagged.length) return this.ask('risky', `${text.ran}\n${flagged.slice(0, 10).join('\n')}`);
       }
     } catch (cause) {
       const failure = agentFailure(cause, side);

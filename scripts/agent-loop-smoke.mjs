@@ -14,69 +14,135 @@ const artifacts = path.join(root, 'artifacts'); await mkdir(artifacts, { recursi
 const project = path.join(profile, 'sample-project'); await mkdir(project); execFileSync('git', ['init', '-q', project]);
 await writeFile(path.join(project, 'draft.txt'), 'draft');
 const state = path.join(profile, 'state.json'); const entry = path.join(profile, 'agent-test.cjs');
-const go = (nextInstruction, reason) => ({ decision: { decision: 'continue', reason, nextInstruction } });
+const pick = (nextInstruction, reason, worker) => ({ decision: { decision: 'continue', reason, nextInstruction, worker } });
+const limit = { result: { is_error: true, api_error_status: 429, result: "You've hit your limit · resets 3pm (Asia/Seoul)" }, code: 1 };
 await writeFile(state, JSON.stringify({ auth: { loggedIn: false },
-  director: [go('README에 사용법을 추가하세요.', '사용법이 없습니다.'), go('테스트로 확인하세요.', '확인 결과가 없습니다.'), { decision: { decision: 'done', reason: '기준을 충족했습니다.', nextInstruction: '' } }, go('다음 작업', '새 작업')],
-  executor: [{ report: 'README를 수정했습니다. <b>태그</b>', denied: ['npm test'] }, { report: '테스트가 통과했습니다.' }, { hang: true }] }));
+  director: [pick('README에 사용법을 추가하세요.', '사용법이 없습니다.', 1), pick('테스트로 확인하세요.', '확인 결과가 없습니다.', 2),
+    { decision: { decision: 'done', reason: '기준을 충족했습니다.', nextInstruction: '', worker: 1 } }, pick('문장을 다듬으세요.', '더 다듬을 수 있습니다.', 1)],
+  executor: [{ report: 'README를 수정했습니다. <b>태그</b>', denied: ['npm test'] }, { report: '테스트가 통과했습니다.', ran: ['bash -lc "npm test"'] }, limit, { hang: true }] }));
 // Test-only injection before loading main. The product accepts no fake CLI path.
 await writeFile(entry, `const Module=require('node:module'); const original=Module._load; const {dialog}=require('electron');
 const command=(kind)=>async()=>({file:${JSON.stringify(process.execPath)},prefix:[${JSON.stringify(path.join(root, 'tests/fixtures/agent-cli.mjs'))},kind,${JSON.stringify(state)}]});
 const {ClaudeCode}=require(${JSON.stringify(path.join(root, 'dist-electron/electron/claude-code.js'))});
+const codex=require(${JSON.stringify(path.join(root, 'dist-electron/electron/providers/codex-cli.js'))});
 dialog.showOpenDialog=async()=>({canceled:false,filePaths:[${JSON.stringify(project)}]});
 Module._load=function(name,...rest){
  if(name==='./claude-code.js')return {ClaudeCode:class extends ClaudeCode{constructor(){super({discover:command('claude')});}}};
+ if(name==='./providers/codex-cli.js')return {...codex,CodexCliProvider:class extends codex.CodexCliProvider{constructor(enabled,options){super(enabled,{...options,discover:command('codex')});}}};
  return original.call(this,name,...rest);
 };
 require(${JSON.stringify(path.join(root, 'dist-electron/electron/main.cjs'))});
 `);
 const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
 const extra = process.platform === 'linux' ? ['--no-sandbox'] : [];
-const open = (args) => launchDesktop({ executablePath: electron, args: [entry, ...args, ...extra, `--user-data-dir=${profile}`], cwd: root, env, timeout: 30_000 });
+const open = (args) => launchDesktop({ startPage: 'agent', executablePath: electron, args: [entry, ...args, ...extra, `--user-data-dir=${profile}`], cwd: root, env, timeout: 30_000 });
 const errors = []; let desktop;
 try {
   desktop = await open([]); const page = await desktop.firstWindow();
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.getByRole('button', { name: '에이전트 반복', exact: true }).click();
+  const shot = (name) => captureDesktop(desktop, page, { path: path.join(artifacts, `${name}.png`), fullPage: true });
+  // The agent loop is the first screen. Nothing can be requested before the setup is complete.
+  await page.getByTestId('agent-page').waitFor();
+  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0, 'Nothing is stored before the user chooses something.');
   const account = (kind, value) => page.locator(`[data-account="${kind}"][data-state="${value}"]`);
-  await account('claude', 'login_required').waitFor(); await captureDesktop(desktop, page, { path: path.join(artifacts, 'agent-accounts.png'), fullPage: true });
+  await account('claude', 'login_required').waitFor(); await account('codex', 'ready').waitFor();
+  const todo = page.getByTestId('agent-todo'); const goal = page.locator('#agent-goal'); const start = page.getByRole('button', { name: '시작', exact: true });
+  assert.match(await todo.textContent(), /Claude 로그인 · 프로젝트 폴더 선택/); assert.equal(await goal.isDisabled(), true); assert.equal(await start.isDisabled(), true);
+  await shot('agent-setup');
   await account('claude', 'login_required').getByRole('button', { name: '로그인', exact: true }).click(); await account('claude', 'ready').waitFor();
-  const start = page.getByRole('button', { name: '반복 시작', exact: true });
-  await page.locator('#agent-goal').fill('README에 사용법 추가'); await page.locator('#agent-criteria').fill('사용법이 있고 테스트가 통과한다');
-  assert.equal(await page.locator('#agent-director-model').inputValue(), '');
-  await page.locator('#agent-director').selectOption('claude'); assert.equal(await page.locator('#agent-director-model').inputValue(), 'sonnet');
-  await page.locator('#agent-director-model').selectOption('haiku'); await page.locator('#agent-executor-model').selectOption('opus'); await page.locator('#agent-executor-effort').selectOption('high'); assert.equal(await page.locator('#agent-rounds').inputValue(), '5');
-  assert.equal(await page.locator('#agent-rounds option').count(), 10); assert.equal(await start.isDisabled(), true);
+  assert.equal(await todo.textContent(), '먼저 마쳐야 할 설정: 프로젝트 폴더 선택');
+
+  // Who directs and who works: the four tools, models, permissions.
+  const pressed = (id) => page.getByTestId(id).getAttribute('aria-pressed');
+  assert.equal(await pressed('agent-director-claude'), 'true'); assert.equal(await page.getByTestId('agent-director-model').inputValue(), 'sonnet');
+  await page.getByTestId('agent-director-codex').click(); assert.equal(await page.getByTestId('agent-director-model').inputValue(), '');
+  assert.ok((await page.getByTestId('agent-director-model').locator('option').allTextContents()).includes('gpt-6-luna'));
+  await page.getByTestId('agent-director-claude').click(); await page.getByTestId('agent-director-model').selectOption('haiku');
+  await page.getByTestId('agent-worker-1-model').selectOption('opus'); await page.getByTestId('agent-worker-1-effort').selectOption('high');
+  assert.deepEqual(await page.getByTestId('agent-worker-1-permission').locator('option').allTextContents(), ['읽기만', '파일 수정', '파일 수정 + 허용한 명령']);
+  assert.equal(await page.locator('#agent-commands').count(), 0);
+  await page.getByTestId('agent-worker-1-permission').selectOption('commands'); await page.locator('#agent-commands').waitFor();
+  await page.getByTestId('agent-add-worker').click(); await page.getByTestId('agent-worker-2-codex').click();
+  assert.deepEqual(await page.getByTestId('agent-worker-2-permission').locator('option').allTextContents(), ['읽기만', '폴더 안 수정과 명령 (네트워크 차단)']);
+  await page.getByText('Codex는 명령 목록 대신 자체 샌드박스로 제한됩니다.', { exact: false }).waitFor();
+  await page.getByTestId('agent-add-worker').click(); assert.equal(await page.getByTestId('agent-add-worker').count(), 0, 'At most three workers.');
+  await page.getByRole('button', { name: '작업하는 곳 3 빼기' }).click(); assert.equal(await page.getByTestId('agent-worker').count(), 2);
+  // When to stop: until done, or after a number of rounds.
+  assert.equal(await page.getByTestId('agent-rounds').inputValue(), '5'); assert.equal(await page.getByTestId('agent-rounds').locator('option').count(), 30);
+  await page.getByTestId('agent-until-done').check(); await page.getByTestId('agent-limited').check(); await page.getByTestId('agent-rounds').selectOption('4');
+
   await page.getByRole('button', { name: '폴더 선택' }).click();
   await page.getByTestId('agent-warning').getByText('커밋하지 않은 변경이 1개', { exact: false }).waitFor();
-  assert.equal(await start.isDisabled(), true); await page.getByTestId('agent-warning').getByRole('checkbox').check();
+  assert.equal(await todo.textContent(), '먼저 마쳐야 할 설정: 프로젝트 경고 확인'); assert.equal(await goal.isDisabled(), true);
+  await page.getByTestId('agent-warning').getByRole('checkbox').check();
+  assert.equal(await todo.count(), 0); assert.equal(await goal.isDisabled(), false);
+  await page.getByRole('heading', { name: 'Claude에게 맡길 일을 적으세요' }).waitFor();
+  assert.equal(await start.isDisabled(), true, 'The request itself is the last step.');
+  await goal.fill('README에 사용법 추가'); await page.locator('#agent-criteria').fill('사용법이 있고 테스트가 통과한다');
+  await shot('agent-ready');
   await start.click();
   await page.locator('[data-testid="agent-run"][data-status="waiting_user"]').waitFor();
+  assert.equal(await page.getByTestId('agent-form').count(), 0, 'A run in progress replaces the form.');
   await page.locator('[data-testid="agent-question"][data-source="denied"]').getByText('Bash(npm test)', { exact: false }).waitFor();
-  await captureDesktop(desktop, page, { path: path.join(artifacts, 'agent-waiting.png'), fullPage: true });
+  await shot('agent-waiting');
   await page.locator('#agent-reply').fill('실행해도 됩니다.'); await page.locator('#agent-extra').fill('rm -rf .');
   assert.equal(await page.getByRole('button', { name: '답변하고 계속' }).isDisabled(), true);
   await page.locator('#agent-extra').fill('npm test'); await page.getByRole('button', { name: '답변하고 계속' }).click();
   await page.locator('[data-testid="agent-run"][data-status="completed"]').waitFor();
   assert.equal(await page.getByTestId('agent-round').count(), 2);
-  assert.equal(await page.getByTestId('agent-usage').textContent(), '사용 토큰: 입력 750 · 출력 50');
-  await page.getByTestId('agent-run').getByText('haiku(낮음) · 실행 AI Claude Code, opus(높음)', { exact: false }).waitFor();
+  // Three reviews and one task by the fake Claude (150 in / 10 out each), one task by the fake Codex (1 / 1).
+  assert.equal(await page.getByTestId('agent-usage').textContent(), '사용 토큰: 입력 601 · 출력 41');
+  assert.match(await page.locator('[data-round="1"] summary').textContent(), /1회차 · Claude Code opus · 보고 받음/);
+  assert.match(await page.locator('[data-round="2"][data-worker="2"] summary').textContent(), /2회차 · Codex  · 보고 받음 · 판정: 완료/);
   assert.equal(await page.locator('[data-round="1"] [data-testid="agent-report"]').textContent(), 'README를 수정했습니다. <b>태그</b>');
+  await page.getByTestId('agent-config').locator('summary').click();
+  for (const text of ['지시하는 곳: Claude, haiku (낮음)', '작업하는 곳 1: Claude Code, opus (높음) · 파일 수정 + 허용한 명령', '작업하는 곳 2: Codex, CLI 기본 모델 (낮음) · 폴더 안 수정과 명령 (네트워크 차단)', '끝내는 조건: 4회 반복하면 멈춤 · 한 번 작업 20분', '허용 명령: npm test'])
+    await page.getByTestId('agent-config').getByText(text, { exact: true }).waitFor();
   // safeStorage encryption is Windows-only; other platforms must refuse to write plaintext.
   await page.locator(`[data-testid="agent-history"][data-phase="${process.platform === 'win32' ? 'saved' : 'failed'}"]`).waitFor();
-  await captureDesktop(desktop, page, { path: path.join(artifacts, 'agent-completed.png'), fullPage: true });
+  await shot('agent-completed');
+
+  // A usage limit: the run waits, shows when it tries again, and continues at once after a change of model.
   await start.click();
+  const limited = page.getByTestId('agent-limit'); await limited.getByText('에 자동으로 다시 시도합니다.', { exact: false }).waitFor();
+  await page.locator('[data-testid="agent-run"][data-status="waiting_limit"]').waitFor(); await limited.getByRole('button', { name: '지금 다시 시도' }).waitFor();
+  await page.getByTestId('agent-live-settings').locator('summary').click();
+  const live = page.getByTestId('agent-live-settings'); assert.equal(await page.getByTestId('agent-apply').isDisabled(), true);
+  await live.getByTestId('agent-worker-1-model').selectOption('haiku'); await live.getByTestId('agent-until-done').check();
+  await shot('agent-limit');
+  await page.getByTestId('agent-apply').click();
   await page.locator('[data-testid="agent-run"][data-status="running"]').getByText('Claude Code가 작업하고 있습니다.').waitFor();
+  await live.getByText('적용했습니다. 다음 단계부터 바뀐 설정으로 진행합니다.').waitFor();
+  assert.match(await page.locator('[data-round="1"] summary').textContent(), /1회차 · Claude Code haiku · 작업 중/);
+  await page.getByText('회 · 완성될 때까지').waitFor();
   await page.getByRole('button', { name: '작업 중지', exact: true }).click();
   await page.locator('[data-testid="agent-run"][data-status="cancelled"]').waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
+
+  // English: the page reloads, stays on the same tab and shows the same run.
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await page.getByRole('heading', { name: 'Who directs, and who works?' }).waitFor();
+  assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+  await page.locator('[data-testid="agent-run"][data-status="cancelled"]').getByText('Stopped. Files changed before the stop are left as they are.').waitFor();
+  assert.deepEqual(await page.getByTestId('agent-worker-2-permission').locator('option').allTextContents(), ['read only', 'edit + sandboxed commands (no network)']);
+  assert.equal(await page.getByTestId('agent-director-model').inputValue(), 'haiku', 'Choices survive a restart.');
+  assert.equal(await page.getByTestId('agent-project').textContent(), 'sample-project', 'The chosen folder survives the reload.');
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-testid="agent-page"] *')].flatMap((node) => [...node.childNodes])
+    .filter((node) => node.nodeType === 3 && /[가-힣]/.test(node.textContent) && !node.parentElement.closest('.step-output, .request-preview, textarea, [lang="ko"]')).map((node) => node.textContent)
+    .filter((text) => text !== '사용법이 있고 테스트가 통과한다')), [], 'No Korean screen text is left in English: what the user and the AIs wrote stays as written.');
+  await shot('agent-english');
+  // Only the choices of this screen and the language are kept in the page. No request, report or folder.
+  assert.deepEqual(await page.evaluate(() => [Object.keys(localStorage).sort(), sessionStorage.length]), [['seohokim-loop:agent-plan', 'seohokim-loop:language'], 0]);
+  assert.doesNotMatch(await page.evaluate(() => JSON.stringify({ ...localStorage })), /README|sample-project|사용법/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
+  await page.getByRole('button', { name: '한국어', exact: true }).click(); await page.getByRole('heading', { name: '누가 지시하고, 누가 작업할까요?' }).waitFor();
   if (process.platform === 'win32') {
     await page.getByRole('button', { name: '기록', exact: true }).click();
     const card = page.getByTestId('history').locator('article').filter({ hasText: '완료 · 에이전트 반복' });
     await card.getByRole('button', { name: '기록 열기' }).click();
     await page.getByTestId('history-detail').getByText('기준을 충족했습니다.').waitFor();
   }
-  await page.reload(); await page.getByRole('button', { name: '에이전트 반복', exact: true }).click();
-  assert.equal(await page.locator('#agent-director-model').inputValue(), 'haiku', 'Choices survive a restart.');
   assert.deepEqual(errors, []);
-  console.log('PASS: account sign-in, settings, warning consent, denial, answer, completion, stop and history state. No model calls.');
-} finally { await desktop?.close(); await rm(profile, { recursive: true, force: true, maxRetries: 5 }); }
+  console.log('PASS: setup before request, four tools, several workers, permissions, stop conditions, denial, answer, completion, usage-limit wait, change while running, stop, Korean and English, history state. No model calls.');
+} catch (error) { console.error(error); process.exitCode = 1; }
+finally { await desktop?.close(); await rm(profile, { recursive: true, force: true, maxRetries: 5 }); }

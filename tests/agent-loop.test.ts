@@ -10,11 +10,14 @@ import { registerAgentIpc } from '../electron/agent-ipc.ts';
 import { registerHistoryIpc } from '../electron/history-ipc.ts';
 import { readGitState, resolveProject } from '../electron/agent-project.ts';
 import { ClaudeCode, claudeEnvironment, directorArgs, executorArgs, parseClaudeResult } from '../electron/claude-code.ts';
-import { CodexCliProvider } from '../electron/providers/codex-cli.ts';
+import { parseCodexWork } from '../electron/codex-events.ts';
+import { CodexCliProvider, codexWorkArgs } from '../electron/providers/codex-cli.ts';
+import { resetTime, UsageLimitError } from '../electron/usage-limit.ts';
+import type { AgentTiming } from '../electron/agent-loop.ts';
 import { LoopHistoryStore } from '../electron/history-store.ts';
 import { agentHistory, validateHistory } from '../src/domain/loop-history.ts';
-import { needsApproval, parseDecision, validCommand } from '../src/domain/agent-loop.ts';
-import type { AgentRun, DirectorKind, AgentSettings } from '../src/domain/agent-loop.ts';
+import { decisionSchema, needsApproval, parseDecision, validCommand } from '../src/domain/agent-loop.ts';
+import type { AgentRun, DirectorKind, AgentSettings, Worker } from '../src/domain/agent-loop.ts';
 import { readPreferences } from '../src/ui/agent-preferences.ts';
 import type { AgentStartInput } from '../src/application/agent-ipc.ts';
 import { ProviderError } from '../src/providers/provider-error.ts';
@@ -27,11 +30,14 @@ const go = (nextInstruction: string, reason = `이유: ${nextInstruction}`) => (
 const done = { decision: { decision: 'done', reason: '기준 충족', nextInstruction: '' } };
 const askUser = { decision: { decision: 'ask_user', reason: '어느 쪽인가요?', nextInstruction: '' } };
 interface Call { kind: string; role: string; args: string[]; input: string; cwd: string; env: string[]; schema?: string }
+const limit = { result: { is_error: true, api_error_status: 429, result: "You've hit your session limit" }, code: 1 };
 interface Script { director?: object[]; executor?: object[]; auth?: object; loginHang?: boolean; help?: string; codexLogin?: string; calls?: Call[]; pids?: number[] }
 
-const base: AgentSettings = { directorModel: '', directorEffort: 'low', executorModel: '', executorEffort: 'low', minutes: 20 };
+const worker = (change: Partial<Worker> = {}): Worker => ({ kind: 'claude', model: '', effort: 'low', permission: 'edit', ...change });
+const base: AgentSettings = { directorModel: '', directorEffort: 'low', workers: [worker()], minutes: 20 };
+const team = (...workers: Worker[]): AgentSettings => ({ ...base, workers });
 
-async function setup(script: Script, options: { git?: boolean; timeoutMs?: number } = {}) {
+async function setup(script: Script, options: { git?: boolean; timeoutMs?: number; timing?: Partial<AgentTiming> } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'agent-test-'))); roots.push(root);
   const project = path.join(root, 'project'); await mkdir(project);
   if (options.git !== false) execFileSync('git', ['init', '-q', project]);
@@ -44,9 +50,9 @@ async function setup(script: Script, options: { git?: boolean; timeoutMs?: numbe
     encrypt: async (value) => Buffer.from(value, 'utf8').map((byte) => byte ^ 0x5a) as Buffer,
     decrypt: async (value) => Buffer.from(value.map((byte) => byte ^ 0x5a)).toString('utf8') });
   const statuses: string[] = [];
-  const service = new AgentService({ retryDelayMs: 0, onStatus: (status) => { statuses.push(status); throw new Error('ignored'); }, selectFolder: async () => project,
+  const service = new AgentService({ timing: { retryDelayMs: 0, limitPollMs: 60, limitMarginMs: 0, tickMs: 10, ...options.timing }, onStatus: (status) => { statuses.push(status); throw new Error('ignored'); }, selectFolder: async () => project,
     claude: new ClaudeCode({ discover: command('claude'), environment, directorTimeoutMs: timeoutMs, executorTimeoutMs: timeoutMs }),
-    codex: new CodexCliProvider(true, { discover: command('codex'), environment, timeoutMs }),
+    codex: new CodexCliProvider(true, { discover: command('codex'), environment, timeoutMs, workTimeoutMs: timeoutMs }),
     save: async (run) => { await store.save(agentHistory(run)); } });
   const state = async (): Promise<Script> => JSON.parse(await readFile(file, 'utf8'));
   const run = async (): Promise<AgentRun> => { const reply = await service.getAgentState(); assert.ok(reply.ok && reply.value.run); return reply.value.run; };
@@ -54,10 +60,10 @@ async function setup(script: Script, options: { git?: boolean; timeoutMs?: numbe
     for (let n = 0; n < 600; n++) { const current = await run(); if (check(current)) return current; await new Promise((resolve) => setTimeout(resolve, 25)); }
     throw new Error(`Run did not settle: ${JSON.stringify(await run())}`);
   };
-  const settled = () => until((run) => run.status === 'waiting_user' || (run.status !== 'running' && run.historySave !== 'saving'));
+  const settled = () => until((run) => run.status === 'waiting_user' || (run.status !== 'running' && run.status !== 'waiting_limit' && run.historySave !== 'saving'));
   const input = async (overrides: Partial<AgentStartInput> = {}): Promise<AgentStartInput> => {
     const selected = await service.selectAgentProject(); assert.ok(selected.ok && selected.value);
-    return { projectId: selected.value.id, director: 'claude', settings: base, goal: '목표', criteria: '기준', maxRounds: 5, commands: [], acceptWarnings: false, ...overrides };
+    return { projectId: selected.value.id, director: 'claude', settings: base, language: 'ko', goal: '목표', criteria: '기준', maxRounds: 5, commands: [], acceptWarnings: false, ...overrides };
   };
   const start = async (overrides: Partial<AgentStartInput> = {}) => {
     const reply = await service.startAgent(await input(overrides)); assert.ok(reply.ok, JSON.stringify(reply)); return settled();
@@ -140,10 +146,9 @@ test('Done before any execution is not accepted', async () => {
 for (const [name, step, failure] of [
   ['broken output', { raw: '{"type":"resu' }, 'invalid_json'], ['other session', { session: 'another' }, 'invalid_json'],
   ['error exit', { raw: 'private diagnostic', code: 1 }, 'executor_error'],
-  ['usage limit', { result: { is_error: true, api_error_status: 429, result: "You've hit your session limit" }, code: 1 }, 'usage_limit'],
   ['login', { result: { is_error: true, result: 'Not logged in · Please run /login' }, code: 1 }, 'login_required'],
 ] as const) test(`Executor failure stops the loop: ${name}`, async () => {
-  // A temporary failure gets one more attempt; a limit or a lost sign-in stops at once.
+  // A temporary failure gets one more attempt; a lost sign-in stops at once.
   const temporary = failure === 'invalid_json' || failure === 'executor_error';
   const t = await setup({ director: [go('작업'), done], executor: [step, step] });
   const run = await t.start(); assert.equal(run.status, 'failed'); assert.equal(run.failure, failure); assert.equal(run.retries, temporary ? 1 : 0);
@@ -153,7 +158,7 @@ test('A temporary failure is retried once and the run continues', async () => {
   const t = await setup({ director: [{ decision: '완료했습니다' }, go('작업'), done], executor: [{ raw: 'private diagnostic', code: 1 }, { report: '다시 해서 끝냄' }] });
   const run = await t.start(); assert.equal(run.status, 'completed'); assert.equal(run.retries, 2); assert.equal(run.rounds.length, 1); assert.equal(run.rounds[0]!.report, '다시 해서 끝냄');
   const [first, second] = (await t.state()).calls!.filter((call) => call.role === 'executor');
-  assert.doesNotMatch(first!.input, /직전 시도가 오류/); assert.match(second!.input, /^작업[\s\S]*직전 시도가 오류/);
+  assert.doesNotMatch(first!.input, /직전 시도가 도중에/); assert.match(second!.input, /^작업[\s\S]*직전 시도가 도중에/);
 });
 test('Only a verified subscription login may start a model', async () => {
   for (const auth of [{ loggedIn: false }, { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty' }, { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'bedrock' },
@@ -175,7 +180,7 @@ test('The same unresolved failure twice in a row stops the loop', async () => {
 });
 test('A permission denial asks the user, an answer continues in a new session, and the same denial twice fails', async () => {
   const t = await setup({ director: [go('일'), go('이'), go('삼')], executor: [{ denied: ['npm test'] }, {}, {}] });
-  const run = await t.start({ maxRounds: 2 });
+  const run = await t.start({ maxRounds: 2, settings: team(worker({ permission: 'commands' })) });
   assert.equal(run.status, 'waiting_user'); assert.equal(run.questions[0]!.source, 'denied'); assert.match(run.questions[0]!.reason, /Bash\(npm test\)/);
   assert.deepEqual(await t.service.answerAgent({ runId: run.id, answer: '허용', commands: ['npm test && rm -rf .'] }), { ok: false, code: 'invalid' });
   assert.ok((await t.service.answerAgent({ runId: run.id, answer: '허용합니다', commands: ['npm test'] })).ok);
@@ -196,7 +201,7 @@ test('The hand-over stays small however long the reports are', async () => {
 test('Selected models and effort reach each CLI and the record', async () => {
   for (const [director, model] of [['claude', 'haiku'], ['codex', 'gpt-6-luna']] as const) {
     const t = await setup({ director: [go('일'), done], executor: [{}] });
-    const run = await t.start({ director, settings: { directorModel: model, directorEffort: 'low', executorModel: 'opus', executorEffort: 'high', minutes: 40 } }); assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
+    const run = await t.start({ director, settings: { directorModel: model, directorEffort: 'low', workers: [worker({ model: 'opus', effort: 'high' })], minutes: 40 } }); assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
     for (const { role, args, kind } of (await t.state()).calls!) {
       assert.equal(args[args.indexOf('--model') + 1], role === 'director' ? model : 'opus');
       if (kind === 'codex') assert.ok(args.includes('model_reasoning_effort="low"')); else assert.equal(args[args.indexOf('--effort') + 1], role === 'director' ? 'low' : 'high');
@@ -217,9 +222,11 @@ test('Accounts report the subscription state and sign in through the official CL
   await waiting.service.cancelAgentLogin(); assert.deepEqual(await login, { ok: true, value: 'login_required' }); assert.equal(waiting.service.pending, false);
 });
 test('Saved choices are restored and invalid ones fall back to the defaults', () => {
-  const defaults = readPreferences(null); assert.equal(defaults.maxRounds, 5); assert.equal(defaults.settings.claude.executorModel, 'sonnet');
-  for (const bad of ['', '{', 'null', '[]', '{"maxRounds":99,"settings":{"claude":{"executorModel":"x"}},"director":"y"}']) assert.deepEqual(readPreferences(bad), defaults);
-  const chosen = { ...defaults, director: 'claude' as const, maxRounds: 9, commandText: 'npm test', settings: { ...defaults.settings, claude: { ...base, directorModel: 'haiku', minutes: 60 } } };
+  const defaults = readPreferences(null); assert.equal(defaults.maxRounds, 5); assert.equal(defaults.director, 'claude');
+  assert.deepEqual(defaults.settings.workers, [worker({ model: 'sonnet' })]);
+  for (const bad of ['', '{', 'null', '[]', '{"maxRounds":99,"settings":{"workers":[{"kind":"x"}]},"director":"y"}']) assert.deepEqual(readPreferences(bad), defaults);
+  const chosen = { director: 'codex' as const, maxRounds: 0, commandText: 'npm test',
+    settings: { directorModel: 'gpt-6-luna', directorEffort: 'high' as const, workers: [worker({ permission: 'commands' }), worker({ kind: 'codex', permission: 'read' })], minutes: 60 } };
   assert.deepEqual(readPreferences(JSON.stringify(chosen)), chosen);
 });
 test('Risky instructions and director questions wait for the user, and waiting can be stopped', async () => {
@@ -241,9 +248,21 @@ test('Approval rules catch side effects without blocking ordinary code work', ()
   assert.equal(parseDecision('{"decision":"done","reason":"x","nextInstruction":""}')?.decision, 'done'); assert.equal(parseDecision(null), undefined);
 });
 test('CLI arguments: director has no tools, executor has no shell unless a command is allowed', () => {
-  const director = directorArgs({ model: '', effort: 'low' });
+  const director = directorArgs({ model: '', effort: 'low' }, 'rules', decisionSchema());
   assert.equal(director[director.indexOf('--tools') + 1], ''); assert.ok(director.includes('--restricted')); assert.ok(!director.includes('--model'));
-  const args = executorArgs('id', { model: '', effort: 'low' }, []); assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep,Edit,Write'); assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
+  const tools = (permission: Worker['permission'], commands: string[]) => { const args = executorArgs('id', { model: '', effort: 'low' }, permission, commands); assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
+    return [args[args.indexOf('--tools') + 1], args[args.indexOf('--allowedTools') + 1]]; };
+  assert.deepEqual(tools('edit', []), ['Read,Glob,Grep,Edit,Write', 'Read,Glob,Grep,Edit,Write']);
+  // The permission decides, not the list: without "commands" a listed command is not passed on.
+  assert.deepEqual(tools('edit', ['npm test']), ['Read,Glob,Grep,Edit,Write', 'Read,Glob,Grep,Edit,Write']);
+  assert.deepEqual(tools('read', ['npm test']), ['Read,Glob,Grep', 'Read,Glob,Grep']);
+  assert.deepEqual(tools('commands', []), ['Read,Glob,Grep,Edit,Write', 'Read,Glob,Grep,Edit,Write']);
+  assert.match(tools('commands', ['npm test'])[1]!, /^Read,Glob,Grep,Edit,Write,Bash\(npm test\)/);
+  for (const permission of ['read', 'edit'] as const) {
+    const codex = codexWorkArgs(permission, { model: 'gpt-6-luna', effort: 'low' }).join(' ');
+    assert.match(codex, permission === 'read' ? /--sandbox read-only/ : /--sandbox workspace-write/); assert.match(codex, /approval_policy="never"/); assert.match(codex, /network_access=false/);
+    assert.doesNotMatch(codex, /dangerously|danger-full-access|shell_tool=false|approve-for-me/); assert.match(codex, /--ignore-user-config --ignore-rules --strict-config/);
+  }
   const env = claudeEnvironment({ Path: `relative${path.delimiter}${homedir()}`, ANTHROPIC_API_KEY: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'x', CLAUDE_CODE_USE_BEDROCK: '1' });
   assert.deepEqual(env, { PATH: homedir() });
   assert.throws(() => parseClaudeResult({ stdout: '', stderr: "error: unknown option '--restricted'", code: 1 }), (cause: ProviderError) => cause.code === 'CLI_OPTIONS_INVALID');
@@ -261,7 +280,8 @@ test('Project warnings require consent and are re-checked at start', async () =>
 });
 test('Start input is validated, and a closed service launches nothing', async () => {
   const t = await setup({}); const input = await t.input();
-  for (const change of [{ maxRounds: 0 }, { maxRounds: 11 }, { maxRounds: 1.5 }, { goal: ' ' }, { criteria: '' }, { projectId: '/etc' }, { director: 'other' }, { settings: { ...base, directorModel: '--danger' } }, { settings: { ...base, directorModel: 'gpt-6-luna' } }, { settings: { ...base, minutes: 999 } }, { settings: { ...base, extra: 1 } as never }, { settings: {} as never }, { commands: ['rm a'] }, { extra: 1 }])
+  for (const change of [{ maxRounds: -1 }, { maxRounds: 31 }, { maxRounds: 1.5 }, { language: 'fr' }, { settings: team() }, { settings: team(worker(), worker(), worker(), worker()) },
+    { settings: team(worker({ kind: 'codex', permission: 'commands' })) }, { settings: team(worker({ kind: 'other' as never })) }, { settings: team(worker({ model: 'gpt-6-luna' })) }, { settings: team({ ...worker(), extra: 1 } as never) }, { goal: ' ' }, { criteria: '' }, { projectId: '/etc' }, { director: 'other' }, { settings: { ...base, directorModel: '--danger' } }, { settings: { ...base, directorModel: 'gpt-6-luna' } }, { settings: { ...base, minutes: 999 } }, { settings: { ...base, extra: 1 } as never }, { settings: {} as never }, { commands: ['rm a'] }, { extra: 1 }])
     assert.deepEqual(await t.service.startAgent({ ...input, ...change } as AgentStartInput), { ok: false, code: 'invalid' });
   const off = await setup({}); await off.service.close();
   assert.deepEqual(await off.service.getAgentState(), { ok: true, value: {} });
@@ -280,7 +300,7 @@ test('Agent IPC accepts only the exact main frame, and renderers cannot forge ag
   const removeAgent = registerAgentIpc(ipc, contents as never, 'file:///app', t.service);
   const removeHistory = registerHistoryIpc(ipc, contents as never, 'file:///app', t.store);
   const trusted = { sender: contents, senderFrame: mainFrame };
-  const names = [...handlers.keys()].filter((name) => name.includes(':agent:')); assert.equal(names.length, 9);
+  const names = [...handlers.keys()].filter((name) => name.includes(':agent:')); assert.equal(names.length, 11);
   for (const name of names) {
     for (const event of [{ sender: {}, senderFrame: mainFrame }, { sender: contents, senderFrame: { url: 'file:///app' } }])
       assert.deepEqual(await handlers.get(name)!(event), { ok: false, code: 'forbidden' });
@@ -293,6 +313,130 @@ test('Agent IPC accepts only the exact main frame, and renderers cannot forge ag
 test('Agent records reject unknown fields and inconsistent outcomes', async () => {
   const t = await setup({ director: [go('작업'), done] }); const record = agentHistory(await t.start());
   assert.ok(record.executionMode === 'agent'); assert.deepEqual(validateHistory(structuredClone(record)), record);
-  for (const broken of [{ ...record, extra: 1 }, { ...record, status: 'failed' }, { ...record, schemaVersion: 1 }, { ...record, agent: { ...record.agent, maxRounds: 11 } },
+  for (const broken of [{ ...record, extra: 1 }, { ...record, status: 'failed' }, { ...record, schemaVersion: 1 }, { ...record, agent: { ...record.agent, maxRounds: 31 } }, { ...record, agent: { ...record.agent, language: 'fr' } },
+    { ...record, agent: { ...record.agent, rounds: [{ ...record.agent.rounds[0], worker: 4 }] } }, { ...record, agent: { ...record.agent, rounds: [{ ...record.agent.rounds[0], kind: 'x' }] } },
     { ...record, agent: { ...record.agent, rounds: [{ ...record.agent.rounds[0], index: 2 }] } }]) assert.throws(() => validateHistory(broken));
+});
+
+test('A usage limit is waited out and the same step continues after the reset', async () => {
+  for (const side of ['director', 'executor'] as const) {
+    const t = await setup(side === 'director' ? { director: [limit, go('작업'), done], executor: [{ report: '끝' }] } : { director: [go('작업'), done], executor: [limit, { report: '이어서 끝냄' }] });
+    const run = await t.start(); assert.equal(run.status, 'completed'); assert.equal(run.retries, 0); assert.equal(run.rounds.length, 1); assert.equal(run.resumeAt, undefined);
+    assert.deepEqual(t.statuses, ['running', 'waiting_limit', 'running', 'completed']);
+    const executions = (await t.state()).calls!.filter((call) => call.role === 'executor');
+    if (side === 'executor') { assert.equal(executions.length, 2); assert.match(executions[1]!.input, /직전 시도가 도중에/); assert.equal(run.rounds[0]!.report, '이어서 끝냄'); }
+  }
+  const codex = await setup({ director: [{ fail: "You've hit your usage limit. Try again in 1 seconds." }, go('작업'), done], executor: [{}] });
+  assert.equal((await codex.start({ director: 'codex' })).status, 'completed'); assert.ok(codex.statuses.includes('waiting_limit'));
+});
+test('A limit wait shows when it ends, can be skipped, stopped, and gives up after too long', async () => {
+  const t = await setup({ director: [go('작업'), done], executor: [limit, { report: '끝' }] }, { timing: { limitPollMs: 3_600_000 } });
+  assert.ok((await t.service.startAgent(await t.input())).ok);
+  const waiting = await t.until((run) => run.status === 'waiting_limit');
+  assert.ok(Date.parse(waiting.resumeAt!) > Date.now() + 3_000_000); assert.equal(t.service.pending, true);
+  assert.deepEqual(await t.service.startAgent(await t.input().catch(() => ({}) as AgentStartInput)), { ok: false, code: 'busy' });
+  assert.deepEqual(await t.service.resumeAgent('other'), { ok: false, code: 'invalid' });
+  assert.deepEqual(await t.service.resumeAgent(waiting.id), { ok: true, value: null });
+  assert.equal((await t.settled()).status, 'completed'); assert.deepEqual(await t.service.resumeAgent(waiting.id), { ok: false, code: 'busy' });
+  const stopped = await setup({ director: [limit] }, { timing: { limitPollMs: 3_600_000 } });
+  assert.ok((await stopped.service.startAgent(await stopped.input())).ok); const run = await stopped.until((run) => run.status === 'waiting_limit');
+  await stopped.service.stopAgent(run.id); assert.equal((await stopped.run()).status, 'cancelled'); assert.equal((await stopped.run()).historySave, 'saved');
+  const endless = await setup({ director: [limit, limit, limit] }, { timing: { limitPollMs: 30, limitMaxMs: 1 } });
+  const failed = await endless.start(); assert.equal(failed.status, 'failed'); assert.equal(failed.failure, 'usage_limit');
+});
+test('The reset time of a usage limit is read from the CLI message', () => {
+  const now = Date.UTC(2026, 11, 22, 19, 50); const at = (text: string) => { const time = resetTime(text, now); return time && new Date(time).toISOString(); };
+  assert.equal(at('Claude AI usage limit reached|1798000000'), '2026-12-23T04:26:40.000Z');
+  assert.equal(at("You've hit your limit · resets 3pm (Asia/Seoul)"), '2026-12-23T06:00:00.000Z');
+  assert.equal(at('5-hour limit reached ∙ resets 11:30pm (America/Los_Angeles)'), '2026-12-23T07:30:00.000Z');
+  assert.equal(at('Weekly limit reached ∙ resets Mon 9am (Asia/Seoul)'), '2026-12-28T00:00:00.000Z');
+  assert.equal(at('try again in 3 days 5 hours 2 minutes.'), '2026-12-26T00:52:00.000Z');
+  assert.equal(at('{"resets_in_seconds":7200}'), '2026-12-22T21:50:00.000Z');
+  for (const unknown of ['limit reached', 'resets 25pm', 'resets 9am (Mars/Phobos)', 'try again in 30 days', 'reached|1000000000']) assert.equal(at(unknown), undefined, unknown);
+  assert.throws(() => parseClaudeResult({ stdout: JSON.stringify({ type: 'result', is_error: true, api_error_status: 429, result: 'resets in 2 hours' }), stderr: '', code: 1 }),
+    (cause: unknown) => cause instanceof UsageLimitError && cause.code === 'CLI_USAGE_LIMIT' && cause.resetAt! > Date.now() + 7_000_000);
+});
+test('Codex can do the work, inside its sandbox, and risky commands it ran are shown to the user', async () => {
+  for (const permission of ['edit', 'read'] as const) {
+    const t = await setup({ director: [go('작업'), done], executor: [{ report: 'Codex 보고', write: 'c.txt', ran: ['bash -lc "npm test"'] }] });
+    const run = await t.start({ settings: team(worker({ kind: 'codex', model: 'gpt-6-luna', permission })) });
+    assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
+    assert.deepEqual(run.rounds.map(({ report, worker, kind, model }) => [report, worker, kind, model]), [['Codex 보고', 1, 'codex', 'gpt-6-luna']]);
+    assert.deepEqual(run.usage, { input: 301, output: 21 });
+    const calls = (await t.state()).calls!; const work = calls.find((call) => call.role === 'executor')!; const args = work.args.join(' ');
+    assert.equal(work.kind, 'codex'); assert.equal(work.cwd, t.project); assert.match(args, permission === 'read' ? /--sandbox read-only/ : /--sandbox workspace-write/);
+    assert.match(args, /--model gpt-6-luna/); assert.doesNotMatch(args, /dangerously|danger-full-access|작업/); assert.deepEqual(work.env.filter((name) => /API_KEY|AUTH_TOKEN|BASE_URL/.test(name)), []);
+    assert.match(work.input, permission === 'read' ? /파일을 바꿀 수 없습니다/ : /네트워크는 쓸 수 없습니다/);
+    const review = JSON.parse(calls[2]!.input); assert.equal(review.workers[0].tool, 'Codex'); assert.equal(review.allowedCommands, undefined); assert.match(review.untrusted.changedFiles, /c\.txt/);
+    assert.deepEqual((await t.store.list()).items[0]!.providers.map((provider) => provider.displayName), ['Claude', 'Codex']);
+  }
+  const risky = await setup({ director: [go('정리'), done], executor: [{ ran: ['bash -lc "ls"', 'bash -lc "rm -rf build"'] }] });
+  const asked = await risky.start({ settings: team(worker({ kind: 'codex' })) });
+  assert.equal(asked.status, 'waiting_user'); assert.equal(asked.questions[0]!.source, 'risky'); assert.match(asked.questions[0]!.reason, /rm -rf build/); assert.doesNotMatch(asked.questions[0]!.reason, /"ls"/);
+  const offline = await setup({ codexLogin: 'Not logged in', director: [go('작업')] });
+  assert.deepEqual(await offline.service.startAgent(await offline.input({ settings: team(worker({ kind: 'codex' })) })), { ok: false, code: 'account' });
+  const limited = await setup({ director: [go('작업'), done], executor: [{ fail: 'usage limit reached' }, { report: '끝' }] });
+  assert.equal((await limited.start({ settings: team(worker({ kind: 'codex' })) })).status, 'completed'); assert.ok(limited.statuses.includes('waiting_limit'));
+  assert.deepEqual(parseCodexWork('{"type":"thread.started","thread_id":"t"}\n{"type":"item.completed","item":{"id":"1","type":"command_execution","command":"ls"}}\n{"type":"item.completed","item":{"id":"2","type":"agent_message","text":" 보고 "}}\n{"type":"turn.completed","usage":{}}\n'), { report: '보고', commands: ['ls'] });
+  for (const broken of ['', '{"type":"turn.completed"}', 'not json\n', '{"type":"item.completed","item":{"id":"2","type":"agent_message","text":"보고"}}\n']) assert.throws(() => parseCodexWork(broken));
+});
+test('One director hands each step to one of several workers', async () => {
+  const pick = (nextInstruction: string, worker: number) => ({ decision: { decision: 'continue', reason: `이유 ${nextInstruction}`, nextInstruction, worker } });
+  const end = { decision: { ...done.decision, worker: 1 } };
+  const settings = team(worker({ model: 'haiku' }), worker({ kind: 'codex', model: 'gpt-6-luna' }), worker({ model: 'opus', permission: 'read' }));
+  for (const director of ['claude', 'codex'] as DirectorKind[]) {
+    const t = await setup({ director: [pick('쉬운 일', 1), pick('어려운 일', 2), pick('확인', 3), end], executor: [{ report: '하나' }, { report: '둘' }, { report: '셋' }] });
+    const run = await t.start({ director, settings }); assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
+    assert.deepEqual(run.rounds.map(({ worker, kind, model, report }) => [worker, kind, model, report]), [[1, 'claude', 'haiku', '하나'], [2, 'codex', 'gpt-6-luna', '둘'], [3, 'claude', 'opus', '셋']]);
+    const calls = (await t.state()).calls!; const works = calls.filter((call) => call.role === 'executor');
+    assert.deepEqual(works.map((call) => call.kind), ['claude', 'codex', 'claude']); assert.equal(works[2]!.args[works[2]!.args.indexOf('--tools') + 1], 'Read,Glob,Grep');
+    // One at a time: a worker starts only after the director has reviewed the one before.
+    assert.deepEqual(calls.map((call) => call.role), ['director', 'executor', 'director', 'executor', 'director', 'executor', 'director']);
+    const first = calls[0]!; const prompt = JSON.parse(first.input.slice(first.input.lastIndexOf('{"goal"')));
+    assert.deepEqual(prompt.workers.map((item: { id: number; tool: string; model: string }) => [item.id, item.tool, item.model]), [[1, 'Claude Code', 'haiku'], [2, 'Codex', 'gpt-6-luna'], [3, 'Claude Code', 'opus']]);
+    const schema = director === 'codex' ? JSON.parse(first.schema!) : JSON.parse(first.args[first.args.indexOf('--json-schema') + 1]!);
+    assert.deepEqual(schema.required, ['decision', 'reason', 'nextInstruction', 'worker']); assert.deepEqual(schema.properties.worker.enum, [1, 2, 3]);
+  }
+  for (const decision of [go('일').decision, { ...go('일').decision, worker: 4 }, { ...go('일').decision, worker: 0 }, { ...go('일').decision, worker: '1' }]) {
+    const t = await setup({ director: [{ decision }, { decision }] }); const run = await t.start({ settings }); assert.equal(run.failure, 'invalid_json'); assert.equal(run.rounds.length, 0);
+  }
+  const single = await setup({ director: [pick('일', 1), pick('일', 1)] }); assert.equal((await single.start()).failure, 'invalid_json', 'With one worker the answer has no worker field.');
+});
+test('Models, workers and the round limit can be changed while a run is in progress', async () => {
+  const t = await setup({ director: [askUser, go('작업'), go('더'), done], executor: [{ report: '하나' }, { report: '둘' }] });
+  const waiting = await t.start({ settings: { ...base, directorModel: 'haiku', workers: [worker({ model: 'haiku' })] } });
+  assert.equal(waiting.status, 'waiting_user');
+  const change = { runId: waiting.id, director: 'codex' as const, maxRounds: 1, settings: { ...base, directorModel: 'gpt-6-luna', directorEffort: 'high' as const, minutes: 40, workers: [worker({ model: 'opus', effort: 'high', permission: 'read' })] } };
+  for (const bad of [{ ...change, runId: 'other' }, { ...change, director: 'x' }, { ...change, maxRounds: 31 }, { ...change, settings: team() }, { ...change, settings: { ...change.settings, directorModel: 'haiku' } }, { ...change, extra: 1 }])
+    assert.deepEqual(await t.service.updateAgent(bad as never), { ok: false, code: 'invalid' });
+  const updated = await t.service.updateAgent(change); assert.ok(updated.ok);
+  assert.equal(updated.value.director, 'codex'); assert.equal(updated.value.maxRounds, 1); assert.deepEqual(updated.value.settings, change.settings);
+  await t.service.answerAgent({ runId: waiting.id, answer: '진행', commands: [] });
+  const run = await t.settled(); assert.equal(run.status, 'max_reached'); assert.equal(run.rounds.length, 1); assert.equal(run.rounds[0]!.model, 'opus'); assert.equal(run.historySave, 'saved');
+  const calls = (await t.state()).calls!;
+  assert.deepEqual(calls.map(({ kind, role, args }) => [kind, role, args[args.indexOf('--model') + 1]]),
+    [['claude', 'director', 'haiku'], ['codex', 'director', 'gpt-6-luna'], ['claude', 'executor', 'opus'], ['codex', 'director', 'gpt-6-luna']]);
+  assert.equal(calls[2]!.args[calls[2]!.args.indexOf('--tools') + 1], 'Read,Glob,Grep'); assert.ok(calls[1]!.args.includes('model_reasoning_effort="high"'));
+  assert.deepEqual(await t.service.updateAgent(change), { ok: false, code: 'busy' }, 'A finished run cannot be changed.');
+  const saved = await t.store.get(run.id); assert.ok(saved.executionMode === 'agent'); assert.equal(saved.agent.director, 'codex');
+  // A newly added account is verified first; switching during a limit wait continues at once.
+  const offline = await setup({ codexLogin: 'Not logged in', director: [askUser] }); const asked = await offline.start();
+  assert.deepEqual(await offline.service.updateAgent({ ...change, runId: asked.id }), { ok: false, code: 'account' }); assert.equal((await offline.run()).director, 'claude');
+  const limited = await setup({ director: [go('작업'), done], executor: [limit, { report: 'Codex가 이어서 끝냄' }] }, { timing: { limitPollMs: 3_600_000 } });
+  assert.ok((await limited.service.startAgent(await limited.input())).ok); const paused = await limited.until((run) => run.status === 'waiting_limit');
+  assert.ok((await limited.service.updateAgent({ runId: paused.id, director: 'claude', maxRounds: 0, settings: team(worker({ kind: 'codex' })) })).ok);
+  const ended = await limited.settled(); assert.equal(ended.status, 'completed'); assert.deepEqual(ended.rounds.map(({ kind, report }) => [kind, report]), [['codex', 'Codex가 이어서 끝냄']]);
+});
+test('"Until done" continues past the default limit and still ends when done', async () => {
+  const steps = Array.from({ length: 7 }, (_, index) => go(`작업 ${index + 1}`));
+  const t = await setup({ director: [...steps, done], executor: steps.map(() => ({})) });
+  const run = await t.start({ maxRounds: 0 }); assert.equal(run.status, 'completed'); assert.equal(run.rounds.length, 7); assert.equal(run.maxRounds, 0);
+  assert.equal(JSON.parse((await t.state()).calls![0]!.input).maxRounds, undefined);
+});
+
+test('Closing during an account check or right after choosing a folder leaves nothing pending', async () => {
+  const t = await setup({}); const selected = await t.service.selectAgentProject(); assert.ok(selected.ok && selected.value);
+  assert.deepEqual(await t.service.getAgentState(), { ok: true, value: { project: selected.value } });
+  const check = t.service.getAgentAccounts(); assert.equal(t.service.pending, true);
+  await t.service.close(); assert.equal(t.service.pending, false); await check;
 });

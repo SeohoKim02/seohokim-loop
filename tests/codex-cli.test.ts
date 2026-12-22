@@ -123,7 +123,8 @@ test('Codex refresh is deduplicated and performs metadata only', async () => {
     launches++; assert.ok(args.includes('--help') || args.includes('--version') || args[0] === 'login' || args[0] === 'app-server');
     return runCliProcess(cmd, args, options);
   } });
-  await Promise.all([provider.refresh(), provider.refresh()]); assert.equal(launches, 6);
+  // Version, the two option lists, the director run's options, a worker run's options, sign-in and the strict settings check.
+  await Promise.all([provider.refresh(), provider.refresh()]); assert.equal(launches, 7);
 });
 
 test('Codex configuration probe sends no RPC or prompt and preserves the original config/home', async () => {

@@ -11,6 +11,7 @@ import type { Loop } from '../domain/loop.ts';
 import { isTerminalLoop } from '../domain/loop.ts';
 import { validateAttachmentInput, withTextAttachments } from '../providers/text-attachments.ts';
 import type { TextAttachment } from '../providers/text-attachments.ts';
+import { t } from './i18n.ts';
 
 export function useLoop(providers: readonly ProviderConnection[]) {
   const [providerId, setProviderId] = useState('mock');
@@ -70,7 +71,7 @@ export function useLoop(providers: readonly ProviderConnection[]) {
       setIsRunning(true);
       await service.run(created, update, { signal: execution.signal });
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : 'Loop를 시작하지 못했습니다. 다시 시도해주세요.');
+      setError(cause instanceof Error ? cause.message : t('Loop를 시작하지 못했습니다. 다시 시도해주세요.'));
     } finally {
       busy.current = false;
       controller.current = undefined;

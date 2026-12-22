@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { launchDesktop } from './smoke-window.mjs';
+import { launchDesktop, bridgeMethods } from './smoke-window.mjs';
 import { historySnapshot } from '../src/domain/loop-history.ts';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
@@ -49,7 +49,7 @@ async function launch() {
     const preferences = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
     if (!preferences.contextIsolation || preferences.nodeIntegration || !preferences.sandbox) throw new Error('Isolation regression');
   });
-  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', 14]);
+  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', bridgeMethods.length]);
 }
 const nav = (name) => page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
 const phase = (value) => page.locator(`[data-testid="history-save"][data-phase="${value}"]`).waitFor();

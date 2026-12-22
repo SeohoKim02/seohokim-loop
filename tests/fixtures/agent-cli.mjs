@@ -27,7 +27,8 @@ if (kind === 'codex') {
 }
 
 let input = ''; for await (const chunk of process.stdin) input += chunk;
-const role = kind === 'codex' || args.includes('--json-schema') ? 'director' : 'executor';
+// A director call carries the decision schema; anything else is a worker.
+const role = args.includes('--json-schema') || args.includes('--output-schema') ? 'director' : 'executor';
 const step = (state[role] ??= []).shift() ?? {};
 (state.calls ??= []).push({ kind, role, args, input, cwd: process.cwd(), env: Object.keys(process.env),
   ...(args.includes('--output-schema') ? { schema: readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8') } : {}) });
@@ -40,8 +41,13 @@ if (step.hang) setInterval(() => {}, 1000);
 else if (step.raw !== undefined) { print(step.raw); process.exitCode = step.code ?? 0; }
 else if (kind === 'codex') {
   for (const event of [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' },
-    { type: 'item.completed', item: { id: 'a', type: 'agent_message', text: typeof step.decision === 'string' ? step.decision : JSON.stringify(step.decision) } },
-    { type: 'turn.completed', usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } }]) console.log(JSON.stringify(event));
+    ...(step.ran ?? []).map((command, index) => ({ type: 'item.completed', item: { id: `c${index}`, type: 'command_execution', command, aggregated_output: '', exit_code: 0, status: 'completed' } })),
+    ...(step.write ? [{ type: 'item.completed', item: { id: 'f', type: 'file_change', changes: [{ path: step.write, kind: 'add' }], status: 'completed' } }] : []),
+    ...(step.fail ? [{ type: 'turn.failed', error: { message: step.fail } }] : [
+      { type: 'item.completed', item: { id: 'a', type: 'agent_message', text: role === 'executor' ? step.report ?? 'ok' : typeof step.decision === 'string' ? step.decision : JSON.stringify(step.decision) } },
+      { type: 'turn.completed', usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } }])]) console.log(JSON.stringify(event));
+  if (step.write) writeFileSync(step.write, 'changed by fake worker\n');
+  process.exitCode = step.fail ? 1 : 0;
 } else {
   const session = args[args.indexOf('--session-id') + 1];
   if (step.write) writeFileSync(step.write, 'changed by fake executor\n');

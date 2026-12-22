@@ -3,6 +3,7 @@ import type { Loop } from '../domain/loop.ts';
 import { saveCompletedHistory } from '../application/save-history.ts';
 import { historySaveMessage } from '../application/history-ipc.ts';
 import type { HistoryCode } from '../domain/loop-history.ts';
+import { t } from './i18n.ts';
 
 type SaveNotice = { id: string; phase: 'saving' | 'saved' | 'failed' | 'resaving'; message: string; code?: HistoryCode };
 
@@ -17,13 +18,13 @@ export function useHistorySave(loop?: Loop) {
   }
   async function save(completed: Loop, manual: boolean) {
     update({ id: completed.id, phase: manual ? 'resaving' : 'saving',
-      message: manual ? '기록을 다시 저장하는 중…' : '기록을 보관하는 중…' });
+      message: manual ? t('기록을 다시 저장하는 중…') : t('기록을 보관하는 중…') });
     const reply = await saveCompletedHistory(completed, window.seohoKimLoop);
     if (attempted.current !== completed.id) return;
     update({ id: completed.id, phase: reply.ok ? 'saved' : 'failed',
       code: reply.ok ? undefined : reply.code,
-      message: reply.ok ? manual ? '기록이 저장되었습니다.' : '기록에 보관되었습니다.'
-        : manual ? '기록을 저장하지 못했습니다. 다시 시도할 수 있습니다.' : historySaveMessage(reply.code) });
+      message: reply.ok ? manual ? t('기록이 저장되었습니다.') : t('기록에 보관되었습니다.')
+        : manual ? t('기록을 저장하지 못했습니다. 다시 시도할 수 있습니다.') : historySaveMessage(reply.code) });
   }
   useEffect(() => {
     if (!loop || loop.status !== 'completed' || attempted.current === loop.id) return;

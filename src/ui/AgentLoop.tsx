@@ -1,113 +1,131 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { AGENT_COMMANDS_MAX, AGENT_ROUNDS_MAX, AGENT_TEXT, claudeModels, directorModels, directorNames, effortLabels, efforts, executorMinutes, validCommand } from '../domain/agent-loop.ts';
-import type { AgentSettings, DirectorKind } from '../domain/agent-loop.ts';
+import { AGENT_COMMANDS_MAX, AGENT_TEXT, agentActive, directorNames, kindsUsed, validCommand } from '../domain/agent-loop.ts';
 import type { ProjectWarning } from '../application/agent-ipc.ts';
 import { AgentAccounts } from './AgentAccounts.tsx';
 import { loadPreferences, savePreferences } from './agent-preferences.ts';
 import { AgentProgress } from './AgentProgress.tsx';
+import { AgentSetup } from './AgentSetup.tsx';
+import type { AgentPlan } from './AgentSetup.tsx';
+import { language, locale, t } from './i18n.ts';
 import type { useAgentLoop } from './use-agent-loop.ts';
 
-const warningText = (warning: ProjectWarning, count: number) => warning === 'not_git' ? 'git 저장소가 아닙니다. 에이전트가 바꾼 내용을 git으로 비교하거나 되돌릴 수 없습니다.'
-  : warning === 'dirty' ? `커밋하지 않은 변경이 ${count}개 있습니다. 에이전트의 변경과 섞일 수 있습니다.` : 'git 상태를 확인하지 못했습니다.';
+const warningText = (warning: ProjectWarning, count: number) => warning === 'not_git' ? t('git 저장소가 아닙니다. 에이전트가 바꾼 내용을 git으로 비교하거나 되돌릴 수 없습니다.')
+  : warning === 'dirty' ? t('커밋하지 않은 변경이 {0}개 있습니다. 에이전트의 변경과 섞일 수 있습니다.', count) : t('git 상태를 확인하지 못했습니다.');
 const lines = (value: string) => [...new Set(value.split('\n').map((line) => line.trim()).filter(Boolean))];
-const commandError = (commands: string[]) => commands.length > AGENT_COMMANDS_MAX ? `명령은 최대 ${AGENT_COMMANDS_MAX}개입니다.`
-  : commands.find((command) => !validCommand(command)) !== undefined
-    ? `허용할 수 없는 명령입니다: ${commands.find((command) => !validCommand(command))}` : undefined;
+const commandError = (commands: string[]) => {
+  const invalid = commands.find((command) => !validCommand(command));
+  return commands.length > AGENT_COMMANDS_MAX ? t('명령은 최대 {0}개입니다.', AGENT_COMMANDS_MAX) : invalid !== undefined ? t('허용할 수 없는 명령입니다: {0}', invalid) : undefined;
+};
+const listsCommands = (plan: AgentPlan) => plan.settings.workers.some((worker) => worker.kind === 'claude' && worker.permission === 'commands');
+const Step = ({ number, children }: { number: number; children: string }) => <h2 className="agent-step"><span aria-hidden="true">{number}</span>{children}</h2>;
 
-const Efforts = () => efforts.map((effort) => <option key={effort} value={effort}>{effortLabels[effort]}</option>);
-const Models = ({ names }: { names: readonly string[] }) => <><option value="">CLI 기본값</option>{names.map((name) => <option key={name}>{name}</option>)}</>;
-
-export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cancelLogin, run, project, busy, error, selectProject, start, answer, stop, retrySave }: ReturnType<typeof useAgentLoop>) {
+export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cancelLogin, run, project, busy, error, selectProject, start, answer, update, resume, stop, retrySave }: ReturnType<typeof useAgentLoop>) {
   const [preferences, setPreferences] = useState(loadPreferences);
-  const { director, maxRounds, commandText } = preferences; const settings = preferences.settings[director];
-  const change = (update: Partial<typeof preferences>) => { const next = { ...preferences, ...update }; setPreferences(next); savePreferences(next); };
-  const set = (update: Partial<AgentSettings>) => change({ settings: { ...preferences.settings, [director]: { ...settings, ...update } } });
+  const { director, settings, maxRounds, commandText } = preferences;
+  const change = (next: Partial<typeof preferences>) => { const merged = { ...preferences, ...next }; setPreferences(merged); savePreferences(merged); };
   const [goal, setGoal] = useState('');
   const [criteria, setCriteria] = useState('');
   const [acceptedFor, setAcceptedFor] = useState<string>();
   const [reply, setReply] = useState('');
   const [extraCommands, setExtraCommands] = useState('');
-  const active = run?.status === 'running' || run?.status === 'waiting_user';
-  const disabled = busy || active;
-  const commands = lines(commandText); const extra = lines(extraCommands);
+  // A run in progress has its own copy of the plan; it is edited separately and applied on request.
+  const [draft, setDraft] = useState<{ runId: string; plan: AgentPlan; applied?: boolean }>();
+  const active = agentActive(run?.status);
+  const commands = listsCommands(preferences) ? lines(commandText) : []; const extra = lines(extraCommands);
   // Consent covers exactly the warnings shown; a changed state asks again.
   const warningKey = project?.warnings.length ? `${project.id}:${project.changedFiles}:${project.warnings.join()}` : undefined;
   const accepted = !!warningKey && acceptedFor === warningKey;
-  const connected = !accounts || (accounts[director] === 'ready' && accounts.claude === 'ready');
-  const ready = connected && !!project && !!goal.trim() && !!criteria.trim() && !commandError(commands) && (!warningKey || accepted);
+  // Everything that must be settled before the request can be written.
+  const todo = [
+    ...(accounts ? kindsUsed(director, settings).filter((kind) => accounts[kind] !== 'ready').map((kind) => t('{0} 로그인', directorNames[kind])) : [t('구독 계정 확인')]),
+    ...(project ? [] : [t('프로젝트 폴더 선택')]), ...(warningKey && !accepted ? [t('프로젝트 경고 확인')] : []), ...(commandError(commands) ? [t('허용할 명령 고치기')] : []),
+  ];
+  const configured = !todo.length;
+  const ready = configured && !!goal.trim() && !!criteria.trim();
+  const livePlan = run && draft?.runId === run.id ? draft.plan : run && { director: run.director, settings: run.settings, maxRounds: run.maxRounds };
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (disabled || !ready) return;
-    void start({ projectId: project.id, director, settings, goal, criteria, maxRounds, commands, acceptWarnings: accepted });
+    if (busy || active || !ready || !project) return;
+    void start({ projectId: project.id, director, settings, language, goal, criteria, maxRounds, commands, acceptWarnings: accepted });
   }
   async function submitAnswer(event: FormEvent) {
     event.preventDefault();
     if (busy || !reply.trim() || commandError(extra)) return;
     if (await answer(reply, extra)) { setReply(''); setExtraCommands(''); }
   }
+  async function apply() {
+    if (!run || !livePlan) return;
+    const applied = await update(livePlan);
+    setDraft({ runId: run.id, plan: livePlan, applied });
+  }
 
   return <section aria-labelledby="agent-title" data-testid="agent-page">
-    <div className="intro"><p className="eyebrow">구독 AI 자동화</p><h1 id="agent-title">목표를 정하면, 끝날 때까지 이어갑니다.</h1>
-      <p>지시 AI가 지시문을 쓰고 Claude Code가 실행합니다. 보고를 검토해 다음 지시로 이어갑니다. 지시마다 이전 내용을 요약하고 새 세션에서 시작합니다.</p></div>
-    <AgentAccounts accounts={accounts} loggingIn={loggingIn} disabled={disabled} onCheck={checkAccounts} onLogin={login} onCancel={cancelLogin} />
-    <form className="card request-card agent-form" onSubmit={submit}>
-      <div className="agent-field"><span>프로젝트 폴더</span>
-        <div className="execution-actions"><button className="secondary-button" type="button" disabled={disabled} onClick={() => void selectProject()}>폴더 선택</button>
-          <span data-testid="agent-project">{project ? project.name : '선택한 폴더에서만 실행합니다.'}</span></div></div>
+    <div className="intro"><h1 id="agent-title">{t('한 번 맡기면, 끝날 때까지 이어갑니다.')}</h1>
+      <p>{t('지시하는 곳이 지시문을 쓰고, 작업하는 곳이 실행해 보고합니다. 보고를 검토해 다음 지시를 내리는 일을 자동으로 반복합니다.')}</p></div>
+    <AgentAccounts accounts={accounts} loggingIn={loggingIn} disabled={busy || active} onCheck={() => void checkAccounts()} onLogin={(kind) => void login(kind)} onCancel={cancelLogin} />
+    {!active && <form className="card request-card agent-form" onSubmit={submit} data-testid="agent-form">
+      <Step number={1}>{t('누가 지시하고, 누가 작업할까요?')}</Step>
+      <AgentSetup value={preferences} disabled={busy} accounts={accounts} onChange={change} />
+      {listsCommands(preferences) && <div className="agent-field"><label htmlFor="agent-commands">{t('Claude Code에 허용할 명령 (한 줄에 하나)')}</label>
+        <textarea id="agent-commands" className="agent-commands" rows={2} placeholder="npm test" value={commandText} disabled={busy} onChange={(event) => change({ commandText: event.target.value })} />
+        <p className="agent-note">{t('적은 명령만 글자 그대로 실행합니다. 허용한 명령은 에이전트가 고친 스크립트도 실행할 수 있습니다.')}</p>
+        {commandError(commands) && <p className="step-error" role="alert">{commandError(commands)}</p>}</div>}
+
+      <Step number={2}>{t('어느 폴더에서 작업할까요?')}</Step>
+      <div className="agent-project"><button className="secondary-button" type="button" disabled={busy} onClick={() => void selectProject()}>{t('폴더 선택')}</button>
+        <span data-testid="agent-project">{project ? project.name : t('작업하는 곳은 이 폴더 안에서만 실행합니다.')}</span></div>
       {project && warningKey && <div className="agent-warning" role="alert" data-testid="agent-warning">
         {project.warnings.map((warning) => <p key={warning}>{warningText(warning, project.changedFiles)}</p>)}
-        <label><input type="checkbox" checked={accepted} disabled={disabled} onChange={(event) => setAcceptedFor(event.target.checked ? warningKey : undefined)} /> 확인했으며 이대로 시작합니다.</label>
+        <label><input type="checkbox" checked={accepted} disabled={busy} onChange={(event) => setAcceptedFor(event.target.checked ? warningKey : undefined)} /> {t('확인했으며 이대로 시작합니다.')}</label>
       </div>}
-      <div className="agent-field"><label htmlFor="agent-goal">목표</label>
-        <textarea id="agent-goal" rows={3} maxLength={AGENT_TEXT.goal} value={goal} disabled={disabled} onChange={(event) => setGoal(event.target.value)} /></div>
-      <div className="agent-field"><label htmlFor="agent-criteria">완료 기준</label>
-        <textarea id="agent-criteria" rows={3} maxLength={AGENT_TEXT.criteria} value={criteria} disabled={disabled} onChange={(event) => setCriteria(event.target.value)} /></div>
-      <div className="provider-choice"><label htmlFor="agent-director">지시 AI</label>
-        <select id="agent-director" value={director} disabled={disabled} onChange={(event) => change({ director: event.target.value as DirectorKind })}>
-          {Object.entries(directorNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
-        <label htmlFor="agent-director-model">지시 모델</label>
-        <select id="agent-director-model" value={settings.directorModel} disabled={disabled} onChange={(event) => set({ directorModel: event.target.value })}>
-          <Models names={directorModels[director]} /></select>
-        <label htmlFor="agent-director-effort">추론 강도</label>
-        <select id="agent-director-effort" value={settings.directorEffort} disabled={disabled} onChange={(event) => set({ directorEffort: event.target.value as AgentSettings['directorEffort'] })}><Efforts /></select></div>
-      <div className="provider-choice"><label htmlFor="agent-executor-model">실행 모델 (Claude Code)</label>
-        <select id="agent-executor-model" value={settings.executorModel} disabled={disabled} onChange={(event) => set({ executorModel: event.target.value })}>
-          <Models names={claudeModels} /></select>
-        <label htmlFor="agent-executor-effort">추론 강도</label>
-        <select id="agent-executor-effort" value={settings.executorEffort} disabled={disabled} onChange={(event) => set({ executorEffort: event.target.value as AgentSettings['executorEffort'] })}><Efforts /></select></div>
-      <div className="provider-choice"><label htmlFor="agent-minutes">회차당 제한 시간</label>
-        <select id="agent-minutes" value={settings.minutes} disabled={disabled} onChange={(event) => set({ minutes: Number(event.target.value) })}>
-          {executorMinutes.map((minutes) => <option key={minutes} value={minutes}>{minutes}분</option>)}</select>
-        <label htmlFor="agent-rounds">최대 반복 횟수</label>
-        <select id="agent-rounds" value={maxRounds} disabled={disabled} onChange={(event) => change({ maxRounds: Number(event.target.value) })}>
-          {Array.from({ length: AGENT_ROUNDS_MAX }, (_, index) => <option key={index} value={index + 1}>{index + 1}회</option>)}</select></div>
-      <div className="agent-field"><label htmlFor="agent-commands">허용할 명령 (선택, 한 줄에 하나)</label>
-        <textarea id="agent-commands" className="agent-commands" rows={2} placeholder="npm test" value={commandText} disabled={disabled} onChange={(event) => change({ commandText: event.target.value })} />
-        <p className="agent-note">비워두면 파일 읽기와 수정만 합니다. 적은 명령은 글자 그대로만 허용합니다. 명령을 하나라도 허용하면 Claude Code가 자체적으로 안전하다고 보는 읽기 전용 명령(ls 등)도 실행할 수 있습니다. 에이전트가 수정한 스크립트를 허용한 명령이 실행할 수 있으니 주의하세요.</p>
-        {commandError(commands) && <p className="step-error" role="alert">{commandError(commands)}</p>}</div>
+
+      <Step number={3}>{t('{0}에게 맡길 일을 적으세요', directorNames[director])}</Step>
+      {!configured && <p className="agent-todo" role="status" data-testid="agent-todo">{t('먼저 마쳐야 할 설정')}: {todo.join(' · ')}</p>}
+      <fieldset className="agent-request" disabled={busy || !configured}>
+        <div className="agent-field"><label htmlFor="agent-goal">{t('맡길 일')}</label>
+          <textarea id="agent-goal" rows={3} maxLength={AGENT_TEXT.goal} placeholder={t('예: 로그인 화면의 오류 안내를 더 알기 쉽게 고치기')} value={goal} onChange={(event) => setGoal(event.target.value)} /></div>
+        <div className="agent-field"><label htmlFor="agent-criteria">{t('이렇게 되면 완성')}</label>
+          <textarea id="agent-criteria" rows={2} maxLength={AGENT_TEXT.criteria} placeholder={t('예: npm test가 통과하고 안내 문구가 바뀌어 있다')} value={criteria} onChange={(event) => setCriteria(event.target.value)} /></div>
+      </fieldset>
       <div className="request-footer">
-        <p>구독 사용량을 소비합니다. 추론 강도가 높을수록 더 많이 씁니다. 설정은 이 PC에 저장됩니다.<br />목표, 보고, 바뀐 파일 이름이 선택한 지시 AI에 전송됩니다.</p>
-        <div className="execution-actions"><button className="primary-button" type="submit" disabled={disabled || !ready}>반복 시작</button>
-          {active && <button className="stop-button" type="button" disabled={busy} onClick={() => void stop()}>작업 중지</button>}</div>
+        <p>{t('구독 사용량을 씁니다. 맡긴 일, 보고, 바뀐 파일 이름이 지시하는 곳에 전송됩니다.')}</p>
+        <button className="primary-button" type="submit" disabled={busy || !ready}>{t('시작')}</button>
       </div>
-      {error && <p className="error-message" role="alert">{error}</p>}
-    </form>
-    {run && <AgentProgress goal={run.goal} status={run.status} record={run} phase={run.phase} />}
+      {error && <p className="error-message" role="alert">{t(error)}</p>}
+    </form>}
+
+    {run && <AgentProgress goal={run.goal} status={run.status} record={run} phase={run.phase}>
+      {active && <div className="agent-live" data-testid="agent-live">
+        {run.status === 'waiting_limit' && <div className="agent-limit" role="status" data-testid="agent-limit">
+          <p><strong>{t('사용량 한도에 도달했습니다.')}</strong> {run.resumeAt && t('{0}에 자동으로 다시 시도합니다.', new Date(run.resumeAt).toLocaleString(locale, { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }))}</p>
+          <p className="agent-note">{t('앱과 PC를 켜 두면 초기화된 뒤 이어서 작업합니다. 아래에서 다른 계정이나 모델로 바꾸면 바로 이어갑니다.')}</p>
+          <button className="secondary-button" type="button" disabled={busy} onClick={() => void resume()}>{t('지금 다시 시도')}</button>
+        </div>}
+        <div className="execution-actions"><button className="stop-button" type="button" disabled={busy} onClick={() => void stop()}>{t('작업 중지')}</button></div>
+        {livePlan && <details className="agent-settings" data-testid="agent-live-settings">
+          <summary><strong>{t('실행 중 설정 바꾸기')}</strong><span>{t('모델, 지시·작업하는 곳, 권한, 끝내는 조건')}</span></summary>
+          <AgentSetup value={livePlan} disabled={busy} accounts={accounts} onChange={(plan) => setDraft({ runId: run.id, plan })} />
+          <div className="request-footer"><p role="status">{draft?.runId === run.id && draft.applied ? t('적용했습니다. 다음 단계부터 바뀐 설정으로 진행합니다.') : t('진행 중인 단계는 그대로 끝나고, 다음 단계부터 적용됩니다.')}</p>
+            <button className="primary-button" type="button" data-testid="agent-apply" disabled={busy || draft?.runId !== run.id || draft.applied} onClick={() => void apply()}>{t('적용')}</button></div>
+        </details>}
+        {error && <p className="error-message" role="alert">{t(error)}</p>}
+      </div>}
+    </AgentProgress>}
     {run?.status === 'waiting_user' && <form className="card request-card agent-form" onSubmit={(event) => void submitAnswer(event)} data-testid="agent-answer">
-      <div className="agent-field"><label htmlFor="agent-reply">답변</label>
+      <div className="agent-field"><label htmlFor="agent-reply">{t('답변')}</label>
         <textarea id="agent-reply" rows={3} maxLength={AGENT_TEXT.answer} value={reply} disabled={busy} onChange={(event) => setReply(event.target.value)} />
-        <p className="agent-note">삭제·배포·push·결제·외부 전송은 답변으로 허락해도 앱이 실행하지 않습니다. 직접 처리한 뒤 결과를 적어주세요.</p></div>
-      <div className="agent-field"><label htmlFor="agent-extra">추가로 허용할 명령 (선택, 한 줄에 하나)</label>
+        <p className="agent-note">{t('삭제·배포·push·결제·외부 전송은 답변으로 허락해도 앱이 실행하지 않습니다. 직접 처리한 뒤 결과를 적어주세요.')}</p></div>
+      {listsCommands({ director: run.director, settings: run.settings, maxRounds: run.maxRounds }) && <div className="agent-field"><label htmlFor="agent-extra">{t('추가로 허용할 명령 (선택, 한 줄에 하나)')}</label>
         <textarea id="agent-extra" className="agent-commands" rows={2} value={extraCommands} disabled={busy} onChange={(event) => setExtraCommands(event.target.value)} />
-        {commandError(extra) && <p className="step-error" role="alert">{commandError(extra)}</p>}</div>
-      <button className="primary-button" type="submit" disabled={busy || !reply.trim() || !!commandError(extra)}>답변하고 계속</button>
+        {commandError(extra) && <p className="step-error" role="alert">{commandError(extra)}</p>}</div>}
+      <button className="primary-button" type="submit" disabled={busy || !reply.trim() || !!commandError(extra)}>{t('답변하고 계속')}</button>
     </form>}
     {run?.historySave && <div className="history-save" data-testid="agent-history" data-phase={run.historySave}>
       <p className={run.historySave === 'failed' ? 'error-message' : 'history-save-notice'} role="status">
-        {run.historySave === 'saving' ? '기록을 보관하는 중…' : run.historySave === 'saved' ? '기록에 보관되었습니다.' : '기록을 저장하지 못했습니다. 암호화 지원과 보관 한도를 확인한 뒤 다시 시도할 수 있습니다.'}</p>
-      {run.historySave === 'failed' && <button className="secondary-button" type="button" disabled={busy} onClick={() => void retrySave()}>다시 저장</button>}
+        {run.historySave === 'saving' ? t('기록을 보관하는 중…') : run.historySave === 'saved' ? t('기록에 보관되었습니다.') : t('기록을 저장하지 못했습니다. 암호화 지원과 보관 한도를 확인한 뒤 다시 시도할 수 있습니다.')}</p>
+      {run.historySave === 'failed' && <button className="secondary-button" type="button" disabled={busy} onClick={() => void retrySave()}>{t('다시 저장')}</button>}
     </div>}
   </section>;
 }
