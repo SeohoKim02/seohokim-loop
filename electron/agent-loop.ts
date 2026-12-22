@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AGENT_TEXT, needsApproval, normalizeText, parseDecision } from '../src/domain/agent-loop.ts';
-import type { AgentDecision, AgentEndStatus, AgentFailure, AgentModels, AgentRound, AgentRun, AskSource, DirectorKind } from '../src/domain/agent-loop.ts';
+import type { AgentDecision, AgentEndStatus, AgentFailure, AgentSettings, AgentRound, AgentRun, AskSource, DirectorKind } from '../src/domain/agent-loop.ts';
 import { ProviderError } from '../src/providers/provider-error.ts';
 import { directorPrompt, executorPrompt } from './agent-prompts.ts';
 
@@ -15,7 +15,7 @@ export interface AgentPorts {
   save(run: AgentRun): Promise<void>;
 }
 export interface AgentLoopInput {
-  director: DirectorKind; models: AgentModels; projectName: string; goal: string; criteria: string; maxRounds: number; commands: string[];
+  director: DirectorKind; settings: AgentSettings; projectName: string; goal: string; criteria: string; maxRounds: number; commands: string[];
 }
 
 export function agentFailure(cause: unknown, side: 'director' | 'executor'): AgentFailure {
@@ -42,7 +42,7 @@ export class AgentLoop {
   #work: Promise<void>;
   constructor(input: AgentLoopInput, ports: AgentPorts) {
     this.#ports = ports;
-    this.#run = { id: randomUUID(), goal: input.goal, criteria: input.criteria, director: input.director, models: { ...input.models }, projectName: input.projectName,
+    this.#run = { id: randomUUID(), goal: input.goal, criteria: input.criteria, director: input.director, settings: { ...input.settings }, projectName: input.projectName,
       maxRounds: input.maxRounds, allowedCommands: [...input.commands], rounds: [], questions: [],
       status: 'running', phase: 'directing', createdAt: now() };
     this.#work = this.loop();

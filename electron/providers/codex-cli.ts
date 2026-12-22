@@ -4,8 +4,9 @@ import path from 'node:path';
 import type { AIProvider, ProviderRequest, ProviderExecutionOptions, ProviderResponse } from '../../src/providers/ai-provider.ts';
 import type { LocalCliStatus } from '../../src/providers/local-cli.ts';
 import { ProviderError, toProviderFailure } from '../../src/providers/provider-error.ts';
+import type { ModelChoice } from '../../src/domain/agent-loop.ts';
 import { throwIfCancelled } from '../../src/providers/cancellation.ts';
-import { CODEX_VERSION, findCodex } from '../codex-installation.ts';
+import { findCodex, supportedCodex } from '../codex-installation.ts';
 import { cliFailure, parseCodexEvents } from '../codex-events.ts';
 import { codexEnvironment, runCliProcess } from '../codex-process.ts';
 import type { CliCommand, CliRunner } from '../codex-process.ts';
@@ -109,8 +110,9 @@ export class CodexCliProvider implements AIProvider {
     const command = await this.#discover();
     const options = { cwd, env: this.#env, signal, timeoutMs: 10_000, stdoutLimit: 32_768, stderrLimit: 16_384 };
     const version = await this.#run(command, ['--version'], options);
-    if (version.code !== 0 || version.stdout.trim() !== `codex-cli ${CODEX_VERSION}`) throw new ProviderError('CLI_UNSUPPORTED');
-    this.#status.version = CODEX_VERSION; this.#status.state = 'installed';
+    const installed = /^codex-cli (\S+)$/.exec(version.stdout.trim())?.[1];
+    if (version.code !== 0 || !supportedCodex(installed)) throw new ProviderError('CLI_UNSUPPORTED');
+    this.#status.version = installed; this.#status.state = 'installed';
     const help = await this.#run(command, ['exec', '--help'], options);
     if (help.code !== 0 || !['--json', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--strict-config', '--sandbox', '--skip-git-repo-check'].every((option) => help.stdout.includes(option))) throw new ProviderError('CLI_OPTIONS_INVALID');
     // Help validates syntax only; the separate no-RPC probe also loads config.
@@ -144,23 +146,39 @@ export class CodexCliProvider implements AIProvider {
         context: request.previousOutputs, final: request.isFinalStep }), undefined, options);
   }
 
+  /** Metadata only. Resolves when the ChatGPT sign-in is usable. */
+  async account(): Promise<void> {
+    if (this.#work) return;
+    await this.refresh();
+    if (!this.configured) throw this.#error;
+  }
+  /** Starts the official browser sign-in. The CLI alone receives and stores the credentials. */
+  async login(signal: AbortSignal): Promise<void> {
+    if (this.#work || this.#checking) throw new ProviderError('BUSY');
+    const cwd = await mkdtemp(path.join(tmpdir(), 'seohokim-codex-login-'));
+    try {
+      const result = await this.#run(await this.#discover(), ['login'], { cwd, env: this.#env, signal, keepInputOpen: true, timeoutMs: 5 * 60_000 });
+      if (result.code !== 0) throw new ProviderError('CLI_LOGIN_REQUIRED');
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+  }
+
   // Main-only: the agent loop's director. Same fixed read-only, tool-less options,
   // plus the documented --output-schema file written to the private run directory.
-  decide(input: string, schema: object, model: string, signal: AbortSignal): Promise<ProviderResponse> {
+  decide(input: string, schema: object, choice: ModelChoice, signal: AbortSignal): Promise<ProviderResponse> {
     if (!this.#enabled) return Promise.reject(new ProviderError('CLI_DISABLED'));
     if (this.#terminationFailed) return Promise.reject(new ProviderError('CLI_TERMINATION_FAILED'));
     if (this.#work || this.#checking) return Promise.reject(new ProviderError('BUSY'));
-    return this.start(input, { schema, model }, { signal });
+    return this.start(input, { schema, ...choice }, { signal });
   }
 
-  private start(input: string, decision?: { schema: object; model: string }, options?: ProviderExecutionOptions): Promise<ProviderResponse> {
+  private start(input: string, decision?: { schema: object } & ModelChoice, options?: ProviderExecutionOptions): Promise<ProviderResponse> {
     this.#controller = new AbortController();
     const signal = options?.signal ? AbortSignal.any([options.signal, this.#controller.signal]) : this.#controller.signal;
     this.#work = this.work(input, decision, signal);
     return this.#work.finally(() => { this.#work = undefined; this.#controller = undefined; });
   }
 
-  private async work(input: string, decision: { schema: object; model: string } | undefined, signal: AbortSignal): Promise<ProviderResponse> {
+  private async work(input: string, decision: ({ schema: object } & ModelChoice) | undefined, signal: AbortSignal): Promise<ProviderResponse> {
     const cwd = await mkdtemp(path.join(tmpdir(), 'seohokim-codex-run-'));
     try {
       const command = await this.inspect(cwd, signal);
@@ -171,8 +189,7 @@ export class CodexCliProvider implements AIProvider {
       if (decision) {
         const file = path.join(cwd, 'decision.schema.json');
         await writeFile(file, JSON.stringify(decision.schema));
-        // Low effort: a short decision, not a solution. Fewer reasoning tokens per round.
-        args.splice(-1, 0, '--output-schema', file, '-c', 'model_reasoning_effort="low"', ...(decision.model ? ['--model', decision.model] : []));
+        args.splice(-1, 0, '--output-schema', file, '-c', `model_reasoning_effort="${decision.effort}"`, ...(decision.model ? ['--model', decision.model] : []));
       }
       const result = await this.#run(command, args, { cwd, env: this.#env, signal, input, timeoutMs: this.#timeoutMs });
       throwIfCancelled(signal);

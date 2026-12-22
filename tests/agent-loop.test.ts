@@ -14,7 +14,8 @@ import { CodexCliProvider } from '../electron/providers/codex-cli.ts';
 import { LoopHistoryStore } from '../electron/history-store.ts';
 import { agentHistory, validateHistory } from '../src/domain/loop-history.ts';
 import { needsApproval, parseDecision, validCommand } from '../src/domain/agent-loop.ts';
-import type { AgentRun, DirectorKind } from '../src/domain/agent-loop.ts';
+import type { AgentRun, DirectorKind, AgentSettings } from '../src/domain/agent-loop.ts';
+import { readPreferences } from '../src/ui/agent-preferences.ts';
 import type { AgentStartInput } from '../src/application/agent-ipc.ts';
 import { ProviderError } from '../src/providers/provider-error.ts';
 
@@ -26,9 +27,11 @@ const go = (nextInstruction: string, reason = `이유: ${nextInstruction}`) => (
 const done = { decision: { decision: 'done', reason: '기준 충족', nextInstruction: '' } };
 const askUser = { decision: { decision: 'ask_user', reason: '어느 쪽인가요?', nextInstruction: '' } };
 interface Call { kind: string; role: string; args: string[]; input: string; cwd: string; env: string[]; schema?: string }
-interface Script { director?: object[]; executor?: object[]; auth?: object; help?: string; codexLogin?: string; calls?: Call[]; pids?: number[] }
+interface Script { director?: object[]; executor?: object[]; auth?: object; loginHang?: boolean; help?: string; codexLogin?: string; calls?: Call[]; pids?: number[] }
 
-async function setup(script: Script, options: { git?: boolean; timeoutMs?: number; enabled?: boolean } = {}) {
+const base: AgentSettings = { directorModel: '', directorEffort: 'low', executorModel: '', executorEffort: 'low', minutes: 20 };
+
+async function setup(script: Script, options: { git?: boolean; timeoutMs?: number } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'agent-test-'))); roots.push(root);
   const project = path.join(root, 'project'); await mkdir(project);
   if (options.git !== false) execFileSync('git', ['init', '-q', project]);
@@ -40,7 +43,7 @@ async function setup(script: Script, options: { git?: boolean; timeoutMs?: numbe
   const store = new LoopHistoryStore(root, { isAvailable: async () => true,
     encrypt: async (value) => Buffer.from(value, 'utf8').map((byte) => byte ^ 0x5a) as Buffer,
     decrypt: async (value) => Buffer.from(value.map((byte) => byte ^ 0x5a)).toString('utf8') });
-  const service = new AgentService({ enabled: options.enabled ?? true, selectFolder: async () => project,
+  const service = new AgentService({ selectFolder: async () => project,
     claude: new ClaudeCode({ discover: command('claude'), environment, directorTimeoutMs: timeoutMs, executorTimeoutMs: timeoutMs }),
     codex: new CodexCliProvider(true, { discover: command('codex'), environment, timeoutMs }),
     save: async (run) => { await store.save(agentHistory(run)); } });
@@ -53,7 +56,7 @@ async function setup(script: Script, options: { git?: boolean; timeoutMs?: numbe
   const settled = () => until((run) => run.status === 'waiting_user' || (run.status !== 'running' && run.historySave !== 'saving'));
   const input = async (overrides: Partial<AgentStartInput> = {}): Promise<AgentStartInput> => {
     const selected = await service.selectAgentProject(); assert.ok(selected.ok && selected.value);
-    return { projectId: selected.value.id, director: 'claude', models: { director: '', executor: '' }, goal: '목표', criteria: '기준', maxRounds: 5, commands: [], acceptWarnings: false, ...overrides };
+    return { projectId: selected.value.id, director: 'claude', settings: base, goal: '목표', criteria: '기준', maxRounds: 5, commands: [], acceptWarnings: false, ...overrides };
   };
   const start = async (overrides: Partial<AgentStartInput> = {}) => {
     const reply = await service.startAgent(await input(overrides)); assert.ok(reply.ok, JSON.stringify(reply)); return settled();
@@ -177,17 +180,34 @@ test('The hand-over stays small however long the reports are', async () => {
   const third = (await t.state()).calls!.filter((call) => call.role === 'executor')[2]!;
   assert.ok(third.input.length < 3_000); assert.match(third.input, /^삼/);
 });
-test('Selected models and low effort reach each CLI and the record', async () => {
+test('Selected models and effort reach each CLI and the record', async () => {
   for (const [director, model] of [['claude', 'haiku'], ['codex', 'gpt-6-luna']] as const) {
     const t = await setup({ director: [go('일'), done], executor: [{}] });
-    const run = await t.start({ director, models: { director: model, executor: 'opus' } }); assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
+    const run = await t.start({ director, settings: { directorModel: model, directorEffort: 'low', executorModel: 'opus', executorEffort: 'high', minutes: 40 } }); assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
     for (const { role, args, kind } of (await t.state()).calls!) {
       assert.equal(args[args.indexOf('--model') + 1], role === 'director' ? model : 'opus');
-      if (kind === 'codex') assert.ok(args.includes('model_reasoning_effort="low"')); else assert.equal(args[args.indexOf('--effort') + 1], 'low');
+      if (kind === 'codex') assert.ok(args.includes('model_reasoning_effort="low"')); else assert.equal(args[args.indexOf('--effort') + 1], role === 'director' ? 'low' : 'high');
     }
   }
   const missing = await setup({ director: [go('일')], executor: [{ result: { is_error: true, api_error_status: 404, result: "There's an issue with the selected model" }, code: 1 }] });
   assert.equal((await missing.start()).failure, 'model_unavailable');
+});
+test('Accounts report the subscription state and sign in through the official CLI only', async () => {
+  const t = await setup({ auth: { loggedIn: false }, codexLogin: 'Not logged in' });
+  assert.deepEqual(await t.service.getAgentAccounts(), { ok: true, value: { codex: 'login_required', claude: 'login_required' } });
+  assert.deepEqual(await t.service.loginAgent('claude'), { ok: true, value: 'ready' });
+  assert.deepEqual(await t.service.loginAgent('codex'), { ok: true, value: 'ready' });
+  assert.ok(!(await t.service.loginAgent('other' as never)).ok); assert.equal((await t.state()).calls, undefined, 'No model call.');
+  const waiting = await setup({ auth: { loggedIn: false }, loginHang: true });
+  const login = waiting.service.loginAgent('claude'); await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(waiting.service.pending, true); assert.ok(!(await waiting.service.startAgent({} as never)).ok);
+  await waiting.service.cancelAgentLogin(); assert.deepEqual(await login, { ok: true, value: 'login_required' }); assert.equal(waiting.service.pending, false);
+});
+test('Saved choices are restored and invalid ones fall back to the defaults', () => {
+  const defaults = readPreferences(null); assert.equal(defaults.maxRounds, 5); assert.equal(defaults.settings.claude.executorModel, 'sonnet');
+  for (const bad of ['', '{', 'null', '[]', '{"maxRounds":99,"settings":{"claude":{"executorModel":"x"}},"director":"y"}']) assert.deepEqual(readPreferences(bad), defaults);
+  const chosen = { ...defaults, director: 'claude' as const, maxRounds: 9, commandText: 'npm test', settings: { ...defaults.settings, claude: { ...base, directorModel: 'haiku', minutes: 60 } } };
+  assert.deepEqual(readPreferences(JSON.stringify(chosen)), chosen);
 });
 test('Risky instructions and director questions wait for the user, and waiting can be stopped', async () => {
   const t = await setup({ director: [go('변경을 커밋하고 git push origin main 을 실행하세요')] });
@@ -208,9 +228,9 @@ test('Approval rules catch side effects without blocking ordinary code work', ()
   assert.equal(parseDecision('{"decision":"done","reason":"x","nextInstruction":""}')?.decision, 'done'); assert.equal(parseDecision(null), undefined);
 });
 test('CLI arguments: director has no tools, executor has no shell unless a command is allowed', () => {
-  const director = directorArgs('');
+  const director = directorArgs({ model: '', effort: 'low' });
   assert.equal(director[director.indexOf('--tools') + 1], ''); assert.ok(director.includes('--restricted')); assert.ok(!director.includes('--model'));
-  const args = executorArgs('id', '', []); assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep,Edit,Write'); assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
+  const args = executorArgs('id', { model: '', effort: 'low' }, []); assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep,Edit,Write'); assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
   const env = claudeEnvironment({ Path: `relative${path.delimiter}${homedir()}`, ANTHROPIC_API_KEY: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'x', CLAUDE_CODE_USE_BEDROCK: '1' });
   assert.deepEqual(env, { PATH: homedir() });
   assert.throws(() => parseClaudeResult({ stdout: '', stderr: "error: unknown option '--restricted'", code: 1 }), (cause: ProviderError) => cause.code === 'CLI_OPTIONS_INVALID');
@@ -226,13 +246,13 @@ test('Project warnings require consent and are re-checked at start', async () =>
   assert.deepEqual((await readGitState(git.project)).status, '?? new.txt');
   assert.equal(await resolveProject(homedir()), undefined); assert.equal(await resolveProject(path.parse(homedir()).root), undefined); assert.equal(await resolveProject('relative'), undefined);
 });
-test('Start input is validated, and a disabled service launches nothing', async () => {
+test('Start input is validated, and a closed service launches nothing', async () => {
   const t = await setup({}); const input = await t.input();
-  for (const change of [{ maxRounds: 0 }, { maxRounds: 11 }, { maxRounds: 1.5 }, { goal: ' ' }, { criteria: '' }, { projectId: '/etc' }, { director: 'other' }, { models: { director: '--danger', executor: '' } }, { models: { director: 'gpt-6-luna', executor: '' } }, { models: { director: '' } }, { commands: ['rm a'] }, { extra: 1 }])
+  for (const change of [{ maxRounds: 0 }, { maxRounds: 11 }, { maxRounds: 1.5 }, { goal: ' ' }, { criteria: '' }, { projectId: '/etc' }, { director: 'other' }, { settings: { ...base, directorModel: '--danger' } }, { settings: { ...base, directorModel: 'gpt-6-luna' } }, { settings: { ...base, minutes: 999 } }, { settings: { ...base, extra: 1 } as never }, { settings: {} as never }, { commands: ['rm a'] }, { extra: 1 }])
     assert.deepEqual(await t.service.startAgent({ ...input, ...change } as AgentStartInput), { ok: false, code: 'invalid' });
-  const off = await setup({}, { enabled: false });
-  assert.deepEqual(await off.service.getAgentState(), { ok: true, value: { enabled: false } });
-  assert.deepEqual(await off.service.selectAgentProject(), { ok: false, code: 'disabled' }); assert.deepEqual(await off.service.startAgent(input), { ok: false, code: 'disabled' });
+  const off = await setup({}); await off.service.close();
+  assert.deepEqual(await off.service.getAgentState(), { ok: true, value: {} });
+  assert.deepEqual(await off.service.selectAgentProject(), { ok: false, code: 'closed' }); assert.deepEqual(await off.service.startAgent(input), { ok: false, code: 'closed' });
 });
 test('Closing the app stops a running agent and keeps its record', async () => {
   const t = await setup({ director: [go('작업')], executor: [{ hang: true }] });
@@ -247,7 +267,7 @@ test('Agent IPC accepts only the exact main frame, and renderers cannot forge ag
   const removeAgent = registerAgentIpc(ipc, contents as never, 'file:///app', t.service);
   const removeHistory = registerHistoryIpc(ipc, contents as never, 'file:///app', t.store);
   const trusted = { sender: contents, senderFrame: mainFrame };
-  const names = [...handlers.keys()].filter((name) => name.includes(':agent:')); assert.equal(names.length, 6);
+  const names = [...handlers.keys()].filter((name) => name.includes(':agent:')); assert.equal(names.length, 9);
   for (const name of names) {
     for (const event of [{ sender: {}, senderFrame: mainFrame }, { sender: contents, senderFrame: { url: 'file:///app' } }])
       assert.deepEqual(await handlers.get(name)!(event), { ok: false, code: 'forbidden' });

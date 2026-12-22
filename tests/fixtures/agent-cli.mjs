@@ -6,6 +6,12 @@ const [kind, stateFile, ...args] = process.argv.slice(2);
 const state = JSON.parse(readFileSync(stateFile, 'utf8'));
 const print = (value) => process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value));
 
+// An interactive sign-in: gives up when its input closes, like the real CLI.
+if ((args[0] === 'login' && args.length === 1) || (args[0] === 'auth' && args[1] === 'login')) {
+  const closed = await new Promise((resolve) => { process.stdin.on('end', () => resolve(true)).resume(); if (!state.loginHang) setTimeout(() => resolve(false), 100); });
+  if (!closed) { delete state.auth; delete state.codexLogin; writeFileSync(stateFile, JSON.stringify(state)); }
+  process.exit(0);
+}
 if (kind === 'codex') {
   if (args.includes('--version')) { console.log('codex-cli 0.179.0'); process.exit(0); }
   if (args.includes('--help')) { console.log('--json --ephemeral --ignore-user-config --ignore-rules --strict-config --sandbox --skip-git-repo-check --stdio --output-schema'); process.exit(0); }

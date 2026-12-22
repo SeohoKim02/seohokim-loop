@@ -5,6 +5,14 @@ import { codexEnvironment, runCliProcess } from './codex-process.ts';
 import type { CliCommand } from './codex-process.ts';
 
 export const CODEX_VERSION = '0.179.0';
+/** The verified version or newer. Every check still validates options and the strict configuration. */
+export function supportedCodex(version: unknown): version is string {
+  const parts = typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version) ? version.split('.').map(Number) : undefined;
+  const minimum = CODEX_VERSION.split('.').map(Number);
+  if (!parts) return false;
+  const index = parts.findIndex((part, position) => part !== minimum[position]);
+  return index < 0 || parts[index]! > minimum[index]!;
+}
 
 // Verifying a CLI of several hundred megabytes can take longer than ten seconds. A verified
 // file is not hashed again while its identity, size and modification time stay the same.
@@ -32,12 +40,12 @@ export async function findCodex(environment: NodeJS.ProcessEnv = process.env): P
   try { pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')); }
   catch { throw new ProviderError('CLI_NOT_INSTALLED'); }
   if (pkg.name !== '@openai/codex' || pkg.repository?.url !== 'git+https://github.com/openai/codex.git') throw new ProviderError('CLI_UNTRUSTED');
-  if (pkg.version !== CODEX_VERSION) throw new ProviderError('CLI_UNSUPPORTED');
+  if (!supportedCodex(pkg.version)) throw new ProviderError('CLI_UNSUPPORTED');
   const file = path.join(root, 'node_modules', '@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe');
   try {
     if ((await realpath(file)).toLowerCase() !== file.toLowerCase() || !(await stat(file)).isFile()) throw new Error();
     const platform = JSON.parse(await readFile(path.join(root, 'node_modules', '@openai', 'codex-win32-x64', 'package.json'), 'utf8'));
-    if (platform.name !== '@openai/codex' || platform.version !== `${CODEX_VERSION}-win32-x64`) throw new Error();
+    if (platform.name !== '@openai/codex' || platform.version !== `${pkg.version}-win32-x64`) throw new Error();
     // A package label alone is insufficient. Verify Windows Authenticode trust and signer.
     if (!await signedBy(file, 'OpenAI OpCo, LLC', environment)) throw new Error();
   } catch { throw new ProviderError('CLI_UNTRUSTED'); }

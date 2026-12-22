@@ -3,6 +3,7 @@ import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { decisionSchema } from '../src/domain/agent-loop.ts';
+import type { ModelChoice } from '../src/domain/agent-loop.ts';
 import { ProviderError } from '../src/providers/provider-error.ts';
 import { directorRules } from './agent-prompts.ts';
 import type { ExecutionResult } from './agent-loop.ts';
@@ -54,18 +55,18 @@ export async function findClaude(environment: NodeJS.ProcessEnv = process.env): 
 // --restricted ignores user/project settings (their allow rules, hooks and env included)
 // and confines the file tools to the working directory.
 const common = ['-p', '--output-format', 'json', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
-  '--restricted', '--strict-mcp-config', '--disable-slash-commands', '--no-chrome', '--no-session-persistence', '--effort', 'low'] as const;
+  '--restricted', '--strict-mcp-config', '--disable-slash-commands', '--no-chrome', '--no-session-persistence'] as const;
 const fileTools = ['Read', 'Glob', 'Grep', 'Edit', 'Write'];
 const shellTools = process.platform === 'win32' ? ['Bash', 'PowerShell'] : ['Bash'];
 
-const modelArgs = (model: string) => model ? ['--model', model] : [];
-export const directorArgs = (model: string): string[] => [...common, ...modelArgs(model), '--safe-mode', '--tools', '',
+const modelArgs = ({ model, effort }: ModelChoice) => [...(model ? ['--model', model] : []), '--effort', effort];
+export const directorArgs = (choice: ModelChoice): string[] => [...common, ...modelArgs(choice), '--safe-mode', '--tools', '',
   '--system-prompt', directorRules, '--json-schema', JSON.stringify(decisionSchema)];
 
 /** Without an allowed command the shell tools do not exist at all, not even for read-only commands. */
-export function executorArgs(session: string, model: string, commands: readonly string[]): string[] {
+export function executorArgs(session: string, choice: ModelChoice, commands: readonly string[]): string[] {
   const shells = commands.length ? shellTools : [];
-  return [...common, ...modelArgs(model), '--tools', [...fileTools, ...shells].join(','),
+  return [...common, ...modelArgs(choice), '--tools', [...fileTools, ...shells].join(','),
     '--allowedTools', [...fileTools, ...shells.flatMap((shell) => commands.map((command) => `${shell}(${command})`))].join(','),
     '--session-id', session];
 }
@@ -108,13 +109,13 @@ export class ClaudeCode {
   readonly #discover: () => Promise<CliCommand>;
   readonly #run: CliRunner;
   readonly #directorTimeout: number;
-  readonly #executorTimeout: number;
+  readonly #executorTimeout?: number;
   constructor(options: ClaudeOptions = {}) {
     this.#env = claudeEnvironment(options.environment ?? process.env);
     this.#discover = options.discover ?? (() => findClaude(this.#env));
     this.#run = options.run ?? runCliProcess;
     this.#directorTimeout = options.directorTimeoutMs ?? 3 * 60_000;
-    this.#executorTimeout = options.executorTimeoutMs ?? 20 * 60_000;
+    this.#executorTimeout = options.executorTimeoutMs;
   }
   // Metadata only. Runs before every model call, so a changed login or update is noticed.
   private async inspect(cwd: string, signal: AbortSignal): Promise<CliCommand> {
@@ -135,19 +136,28 @@ export class ClaudeCode {
     const cwd = await mkdtemp(path.join(tmpdir(), 'seohokim-claude-'));
     try { return await work(cwd); } finally { await rm(cwd, { recursive: true, force: true }); }
   }
+  /** Metadata only. Resolves when the subscription sign-in is usable. */
+  async account(signal: AbortSignal): Promise<void> { await this.isolated((cwd) => this.inspect(cwd, signal)); }
+  /** Starts the official browser sign-in. The CLI alone receives and stores the credentials. */
+  login(signal: AbortSignal): Promise<void> {
+    return this.isolated(async (cwd) => {
+      const result = await this.#run(await this.#discover(), ['auth', 'login', '--claudeai'], { cwd, env: this.#env, signal, keepInputOpen: true, timeoutMs: 5 * 60_000 });
+      if (result.code !== 0) throw new ProviderError('CLI_LOGIN_REQUIRED');
+    });
+  }
   /** Director: no tools, no session, an empty directory instead of the project. */
-  direct(input: string, model: string, signal: AbortSignal): Promise<unknown> {
+  direct(input: string, choice: ModelChoice, signal: AbortSignal): Promise<unknown> {
     return this.isolated(async (cwd) => {
       const command = await this.inspect(cwd, signal);
-      const result = parseClaudeResult(await this.#run(command, directorArgs(model), { cwd, env: this.#env, signal, input, timeoutMs: this.#directorTimeout }));
+      const result = parseClaudeResult(await this.#run(command, directorArgs(choice), { cwd, env: this.#env, signal, input, timeoutMs: this.#directorTimeout }));
       return result.structured_output;
     });
   }
-  async execute(project: string, input: string, model: string, commands: readonly string[], signal: AbortSignal): Promise<ExecutionResult> {
+  async execute(project: string, input: string, choice: ModelChoice & { minutes: number }, commands: readonly string[], signal: AbortSignal): Promise<ExecutionResult> {
     const command = await this.isolated((cwd) => this.inspect(cwd, signal));
     const session = randomUUID();
-    const result = parseClaudeResult(await this.#run(command, executorArgs(session, model, commands),
-      { cwd: project, env: this.#env, signal, input, timeoutMs: this.#executorTimeout, stdoutLimit: 4 * 1_048_576 }));
+    const result = parseClaudeResult(await this.#run(command, executorArgs(session, choice, commands),
+      { cwd: project, env: this.#env, signal, input, timeoutMs: this.#executorTimeout ?? choice.minutes * 60_000, stdoutLimit: 4 * 1_048_576 }));
     if (result.session_id !== session || typeof result.result !== 'string') throw new ProviderError('CLI_OUTPUT_INVALID');
     const denials = denialLabels(result.permission_denials);
     if (!result.result.trim() && !denials.length) throw new ProviderError('CLI_OUTPUT_INVALID');

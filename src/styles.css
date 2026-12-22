@@ -206,3 +206,9 @@ summary { cursor: pointer; width: fit-content; }
 .agent-progress h4 { margin: 12px 0 0; font-size: 13px; color: #58667f; }
 .agent-progress .step-error { white-space: pre-wrap; }
 .agent-form > .primary-button { margin-top: 16px; }
+.agent-accounts { margin-bottom: 24px; }
+.agent-account { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; font-size: 14px; }
+.agent-account > span { color: #64748b; }
+.agent-account[data-state="ready"] > span { color: #22805f; font-weight: 600; }
+.agent-account .agent-note { flex-basis: 100%; margin-top: 0; }
+.agent-account code { user-select: all; padding: 2px 6px; border-radius: 6px; background: #f1f3f7; }

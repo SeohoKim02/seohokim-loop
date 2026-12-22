@@ -58,7 +58,7 @@ export function App() {
 
       <nav className="app-navigation" aria-label="주 메뉴">
         <button type="button" aria-current={page === 'loop' ? 'page' : undefined} onClick={() => setPage('loop')}>Loop</button>
-        {agent.enabled && <button type="button" aria-current={page === 'agent' ? 'page' : undefined} onClick={() => setPage('agent')}>에이전트 반복</button>}
+        <button type="button" aria-current={page === 'agent' ? 'page' : undefined} onClick={() => { setPage('agent'); if (!agent.accounts) void agent.checkAccounts(); }}>에이전트 반복</button>
         <button type="button" aria-current={page === 'connections' ? 'page' : undefined} onClick={() => setPage('connections')}>Connections</button>
         <button type="button" aria-current={page === 'history' ? 'page' : undefined} onClick={() => setPage('history')}>기록</button>
       </nav>
@@ -197,7 +197,7 @@ export function App() {
           </section>
         )}
         </div>
-        {agent.enabled && <div hidden={page !== 'agent'}><AgentLoopPage {...agent} /></div>}
+        <div hidden={page !== 'agent'}><AgentLoopPage {...agent} /></div>
         {page === 'connections' && <Connections {...connections} isLoopRunning={isRunning} />}
         {page === 'history' && <History />}
       </main>

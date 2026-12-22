@@ -1,10 +1,13 @@
 import type { IpcMain, WebContents } from 'electron';
 import type { AgentAnswerInput, AgentBridge, AgentReply, AgentStartInput } from '../src/application/agent-ipc.ts';
+import type { DirectorKind } from '../src/domain/agent-loop.ts';
 
 export function registerAgentIpc(ipc: Pick<IpcMain, 'handle' | 'removeHandler'>, contents: WebContents,
   rendererUrl: string, service: AgentBridge): () => void {
   const operations = [
     ['state', 0, () => service.getAgentState()], ['select-project', 0, () => service.selectAgentProject()],
+    ['accounts', 0, () => service.getAgentAccounts()], ['login', 1, (kind: unknown) => service.loginAgent(kind as DirectorKind)],
+    ['cancel-login', 0, () => service.cancelAgentLogin()],
     ['start', 1, (input: unknown) => service.startAgent(input as AgentStartInput)],
     ['answer', 1, (input: unknown) => service.answerAgent(input as AgentAnswerInput)],
     ['stop', 1, (id: unknown) => service.stopAgent(id as string)], ['retry-save', 1, (id: unknown) => service.retryAgentSave(id as string)],

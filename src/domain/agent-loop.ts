@@ -5,18 +5,28 @@ export const AGENT_COMMANDS_MAX = 10;
 
 export type DirectorKind = 'codex' | 'claude';
 export const directorNames: Record<DirectorKind, string> = { codex: 'Codex CLI (ChatGPT 로그인)', claude: 'Claude Code (Claude 로그인)' };
-/** An empty string means the CLI's own default. Codex names come from the catalog bundled with the supported CLI version. */
-export interface AgentModels { director: string; executor: string }
+export const efforts = ['low', 'medium', 'high', 'xhigh'] as const;
+export const effortLabels: Record<Effort, string> = { low: '낮음 (토큰 절약)', medium: '보통', high: '높음', xhigh: '매우 높음' };
+export type Effort = typeof efforts[number];
+export interface ModelChoice { model: string; effort: Effort }
+export const executorMinutes = [10, 20, 40, 60] as const;
+/** An empty model means the CLI's own default. Codex names come from the catalog bundled with the verified CLI version. */
+export interface AgentSettings { directorModel: string; directorEffort: Effort; executorModel: string; executorEffort: Effort; minutes: number }
 export const claudeModels = ['haiku', 'sonnet', 'opus', 'fable'] as const;
 export const codexModels = ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna',
   'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5'] as const;
 export const directorModels: Record<DirectorKind, readonly string[]> = { codex: codexModels, claude: claudeModels };
-export const defaultModels: Record<DirectorKind, string> = { codex: '', claude: 'sonnet' };
-export function validModels(director: DirectorKind, value: unknown): value is AgentModels {
-  if (!value || typeof value !== 'object' || Object.keys(value).length !== 2) return false;
-  const models = value as AgentModels;
-  return (models.director === '' || directorModels[director].includes(models.director))
-    && (models.executor === '' || (claudeModels as readonly string[]).includes(models.executor));
+export const defaultSettings: Record<DirectorKind, AgentSettings> = {
+  codex: { directorModel: '', directorEffort: 'low', executorModel: 'sonnet', executorEffort: 'low', minutes: 20 },
+  claude: { directorModel: 'sonnet', directorEffort: 'low', executorModel: 'sonnet', executorEffort: 'low', minutes: 20 },
+};
+/** Rebuilds the permitted fields, or returns undefined. */
+export function parseSettings(director: DirectorKind, value: unknown): AgentSettings | undefined {
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 5) return undefined;
+  const { directorModel, directorEffort, executorModel, executorEffort, minutes } = value as AgentSettings;
+  return (directorModel === '' || directorModels[director].includes(directorModel)) && (executorModel === '' || (claudeModels as readonly string[]).includes(executorModel))
+    && efforts.includes(directorEffort) && efforts.includes(executorEffort) && (executorMinutes as readonly number[]).includes(minutes)
+    ? { directorModel, directorEffort, executorModel, executorEffort, minutes } : undefined;
 }
 export type AgentVerdict = 'continue' | 'done' | 'ask_user';
 export interface AgentDecision { decision: AgentVerdict; reason: string; nextInstruction: string }
@@ -33,7 +43,7 @@ export interface AgentRound {
 /** `afterRound` 0 means the director asked before the first execution. */
 export interface AgentQuestion { afterRound: number; source: AskSource; reason: string; answer?: string }
 export interface AgentRecord {
-  director: DirectorKind; models: AgentModels; projectName: string; criteria: string; maxRounds: number; allowedCommands: string[];
+  director: DirectorKind; settings: AgentSettings; projectName: string; criteria: string; maxRounds: number; allowedCommands: string[];
   rounds: AgentRound[]; questions: AgentQuestion[]; failure?: AgentFailure;
 }
 export interface AgentRun extends AgentRecord {

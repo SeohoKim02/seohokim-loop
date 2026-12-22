@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentProject, AgentReply, AgentReplyCode, AgentStartInput } from '../application/agent-ipc.ts';
-import type { AgentRun } from '../domain/agent-loop.ts';
+import type { AccountState, AgentProject, AgentReply, AgentReplyCode, AgentStartInput } from '../application/agent-ipc.ts';
+import type { AgentRun, DirectorKind } from '../domain/agent-loop.ts';
 
 const messages: Record<AgentReplyCode, string> = {
-  disabled: '에이전트 반복은 개발 실행에서만 사용할 수 있습니다.',
+  closed: '앱을 종료하는 중입니다.',
   invalid: '입력 또는 선택한 폴더를 확인해주세요. 드라이브 루트와 사용자 홈 폴더는 선택할 수 없습니다.',
   busy: '이미 진행 중인 작업이 있거나 이전 CLI의 종료를 확인하지 못했습니다.',
   forbidden: '허용되지 않은 화면에서 보낸 요청입니다.', warning: '프로젝트 경고를 확인해주세요.', unavailable: '요청을 처리하지 못했습니다. 다시 시도해주세요.',
 };
 
 export function useAgentLoop() {
-  const [enabled, setEnabled] = useState(false);
   const [run, setRun] = useState<AgentRun>();
+  const [accounts, setAccounts] = useState<Record<DirectorKind, AccountState>>();
+  const [loggingIn, setLoggingIn] = useState<DirectorKind>();
   const [project, setProject] = useState<AgentProject>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -20,7 +21,7 @@ export function useAgentLoop() {
 
   const refresh = useCallback(async () => {
     const reply = await window.seohoKimLoop?.getAgentState?.().catch(() => undefined);
-    if (reply?.ok) { setEnabled(reply.value.enabled); setRun(reply.value.run); }
+    if (reply?.ok) setRun(reply.value.run);
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
@@ -43,7 +44,15 @@ export function useAgentLoop() {
     return false;
   }
   const bridge = window.seohoKimLoop;
-  return { enabled, run, project, busy, error,
+  return { accounts, loggingIn, run, project, busy, error,
+    checkAccounts: () => call(() => bridge?.getAgentAccounts(), setAccounts),
+    login: async (kind: DirectorKind) => {
+      setLoggingIn(kind);
+      await call(() => bridge?.loginAgent(kind), (state) => setAccounts((current) => ({ codex: 'failed', claude: 'failed', ...current, [kind]: state })));
+      setLoggingIn(undefined);
+    },
+    // Deliberately outside the lock: the sign-in being cancelled is what holds it.
+    cancelLogin: () => { void bridge?.cancelAgentLogin(); },
     selectProject: () => call(() => bridge?.selectAgentProject(), (value) => { if (value) setProject(value); }),
     start: (input: AgentStartInput) => call(() => bridge?.startAgent(input), setRun),
     answer: (answer: string, commands: string[]) => call(() => bridge?.answerAgent({ runId: run!.id, answer, commands }), setRun),

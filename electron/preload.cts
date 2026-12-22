@@ -10,6 +10,9 @@ import type { OllamaBridge } from '../src/providers/ollama.ts';
 const bridge: ProviderBridge & ResultExportBridge & HistoryBridge & AttachmentBridge & OllamaBridge & AgentBridge = {
   selectOllamaModel: (model) => ipcRenderer.invoke('seohokim-loop:ollama:select-model', model),
   getAgentState: () => ipcRenderer.invoke('seohokim-loop:agent:state'),
+  getAgentAccounts: () => ipcRenderer.invoke('seohokim-loop:agent:accounts'),
+  loginAgent: (kind) => ipcRenderer.invoke('seohokim-loop:agent:login', kind),
+  cancelAgentLogin: () => ipcRenderer.invoke('seohokim-loop:agent:cancel-login'),
   selectAgentProject: () => ipcRenderer.invoke('seohokim-loop:agent:select-project'),
   startAgent: (input) => ipcRenderer.invoke('seohokim-loop:agent:start', input),
   answerAgent: (input) => ipcRenderer.invoke('seohokim-loop:agent:answer', input),

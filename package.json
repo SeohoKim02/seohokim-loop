@@ -2,7 +2,7 @@
   "name": "seohokim-loop",
   "version": "0.1.0",
   "private": true,
-  "description": "여러 AI의 협업을 위한 Windows 데스크톱 앱 — v0.1 Mock 실행",
+  "description": "구독 중인 AI를 연결해 작업을 자동으로 반복하는 Windows 데스크톱 앱",
   "type": "module",
   "main": "dist-electron/electron/main.cjs",
   "engines": { "node": ">=24.0.0" },
@@ -36,7 +36,8 @@
     "smoke:collaboration": "npm run build && node scripts/collaboration-smoke.mjs --live",
     "smoke:anthropic": "npm run build && node scripts/anthropic-smoke.mjs --live",
     "smoke:provider": "npm run build && node scripts/provider-smoke.mjs --live",
-    "smoke:connection": "npm run build && node scripts/provider-smoke.mjs --live --check-only"
+    "smoke:connection": "npm run build && node scripts/provider-smoke.mjs --live --check-only",
+    "installer": "npm run build && electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
     "pdfjs-dist": "6.4.299",
@@ -49,8 +50,42 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
     "electron": "^44.5.1",
+    "electron-builder": "^26.18.0",
     "playwright-core": "^1.63.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.2"
+  },
+  "author": "SeohoKim",
+  "build": {
+    "appId": "app.seohokim.loop",
+    "productName": "SeohoKim Loop",
+    "files": [
+      "dist/**",
+      "dist-electron/**",
+      "package.json",
+      "!node_modules/react{,-dom}/**",
+      "!node_modules/scheduler/**"
+    ],
+    "directories": {
+      "output": "artifacts/installer",
+      "buildResources": "build"
+    },
+    "electronLanguages": [
+      "ko",
+      "en-US"
+    ],
+    "win": {
+      "target": "nsis",
+      "artifactName": "SeohoKim-Loop-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "SeohoKim Loop",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

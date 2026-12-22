@@ -1,0 +1,52 @@
+# Builds the Windows installer, installs it and starts it from the desktop icon. Nothing is published.
+name: windows-app
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/serene-euler-vcjg8o]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run test:agent
+      - run: npm run test:codex
+      - run: npm run test:history
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --no-audit --no-fund
+      - run: npm run installer
+      - name: Install the official CLIs (not signed in)
+        run: npm install -g --prefix "$env:APPDATA\npm" --allow-scripts=@anthropic-ai/claude-code @openai/codex @anthropic-ai/claude-code
+      - name: Install and start from the desktop icon
+        run: |
+          Start-Process -Wait (Get-Item artifacts\installer\*.exe).FullName -ArgumentList '/S'
+          $icon = Join-Path ([Environment]::GetFolderPath('Desktop')) 'SeohoKim Loop.lnk'
+          $target = (New-Object -ComObject WScript.Shell).CreateShortcut($icon).TargetPath
+          Write-Output "PASS desktop icon -> $target"
+          Invoke-Item $icon
+          Start-Sleep 8
+          $window = Get-Process 'SeohoKim Loop' | Where-Object MainWindowTitle -eq 'SeohoKim Loop'
+          if (-not $window) { throw 'No window after clicking the desktop icon' }
+          Write-Output 'PASS window opened from the desktop icon'
+          $window | ForEach-Object { $_.CloseMainWindow() } | Out-Null
+          Start-Sleep 3
+          "APP=$target" >> $env:GITHUB_ENV
+      - run: node scripts/installed-app-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        with: { name: installer, path: artifacts/installer/*.exe, retention-days: 7, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens, path: artifacts/*.png, retention-days: 1 }

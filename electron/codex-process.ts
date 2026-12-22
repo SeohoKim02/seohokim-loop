@@ -6,6 +6,8 @@ import type { ProviderErrorCode } from '../src/providers/provider-error.ts';
 export interface CliCommand { file: string; prefix: readonly string[] }
 export interface CliRun {
   cwd: string; env: NodeJS.ProcessEnv; input?: string; signal?: AbortSignal;
+  /** Leave stdin open: an interactive sign-in ends as soon as its input closes. */
+  keepInputOpen?: boolean;
   timeoutMs: number; stdoutLimit?: number; stderrLimit?: number;
 }
 export interface CliExit { stdout: string; stderr: string; code: number | null }
@@ -65,7 +67,7 @@ export const runCliProcess: CliRunner = (command, args, options) => new Promise(
   });
   // A short command may exit before its empty stdin is closed; only lost input is a failure.
   child.stdin.on('error', () => { if (options.input && !settled && !exited) stop('EXECUTION_FAILED'); });
-  child.stdin.end(options.input ?? '');
+  if (!options.keepInputOpen) child.stdin.end(options.input ?? '');
 });
 
 export function codexEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

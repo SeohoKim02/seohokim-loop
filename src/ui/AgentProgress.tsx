@@ -1,4 +1,4 @@
-import { agentStatusLabels, directorNames, failureMessages, verdictLabels } from '../domain/agent-loop.ts';
+import { agentStatusLabels, directorNames, effortLabels, failureMessages, verdictLabels } from '../domain/agent-loop.ts';
 import type { AgentQuestion, AgentRecord, AgentRound, AgentRun, AgentStatus } from '../domain/agent-loop.ts';
 
 const badge: Record<AgentStatus, string> = { running: 'running', waiting_user: 'pending', completed: 'completed', max_reached: 'pending', cancelled: 'cancelled', failed: 'failed' };
@@ -28,7 +28,7 @@ export function AgentProgress({ goal, status, record, phase }: { goal: string; s
       <span className={`status status-${badge[status]}`} role="status">{agentStatusLabels[status]}</span></div>
     <p className="request-preview">{goal}</p>
     <p className="provider-name">완료 기준: {record.criteria}</p>
-    <p className="provider-name">프로젝트 {record.projectName} · 지시 AI {directorNames[record.director]}, {record.models.director || 'CLI 기본 모델'} · 실행 AI Claude Code, {record.models.executor || 'CLI 기본 모델'} · 허용 명령 {record.allowedCommands.join(', ') || '없음'}</p>
+    <p className="provider-name">프로젝트 {record.projectName} · 지시 AI {directorNames[record.director]}, {record.settings.directorModel || 'CLI 기본 모델'}({effortLabels[record.settings.directorEffort].split(' ')[0]}) · 실행 AI Claude Code, {record.settings.executorModel || 'CLI 기본 모델'}({effortLabels[record.settings.executorEffort].split(' ')[0]}) · 허용 명령 {record.allowedCommands.join(', ') || '없음'}</p>
     <div className="progress-meta"><span>{record.rounds.length} / {record.maxRounds}회 실행</span>
       {status === 'running' && <span>{phase === 'executing' ? 'Claude Code가 작업하고 있습니다.' : '지시 AI가 검토하고 있습니다.'}</span>}</div>
     <progress aria-label="반복 횟수" max={record.maxRounds} value={record.rounds.length} />

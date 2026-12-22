@@ -63,9 +63,9 @@ async function createWindow(): Promise<void> {
     createTextFileInput((options) => dialog.showOpenDialog(window, options)));
   const history = new LoopHistoryStore(app.getPath('userData'), encryption);
   const removeHistoryIpc = registerHistoryIpc(ipcMain, window.webContents, rendererUrl, history);
-  // Development only for now. This Codex instance is separate from the Single AI connection.
-  const agentCodex = new CodexCliProvider(isDevelopment, { timeoutMs: 180_000 });
-  const agent = new AgentService({ enabled: isDevelopment, claude: new ClaudeCode(), codex: agentCodex,
+  // This Codex instance is separate from the Single AI connection.
+  const agentCodex = new CodexCliProvider(true, { timeoutMs: 180_000 });
+  const agent = new AgentService({ claude: new ClaudeCode(), codex: agentCodex,
     selectFolder: async () => (await dialog.showOpenDialog(window, { title: '에이전트가 작업할 프로젝트 폴더', properties: ['openDirectory'] })).filePaths[0],
     save: async (run) => { await history.save(agentHistory(run)); } });
   const removeAgentIpc = registerAgentIpc(ipcMain, window.webContents, rendererUrl, agent);
@@ -119,7 +119,15 @@ async function createWindow(): Promise<void> {
   console.info('[desktop] SeohoKim Loop is ready.');
 }
 
-app.whenReady().then(createWindow).catch((error: unknown) => {
+// A second click on the desktop icon shows the running window instead of sharing its data files.
+const firstInstance = app.requestSingleInstanceLock();
+if (!firstInstance) app.quit();
+app.on('second-instance', () => {
+  const [window] = BrowserWindow.getAllWindows();
+  if (window?.isMinimized()) window.restore();
+  window?.focus();
+});
+if (firstInstance) app.whenReady().then(createWindow).catch((error: unknown) => {
   console.error('[desktop] Failed to start:', error);
   app.exit(1);
 });
