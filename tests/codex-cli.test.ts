@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtemp, readFile, writeFile, mkdir, rm, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CodexCliProvider, codexExecArgs, codexConfigCheckArgs } from '../electron/providers/codex-cli.ts';
@@ -36,7 +37,11 @@ async function waitMarker(marker: string): Promise<{ pid: number; child?: number
   }
   throw new Error('Fixture did not start');
 }
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const alive = (pid: number) => {
+  try { process.kill(pid, 0); } catch { return false; }
+  // A killed Linux process stays visible as a zombie until its new parent reaps it.
+  try { return !readFileSync(`/proc/${pid}/stat`, 'utf8').includes(') Z'); } catch { return process.platform !== 'linux'; }
+};
 
 test('Codex disabled gate never discovers or launches a process', async () => {
   const provider = new CodexCliProvider(false, { discover: async () => { assert.fail(); } });
@@ -58,7 +63,8 @@ test('Codex missing install and unexpected discovery errors are safe', async () 
   const broken = new CodexCliProvider(true, { discover: async () => { throw new Error('private-credential'); } });
   await assert.rejects(broken.execute(request), isCode('EXECUTION_FAILED'));
 });
-test('Codex discovery rejects missing, mislabeled, unsupported and unsigned packages without executing them', async () => {
+// Discovery supports Windows only; elsewhere it stops before reading any package.
+test('Codex discovery rejects missing, mislabeled, unsupported and unsigned packages without executing them', { skip: process.platform !== 'win32' && 'Windows-only discovery' }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'codex-install-test-'));
   const packageRoot = path.join(root, 'npm/node_modules/@openai/codex');
   try {

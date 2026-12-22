@@ -76,6 +76,6 @@ export function codexEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     const key = Object.keys(source).find((key) => key.toLowerCase() === name.toLowerCase());
     if (key && source[key]) env[name] = source[key];
   }
-  env.PATH = path.join(env.SystemRoot ?? 'C:\\Windows', 'System32');
+  env.PATH = path.win32.join(env.SystemRoot ?? 'C:\\Windows', 'System32');
   return env;
 }

@@ -24,42 +24,43 @@ async function parse(): Promise<string> {
     useWorkerFetch: false, BinaryDataFactory: LocalPdfAssets, disableFontFace: true, useSystemFonts: false,
     useWasm: false, isOffscreenCanvasSupported: false, isImageDecoderSupported: false, maxImageSize: 0,
     enableXfa: false, disableAutoFetch: true, disableStream: true, disableRange: true });
-  try {
-    const document = await task.promise;
-    if (!Number.isInteger(document.numPages) || document.numPages < 1) throw new AttachmentError('pdf_invalid');
-    if (document.numPages > PDF_PAGE_LIMIT) throw new AttachmentError('pdf_pages');
-    const { info } = await document.getMetadata();
-    if (!info || typeof info !== 'object') throw new AttachmentError('pdf_invalid');
-    if ((info as Record<string, unknown>).EncryptFilterName != null || await document.getPermissions() !== null) throw new AttachmentError('pdf_password');
-    const pages: string[] = []; let length = 0; let meaningful = 0; let incomplete = false;
-    for (let number = 1; number <= document.numPages; number++) {
-      const page = await document.getPage(number);
-      const reader = page.streamTextContent({ includeMarkedContent: false }).getReader();
-      let text = '';
-      try {
-        while (true) {
-          const chunk = await reader.read(); if (chunk.done) break;
-          if (!chunk.value || !Array.isArray(chunk.value.items)) throw new AttachmentError('pdf_invalid');
-          for (const item of chunk.value.items) {
-            if (!item || !('str' in item) || typeof item.str !== 'string' || typeof item.hasEOL !== 'boolean') throw new AttachmentError('pdf_invalid');
-            if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd\uD800-\uDFFF]/u.test(item.str)) throw new AttachmentError('pdf_text');
-            // PDF.js supplies reading order and line endings; no layout reconstruction.
-            text += item.str + (item.hasEOL ? '\n' : ' ');
-            if (length + text.length > ATTACHMENT_TEXT_LIMIT) throw new AttachmentError('length');
-          }
-        }
-      } finally { await reader.cancel().catch(() => {}); page.cleanup(); }
-      const visible = text.replace(/\s/g, '').length; meaningful += visible;
-      if (visible < PDF_MIN_PAGE_TEXT) incomplete = true;
-      const section = `[Page ${number}]\n${text.trim()}`;
-      length += section.length + (pages.length ? 2 : 0);
-      if (length > ATTACHMENT_TEXT_LIMIT) throw new AttachmentError('length');
-      pages.push(section);
+  // On failure nothing is cancelled or destroyed here: main terminates this worker as
+  // soon as the code arrives, and PDF.js can otherwise throw from an already cancelled
+  // stream and replace the real failure with a generic one.
+  const document = await task.promise;
+  if (!Number.isInteger(document.numPages) || document.numPages < 1) throw new AttachmentError('pdf_invalid');
+  if (document.numPages > PDF_PAGE_LIMIT) throw new AttachmentError('pdf_pages');
+  const { info } = await document.getMetadata();
+  if (!info || typeof info !== 'object') throw new AttachmentError('pdf_invalid');
+  if ((info as Record<string, unknown>).EncryptFilterName != null || await document.getPermissions() !== null) throw new AttachmentError('pdf_password');
+  const pages: string[] = []; let length = 0; let meaningful = 0; let incomplete = false;
+  for (let number = 1; number <= document.numPages; number++) {
+    const page = await document.getPage(number);
+    const reader = page.streamTextContent({ includeMarkedContent: false }).getReader();
+    let text = '';
+    while (true) {
+      const chunk = await reader.read(); if (chunk.done) break;
+      if (!chunk.value || !Array.isArray(chunk.value.items)) throw new AttachmentError('pdf_invalid');
+      for (const item of chunk.value.items) {
+        if (!item || !('str' in item) || typeof item.str !== 'string' || typeof item.hasEOL !== 'boolean') throw new AttachmentError('pdf_invalid');
+        if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd\uD800-\uDFFF]/u.test(item.str)) throw new AttachmentError('pdf_text');
+        // PDF.js supplies reading order and line endings; no layout reconstruction.
+        text += item.str + (item.hasEOL ? '\n' : ' ');
+        if (length + text.length > ATTACHMENT_TEXT_LIMIT) throw new AttachmentError('length');
+      }
     }
-    if (!meaningful) throw new AttachmentError('pdf_no_text');
-    if (incomplete) throw new AttachmentError('pdf_incomplete');
-    return pages.join('\n\n');
-  } finally { await task.destroy(); }
+    page.cleanup();
+    const visible = text.replace(/\s/g, '').length; meaningful += visible;
+    if (visible < PDF_MIN_PAGE_TEXT) incomplete = true;
+    const section = `[Page ${number}]\n${text.trim()}`;
+    length += section.length + (pages.length ? 2 : 0);
+    if (length > ATTACHMENT_TEXT_LIMIT) throw new AttachmentError('length');
+    pages.push(section);
+  }
+  if (!meaningful) throw new AttachmentError('pdf_no_text');
+  if (incomplete) throw new AttachmentError('pdf_incomplete');
+  await task.destroy();
+  return pages.join('\n\n');
 }
 
 try { parentPort?.postMessage({ ok: true, text: await parse() }); }
