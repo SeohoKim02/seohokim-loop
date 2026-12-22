@@ -213,7 +213,7 @@ try {
     assert.equal(await preview().count(), 0);
     assert.equal(await rows().getByRole('button', { name: '내용 보기' }).isDisabled(), true);
     assert.equal(await page.getByRole('button', { name: 'Start Loop', exact: true }).isDisabled(), true);
-    await page.locator('form.request-card').evaluate((form) => form.requestSubmit());
+    await page.locator('form.request-card:not(.agent-form)').evaluate((form) => form.requestSubmit());
     const duplicate = await page.evaluate(() => window.seohoKimLoop.selectTextFiles()); assert.deepEqual(duplicate, { status: 'failed', code: 'busy' });
     assert.equal(requests.length, 0);
     for (let i = 0; i < 100 && !await desktop.evaluate(() => globalThis.pdfWorkerReady); i++) await new Promise((resolve) => setTimeout(resolve, 30));

@@ -144,7 +144,7 @@ try {
   assert.equal(await page.getByRole('button', { name: '재저장 중…', exact: true }).isDisabled(), true);
   assert.equal(await page.getByRole('button', { name: 'Start Loop', exact: true }).isDisabled(), true);
   // Programmatic submit also cannot replace a result while save acknowledgement is pending.
-  await page.locator('form.request-card').evaluate((form) => form.requestSubmit());
+  await page.locator('form.request-card:not(.agent-form)').evaluate((form) => form.requestSubmit());
   assert.deepEqual(await liveLoop(), original); assert.equal((await stats()).saves, before.saves + 1);
   await nav('기록'); await nav('Loop'); await phase('resaving');
   await releaseEncryption(); await phase('saved');
@@ -175,7 +175,7 @@ try {
   const automatic = await liveLoop(); const autoBefore = await stats();
   assert.equal(await page.getByRole('button', { name: '다시 저장', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Start Loop', exact: true }).isDisabled(), true);
-  await page.locator('form.request-card').evaluate((form) => form.requestSubmit());
+  await page.locator('form.request-card:not(.agent-form)').evaluate((form) => form.requestSubmit());
   await nav('Connections'); await nav('Loop'); await phase('saving');
   assert.deepEqual(await liveLoop(), automatic); assert.deepEqual(await stats(), autoBefore);
   await releaseEncryption(); await phase('saved'); assert.equal((await list()).length, 3);
@@ -206,6 +206,8 @@ try {
     nativeSaveDialog: 'Selection simulated; actual writer verified, native dialog interaction unverified', errors }, null, 2));
   console.log(`PASS: ${mode} manual History re-save — ${checks.join('; ')}`);
 } finally {
+  // A check that failed while encryption was held would otherwise keep the app from quitting.
+  await desktop?.evaluate(({ safeStorage }) => { const test = globalThis.resaveTest; if (test) { safeStorage.encryptStringAsync = test.encrypt; test.release?.(); } }).catch(() => {});
   await desktop?.close(); await vite?.close();
   assert.equal(path.dirname(directory), path.resolve(tmpdir())); assert.ok(path.basename(directory).startsWith('seohokim-resave-smoke-'));
   await rm(directory, { recursive: true, force: true, maxRetries: 3 });
