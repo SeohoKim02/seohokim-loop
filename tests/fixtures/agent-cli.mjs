@@ -1,0 +1,46 @@
+// Fake Claude Code and Codex CLI. Never calls an AI or reads authentication files.
+// argv: <kind> <state file> ...real CLI arguments. The state file holds the scripted answers and records every call.
+import { spawn } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+const [kind, stateFile, ...args] = process.argv.slice(2);
+const state = JSON.parse(readFileSync(stateFile, 'utf8'));
+const print = (value) => process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value));
+
+if (kind === 'codex') {
+  if (args.includes('--version')) { console.log('codex-cli 0.179.0'); process.exit(0); }
+  if (args.includes('--help')) { console.log('--json --ephemeral --ignore-user-config --ignore-rules --strict-config --sandbox --skip-git-repo-check --stdio --output-schema'); process.exit(0); }
+  if (args[0] === 'login') { console.error(state.codexLogin ?? 'Logged in using ChatGPT'); process.exit(0); }
+  if (args[0] === 'app-server') process.exit(0);
+} else {
+  if (args[0] === '--version') { console.log('2.1.355 (Claude Code)'); process.exit(0); }
+  if (args[0] === '--help') {
+    console.log(state.help ?? '--print --output-format --permission-mode "dontAsk" --permission-prompts --restricted --strict-mcp-config --disable-slash-commands --no-chrome --safe-mode --no-session-persistence --tools --allowedTools --system-prompt --json-schema --session-id --resume');
+    process.exit(0);
+  }
+  if (args[0] === 'auth') { print(state.auth ?? { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' }); process.exit(0); }
+}
+
+let input = ''; for await (const chunk of process.stdin) input += chunk;
+const role = kind === 'codex' || args.includes('--json-schema') ? 'director' : 'executor';
+const step = (state[role] ??= []).shift() ?? {};
+(state.calls ??= []).push({ kind, role, args, input, cwd: process.cwd(), env: Object.keys(process.env),
+  ...(args.includes('--output-schema') ? { schema: readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8') } : {}) });
+if (step.hang) {
+  const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'inherit', windowsHide: true });
+  state.pids = [process.pid, child.pid];
+}
+writeFileSync(stateFile, JSON.stringify(state));
+if (step.hang) setInterval(() => {}, 1000);
+else if (step.raw !== undefined) { print(step.raw); process.exitCode = step.code ?? 0; }
+else if (kind === 'codex') {
+  for (const event of [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' },
+    { type: 'item.completed', item: { id: 'a', type: 'agent_message', text: typeof step.decision === 'string' ? step.decision : JSON.stringify(step.decision) } },
+    { type: 'turn.completed', usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } }]) console.log(JSON.stringify(event));
+} else {
+  const session = args[Math.max(args.indexOf('--session-id'), args.indexOf('--resume')) + 1];
+  if (step.write) writeFileSync(step.write, 'changed by fake executor\n');
+  print({ type: 'result', subtype: 'success', is_error: false, session_id: step.session ?? session, result: step.report ?? 'ok',
+    permission_denials: (step.denied ?? []).map((command) => ({ tool_name: 'Bash', tool_input: { command } })),
+    ...(role === 'director' ? { structured_output: step.decision } : {}), ...step.result });
+  process.exitCode = step.code ?? 0;
+}

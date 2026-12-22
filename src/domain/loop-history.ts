@@ -1,4 +1,6 @@
 import type { Loop, LoopStep } from './loop.ts';
+import { AGENT_COMMANDS_MAX, AGENT_ROUNDS_MAX, AGENT_TEXT, directorNames, failureMessages, validCommand } from './agent-loop.ts';
+import type { AgentEndStatus, AgentQuestion, AgentRecord, AgentRound, AgentRun } from './agent-loop.ts';
 
 export const HISTORY_LIMIT = 100;
 export const HISTORY_BYTES = 2 * 1024 * 1024;
@@ -18,7 +20,12 @@ export interface LoopHistory {
   finalResult: string;
   steps: HistoryStep[];
 }
-export type HistorySummary = Pick<LoopHistory, 'id' | 'title' | 'executionMode' | 'completedAt' | 'status'>
+/** Version 2 exists only for agent loops; version 1 records keep their exact format. */
+export interface AgentHistory extends Pick<LoopHistory, 'id' | 'title' | 'userRequest' | 'createdAt' | 'startedAt' | 'completedAt'> {
+  schemaVersion: 2; executionMode: 'agent'; status: AgentEndStatus; agent: AgentRecord;
+}
+export type HistoryRecord = LoopHistory | AgentHistory;
+export type HistorySummary = Pick<HistoryRecord, 'id' | 'title' | 'executionMode' | 'completedAt' | 'status'>
   & { stepCount: number; providers: { id: string; displayName: string }[] };
 export type HistoryCode = 'invalid' | 'too_large' | 'limit' | 'encryption' | 'unavailable' | 'corrupt' | 'version' | 'missing' | 'conflict';
 export class HistoryError extends Error {
@@ -51,8 +58,62 @@ function provider(value: unknown): { id: string; displayName: string } {
   return { id: providerId, displayName: text(data.displayName, 200) };
 }
 
+function integer(value: unknown, min: number, max: number): number {
+  if (!Number.isInteger(value) || (value as number) < min || (value as number) > max) throw new HistoryError('invalid');
+  return value as number;
+}
+function list(value: unknown, max: number): unknown[] {
+  if (!Array.isArray(value) || value.length > max) throw new HistoryError('invalid');
+  return value;
+}
+function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T {
+  if (!allowed.includes(value as T)) throw new HistoryError('invalid');
+  return value as T;
+}
+const verdicts = ['continue', 'done', 'ask_user'] as const;
+
+function validateAgent(value: unknown): AgentHistory {
+  const data = object(value, ['schemaVersion', 'id', 'title', 'userRequest', 'executionMode', 'createdAt', 'startedAt', 'completedAt', 'status', 'agent']);
+  oneOf(data.executionMode, ['agent']);
+  const agent = object(data.agent, ['director', 'projectName', 'criteria', 'maxRounds', 'allowedCommands', 'rounds', 'questions'], ['failure']);
+  const maxRounds = integer(agent.maxRounds, 1, AGENT_ROUNDS_MAX);
+  const rounds = list(agent.rounds, maxRounds).map((value, index): AgentRound => {
+    const round = object(value, ['index', 'instruction', 'startedAt', 'denials'], ['completedAt', 'report', 'review']);
+    const review = round.review === undefined ? undefined : object(round.review, ['decision', 'reason']);
+    return { index: integer(round.index, index + 1, index + 1), instruction: text(round.instruction, AGENT_TEXT.instruction), startedAt: date(round.startedAt),
+      ...(round.completedAt !== undefined ? { completedAt: date(round.completedAt) } : {}),
+      ...(round.report !== undefined ? { report: text(round.report, AGENT_TEXT.report) } : {}),
+      denials: list(round.denials, 20).map((item) => text(item, 300)),
+      ...(review ? { review: { decision: oneOf(review.decision, verdicts), reason: text(review.reason, AGENT_TEXT.reason) } } : {}) };
+  });
+  const questions = list(agent.questions, 100).map((value): AgentQuestion => {
+    const question = object(value, ['afterRound', 'source', 'reason'], ['answer']);
+    return { afterRound: integer(question.afterRound, 0, rounds.length), source: oneOf(question.source, ['director', 'denied', 'risky'] as const),
+      reason: text(question.reason, AGENT_TEXT.instruction), ...(question.answer !== undefined ? { answer: text(question.answer, AGENT_TEXT.answer) } : {}) };
+  });
+  const allowedCommands = list(agent.allowedCommands, AGENT_COMMANDS_MAX);
+  if (!allowedCommands.every(validCommand)) throw new HistoryError('invalid');
+  const status = oneOf(data.status, ['completed', 'max_reached', 'cancelled', 'failed'] as const);
+  if ((status === 'failed') !== (agent.failure !== undefined)) throw new HistoryError('invalid');
+  const result: AgentHistory = { schemaVersion: 2, id: id(data.id), title: text(data.title, 120), userRequest: text(data.userRequest, AGENT_TEXT.goal),
+    executionMode: 'agent', createdAt: date(data.createdAt), startedAt: date(data.startedAt), completedAt: date(data.completedAt), status,
+    agent: { director: oneOf(agent.director, ['codex', 'claude'] as const), projectName: text(agent.projectName, 255), criteria: text(agent.criteria, AGENT_TEXT.criteria),
+      maxRounds, allowedCommands, rounds, questions,
+      ...(agent.failure !== undefined ? { failure: oneOf(agent.failure, Object.keys(failureMessages) as (keyof typeof failureMessages)[]) } : {}) } };
+  if (result.createdAt > result.startedAt || result.startedAt > result.completedAt) throw new HistoryError('invalid');
+  if (new TextEncoder().encode(JSON.stringify(result)).length > HISTORY_BYTES) throw new HistoryError('too_large');
+  return result;
+}
+export function agentHistory(run: AgentRun): HistoryRecord {
+  const { id, goal, createdAt, completedAt, status, phase: _phase, historySave: _save, ...agent } = run;
+  return validateHistory({ schemaVersion: 2, id, title: titleOf(goal), userRequest: goal, executionMode: 'agent',
+    createdAt, startedAt: createdAt, completedAt, status, agent });
+}
+const titleOf = (request: string) => Array.from(request.replace(/\s+/g, ' ').trim()).slice(0, 60).join('');
+
 // Reconstruct every permitted field at both the IPC and decrypted-file boundaries.
-export function validateHistory(value: unknown): LoopHistory {
+export function validateHistory(value: unknown): HistoryRecord {
+  if (value && typeof value === 'object' && (value as { schemaVersion?: unknown }).schemaVersion === 2) return validateAgent(value);
   const data = object(value, ['schemaVersion', 'id', 'title', 'userRequest', 'executionMode', 'createdAt', 'startedAt', 'completedAt', 'status', 'finalResult', 'steps']);
   if (data.schemaVersion !== 1) throw new HistoryError('version');
   if (data.status !== 'completed' || !['auto', 'single', 'manual'].includes(data.executionMode as string)
@@ -83,16 +144,19 @@ export function validateHistory(value: unknown): LoopHistory {
 export function historySnapshot(loop: Loop): LoopHistory {
   if (loop.status !== 'completed') throw new HistoryError('invalid');
   return validateHistory({ schemaVersion: 1, id: loop.id,
-    title: loop.auto?.title ?? Array.from(loop.userRequest.replace(/\s+/g, ' ').trim()).slice(0, 60).join(''),
+    title: loop.auto?.title ?? titleOf(loop.userRequest),
     userRequest: loop.userRequest, executionMode: loop.mode === 'auto' ? 'auto' : loop.collaboration ? 'manual' : 'single',
     createdAt: loop.createdAt, startedAt: loop.startedAt, completedAt: loop.completedAt, status: loop.status, finalResult: loop.finalResult,
     steps: loop.steps.map((step) => ({ id: step.id, title: step.title, status: step.status,
       assignedProvider: { id: step.assignedProvider.id, displayName: step.assignedProvider.displayName },
       ...(step.originalProvider ? { originalProvider: { id: step.originalProvider.id, displayName: step.originalProvider.displayName } } : {}),
       ...(step.role !== undefined ? { role: step.role } : {}), ...(step.fallbackCount !== undefined ? { fallbackCount: step.fallbackCount } : {}),
-      startedAt: step.startedAt, completedAt: step.completedAt, output: step.output, retryCount: step.retryCount })) });
+      startedAt: step.startedAt, completedAt: step.completedAt, output: step.output, retryCount: step.retryCount })) }) as LoopHistory;
 }
-export function historySummary(record: LoopHistory): HistorySummary {
+export function historySummary(record: HistoryRecord): HistorySummary {
+  if (record.executionMode === 'agent') return { id: record.id, title: record.title, executionMode: 'agent', completedAt: record.completedAt,
+    status: record.status, stepCount: record.agent.rounds.length,
+    providers: [{ id: `agent-director-${record.agent.director}`, displayName: directorNames[record.agent.director] }, { id: 'agent-executor-claude', displayName: 'Claude Code' }] };
   const providers = [...new Map(record.steps.map((step) => [step.assignedProvider.id, { ...step.assignedProvider }])).values()];
   return { id: record.id, title: record.title, executionMode: record.executionMode, completedAt: record.completedAt,
     status: 'completed', stepCount: record.steps.length, providers };

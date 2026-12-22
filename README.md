@@ -486,9 +486,9 @@ Auto도 기존 실행 IPC와 HTTP·credential 경계를 재사용합니다. `Pro
 
 ### 설치와 활성화
 
-현재 검증 범위는 Windows x64, 사용자 npm 기본 전역 위치의 공식 `@openai/codex` **0.160.1**입니다. 다른 설치 경로·버전은 자동 실행하지 않습니다. 패키지 메타데이터, 네이티브 실행 파일의 실제 경로, Windows Authenticode 서명과 OpenAI 서명자를 확인합니다. PATH의 `.cmd`/`.ps1`, 앱 번들에 있는 다른 실행 파일, 사용자가 입력한 경로로 우회하지 않습니다. 앱이 CLI를 설치하거나 업데이트하지 않습니다.
+현재 검증 범위는 Windows x64, 사용자 npm 기본 전역 위치의 공식 `@openai/codex` **0.179.0**입니다. 다른 설치 경로·버전은 자동 실행하지 않습니다. 패키지 메타데이터, 네이티브 실행 파일의 실제 경로, Windows Authenticode 서명과 OpenAI 서명자를 확인합니다. PATH의 `.cmd`/`.ps1`, 앱 번들에 있는 다른 실행 파일, 사용자가 입력한 경로로 우회하지 않습니다. 앱이 CLI를 설치하거나 업데이트하지 않습니다.
 
-설치가 필요한 경우 사용자가 공식 [Codex CLI 안내](https://learn.chatgpt.com/docs/cli)에 따라 설치하고 `codex login`으로 직접 ChatGPT 로그인합니다. 이 구현 버전의 npm 설치 명령은 `npm install -g @openai/codex@0.160.1`입니다. 기존 설치를 자동으로 변경하지 마세요. 앱은 `--version`, `exec --help`, 고정 옵션의 `--help`, `app-server --help`, 아래의 무생성 엄격 설정 검사, `login status`로 설치·옵션·설정·인증 상태를 확인합니다. API 키 로그인은 이 연결에서 거부합니다.
+설치가 필요한 경우 사용자가 공식 [Codex CLI 안내](https://learn.chatgpt.com/docs/cli)에 따라 설치하고 `codex login`으로 직접 ChatGPT 로그인합니다. 이 구현 버전의 npm 설치 명령은 `npm install -g @openai/codex@0.179.0`입니다. 기존 설치를 자동으로 변경하지 마세요. 앱은 `--version`, `exec --help`, 고정 옵션의 `--help`, `app-server --help`, 아래의 무생성 엄격 설정 검사, `login status`로 설치·옵션·설정·인증 상태를 확인합니다. API 키 로그인은 이 연결에서 거부합니다.
 
 ```powershell
 $env:SEOHOKIM_LOOP_CODEX_LOCAL = '1'
@@ -659,3 +659,27 @@ RTX 5070 Ti에 모델이 **100% GPU**, 4,096 context, 약 3.18 GB 적재된 것�
 숨긴 개발/프로덕션 Desktop 회귀도 각각 **19/19(총 38/38)** 통과했습니다. Single·Codex CLI·Auto/Manual·Retry/Fallback·Parallel·Cancellation·첨부/PDF·History·Export 등을 가짜 응답으로 확인했고 실제 메타데이터 검사는 생성 endpoint를 차단했습니다. 원 계획·보고서·원본 JSON·검토본·승인 소비 기록의 작업 전후 해시가 일치합니다.
 
 기존 A~F를 다시 사용해 모델 품질 향상을 주장하지 않습니다. 다음 개발 작업은 **별도의 미공개 Writing 평가 세트와 채점 기준을 사전 설계·동결하는 것**이며, 실제 생성은 별도 승인 전에는 하지 않습니다.
+
+## 28차 에이전트 반복 v0.1 (개발 실행 전용)
+
+목표와 완료 기준을 한 번 입력하면 **지시 AI가 지시문 작성 → Claude Code 실행 → 보고 → 지시 AI 검토**를 자동으로 반복합니다. `npm.cmd run dev`에서만 **에이전트 반복** 메뉴가 나타나며 `npm.cmd start`와 패키징된 앱에서는 main이 실행을 거부합니다. 기존 Auto·Single·Manual 실행 경로는 바꾸지 않았습니다.
+
+- 지시 AI는 Codex CLI(ChatGPT 로그인) 또는 Claude Code(Claude 로그인) 중에서 고릅니다. 도구가 없고 빈 임시 폴더에서 실행하며 `decision`(continue/done/ask_user), `reason`, `nextInstruction` JSON만 답합니다. 형식이 다르면 고쳐 쓰지 않고 중단합니다.
+- 실행 AI는 Claude Code이며 폴더 선택창에서 고른 프로젝트에서 같은 세션을 이어서 사용합니다. 최대 반복은 기본 5회, 상한 10회입니다.
+- 지시 AI에는 목표, 보고, 앱이 직접 읽은 `git status` 파일 목록이 전달됩니다. 보고는 `untrusted` 데이터로 분리합니다. 파일 내용이나 diff를 앱이 따로 전송하지는 않지만 보고에 코드가 인용될 수 있습니다.
+
+**멈추는 조건**은 `electron/agent-loop.ts`가 판단합니다: 완료 판정, 최대 횟수, 사용자 중지, 실행 오류, 시간 초과(지시 3분, 실행 20분), 사용량 한도, JSON 해석 실패, 같은 거절·같은 판정 이유·같은 지시의 2회 연속. 권한 거절이 있거나 삭제·배포·push·결제·외부 전송으로 보이는 지시는 실행하지 않고 사용자에게 묻습니다. 답변하면 같은 세션과 남은 횟수로 이어갑니다.
+
+**권한**: `--permission-mode dontAsk`와 `--restricted`로 실행해 목록에 없는 작업은 모두 거절합니다. `acceptEdits`는 `rm`, `mv` 같은 명령도 자동 허용하므로 쓰지 않습니다. 프로젝트와 사용자 설정의 허용 규칙·훅은 적용되지 않고, 파일 도구는 선택한 폴더 안으로 제한됩니다. 허용한 명령이 없으면 셸 도구 자체를 제공하지 않습니다. 명령은 글자 그대로만 허용하며 와일드카드·연결 연산자와 삭제·배포·push·전송 명령은 등록할 수 없습니다.
+
+알아둘 한계:
+
+- 명령을 하나라도 허용하면 Claude Code가 자체적으로 안전하다고 보는 읽기 전용 명령(`ls` 등)은 목록에 없어도 실행될 수 있습니다.
+- `npm test`를 허용하면 에이전트가 고친 스크립트와 테스트 코드도 그 명령으로 실행됩니다. OS 샌드박스는 아닙니다.
+- 위험한 지시 감지는 문구 기반의 보조 장치입니다. 실제 차단은 CLI 권한이 담당합니다.
+
+자식 프로세스에는 허용 목록의 환경 변수만 전달하므로 API 키는 넘어가지 않습니다. 매 실행 전에 구독 로그인을 확인하고 API 키 로그인은 거부합니다. Windows에서는 공식 설치 위치와 Anthropic/OpenAI 서명을 확인합니다. Claude Code는 필요한 옵션이 있는지 확인하고, Codex는 **0.179.0**만 지원합니다(`npm install -g @openai/codex@0.179.0`). 이전 0.160.1 지원은 제거했으며 위의 22차 기록은 당시 버전 기준입니다.
+
+기록은 기존 `loop-history` 암호화 저장소에 `schemaVersion: 2`로 보관합니다. 완료뿐 아니라 중지·실패·최대 횟수 도달도 남기며, 기존 기록 형식은 그대로입니다. renderer는 에이전트 기록을 저장할 수 없습니다. IPC 6개를 추가했고 기존과 같은 창·프레임·URL 검증을 적용합니다. 프로젝트의 절대 경로는 renderer에 보내지 않습니다.
+
+가짜 CLI 검증은 `npm.cmd test`(`tests/agent-loop.test.ts`)와 `npm.cmd run test:agent`로 실행합니다.

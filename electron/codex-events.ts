@@ -47,7 +47,7 @@ export function parseCodexEvents(stdout: string): string {
         const prior = items.get(item.id);
         if (prior && (prior.completed || prior.type !== item.type || event.type === 'item.started')) invalid();
         // Official ErrorItem is a non-fatal diagnostic, unlike top-level error
-        // or turn.failed. 0.160.1 emits startup feature warnings this way.
+        // or turn.failed. Codex emits startup feature warnings this way.
         // Validate and discard the diagnostic; it can never supply final text.
         if (item.type === 'error') {
           if (event.type !== 'item.completed' || typeof item.message !== 'string'

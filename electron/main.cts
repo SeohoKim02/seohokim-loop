@@ -13,6 +13,10 @@ import { registerHistoryIpc } from './history-ipc.ts';
 import { createTextFileInput } from './text-file-input.ts';
 import { registerAttachmentIpc } from './attachment-ipc.ts';
 import { CodexCliProvider } from './providers/codex-cli.ts';
+import { ClaudeCode } from './claude-code.ts';
+import { AgentService } from './agent-service.ts';
+import { registerAgentIpc } from './agent-ipc.ts';
+import { agentHistory } from '../src/domain/loop-history.ts';
 import { OllamaProvider } from './providers/ollama.ts';
 import { OllamaStore } from './ollama-store.ts';
 
@@ -59,13 +63,19 @@ async function createWindow(): Promise<void> {
     createTextFileInput((options) => dialog.showOpenDialog(window, options)));
   const history = new LoopHistoryStore(app.getPath('userData'), encryption);
   const removeHistoryIpc = registerHistoryIpc(ipcMain, window.webContents, rendererUrl, history);
+  // Development only for now. This Codex instance is separate from the Single AI connection.
+  const agentCodex = new CodexCliProvider(isDevelopment, { timeoutMs: 180_000 });
+  const agent = new AgentService({ enabled: isDevelopment, claude: new ClaudeCode(), codex: agentCodex,
+    selectFolder: async () => (await dialog.showOpenDialog(window, { title: '에이전트가 작업할 프로젝트 폴더', properties: ['openDirectory'] })).filePaths[0],
+    save: async (run) => { await history.save(agentHistory(run)); } });
+  const removeAgentIpc = registerAgentIpc(ipcMain, window.webContents, rendererUrl, agent);
   let drainingHistory = false;
   app.on('before-quit', (event) => {
-    if (!history.pending && !localCli.pending) return;
+    if (!history.pending && !localCli.pending && !agent.pending) return;
     event.preventDefault();
     if (drainingHistory) return;
     drainingHistory = true;
-    void Promise.allSettled([history.close(), localCli.close()]).finally(() => app.quit());
+    void Promise.allSettled([agent.close().finally(() => history.close()), localCli.close()]).finally(() => app.quit());
   });
   const removeProviderIpc = registerProviderIpc(ipcMain, window.webContents, rendererUrl, gateway);
   const removeResultExportIpc = registerResultExportIpc(ipcMain, window.webContents, rendererUrl,
@@ -79,6 +89,7 @@ async function createWindow(): Promise<void> {
     removeResultExportIpc();
     removeHistoryIpc();
     removeAttachmentIpc();
+    removeAgentIpc();
     app.removeListener('before-quit', disposeExecution);
   });
 
@@ -91,6 +102,8 @@ async function createWindow(): Promise<void> {
   window.webContents.session.setPermissionCheckHandler(() => false);
   window.webContents.on('render-process-gone', (_event, details) => {
     gateway.dispose();
+    // Nobody can see or stop the agent any more.
+    void agent.close();
     console.error('[desktop] Renderer stopped:', details.reason);
   });
   window.webContents.on('did-fail-load', (_event, code, description) => {

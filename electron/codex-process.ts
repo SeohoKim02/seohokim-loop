@@ -16,6 +16,8 @@ export const runCliProcess: CliRunner = (command, args, options) => new Promise(
   if (options.signal?.aborted) { reject(new ProviderError('CANCELLED')); return; }
   const child = spawn(command.file, [...command.prefix, ...args], {
     cwd: options.cwd, env: options.env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+    // Own process group outside Windows, so stopping also reaches grandchildren.
+    detached: process.platform !== 'win32',
   });
   const out: Buffer[] = []; const err: Buffer[] = [];
   let outBytes = 0; let errBytes = 0; let stopped: ProviderErrorCode | undefined;
@@ -33,7 +35,9 @@ export const runCliProcess: CliRunner = (command, args, options) => new Promise(
         ['/PID', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' });
       killer.once('error', () => fail('CLI_TERMINATION_FAILED'));
       killer.once('close', (status) => { if (status !== 0 && !exited) fail('CLI_TERMINATION_FAILED'); });
-    } else if (!exited) child.kill('SIGKILL');
+    } else if (child.pid && process.platform !== 'win32') {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+    }
     // Wait for close (all stdio closed), not just the kill request.
     killTimer = setTimeout(() => fail('CLI_TERMINATION_FAILED'), 5_000);
   };
@@ -59,7 +63,8 @@ export const runCliProcess: CliRunner = (command, args, options) => new Promise(
     if (stopped) reject(new ProviderError(stopped));
     else resolve({ stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), code });
   });
-  child.stdin.on('error', () => { if (!settled && !exited) stop('EXECUTION_FAILED'); });
+  // A short command may exit before its empty stdin is closed; only lost input is a failure.
+  child.stdin.on('error', () => { if (options.input && !settled && !exited) stop('EXECUTION_FAILED'); });
   child.stdin.end(options.input ?? '');
 });
 

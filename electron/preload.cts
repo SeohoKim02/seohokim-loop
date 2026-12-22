@@ -3,11 +3,18 @@ import type { ProviderBridge } from '../src/providers/provider-ipc.ts';
 import type { ResultExportBridge } from '../src/application/result-export.ts';
 import type { HistoryBridge } from '../src/application/history-ipc.ts';
 import type { AttachmentBridge } from '../src/application/attachment-ipc.ts';
+import type { AgentBridge } from '../src/application/agent-ipc.ts';
 import type { OllamaBridge } from '../src/providers/ollama.ts';
 
 // Sandboxed preload: fixed operations only; no generic IPC, filesystem or credential read API.
-const bridge: ProviderBridge & ResultExportBridge & HistoryBridge & AttachmentBridge & OllamaBridge = {
+const bridge: ProviderBridge & ResultExportBridge & HistoryBridge & AttachmentBridge & OllamaBridge & AgentBridge = {
   selectOllamaModel: (model) => ipcRenderer.invoke('seohokim-loop:ollama:select-model', model),
+  getAgentState: () => ipcRenderer.invoke('seohokim-loop:agent:state'),
+  selectAgentProject: () => ipcRenderer.invoke('seohokim-loop:agent:select-project'),
+  startAgent: (input) => ipcRenderer.invoke('seohokim-loop:agent:start', input),
+  answerAgent: (input) => ipcRenderer.invoke('seohokim-loop:agent:answer', input),
+  stopAgent: (runId) => ipcRenderer.invoke('seohokim-loop:agent:stop', runId),
+  retryAgentSave: (runId) => ipcRenderer.invoke('seohokim-loop:agent:retry-save', runId),
   selectTextFiles: () => ipcRenderer.invoke('seohokim-loop:attachments:select-text'),
   saveHistory: (input) => ipcRenderer.invoke('seohokim-loop:history:save', input),
   listHistory: (search) => search === undefined ? ipcRenderer.invoke('seohokim-loop:history:list')

@@ -29,6 +29,7 @@
     "test:pdf": "npm run build && node scripts/attachments-smoke.mjs --pdf --background",
     "test:cancellation": "npm run build && node scripts/cancellation-smoke.mjs",
     "test:codex": "npm run build && node scripts/codex-cli-smoke.mjs --background",
+    "test:agent": "npm run build && node scripts/agent-loop-smoke.mjs --background",
     "test:ollama": "npm run build && node scripts/ollama-smoke.mjs --background",
     "smoke:codex": "npm run build && node scripts/codex-cli-live-smoke.mjs --background",
     "smoke:auto": "npm run build && node scripts/auto-smoke.mjs --live",

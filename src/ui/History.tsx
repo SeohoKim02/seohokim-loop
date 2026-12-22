@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { historyLoop } from '../domain/loop-history.ts';
-import type { HistoryMode, LoopHistory } from '../domain/loop-history.ts';
+import type { HistoryRecord } from '../domain/loop-history.ts';
 import type { HistoryList } from '../application/history-ipc.ts';
 import { HISTORY_SEARCH_LENGTH } from '../application/history-ipc.ts';
 import { LoopProgress } from './LoopProgress.tsx';
+import { AgentProgress } from './AgentProgress.tsx';
+import { agentStatusLabels } from '../domain/agent-loop.ts';
 
-const modes: Record<HistoryMode, string> = { auto: '자동', single: '단일 AI', manual: '직접 협업' };
+const modes: Record<HistoryRecord['executionMode'], string> = { auto: '자동', single: '단일 AI', manual: '직접 협업', agent: '에이전트 반복' };
 const date = (value: string) => new Date(value).toLocaleString('ko-KR', { hour12: false });
 
 export function History() {
   const [list, setList] = useState<HistoryList>({ items: [], partial: false });
-  const [detail, setDetail] = useState<LoopHistory>();
+  const [detail, setDetail] = useState<HistoryRecord>();
   const [confirm, setConfirm] = useState<string>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string>();
@@ -107,7 +109,7 @@ export function History() {
     <div className="history-list">
       {items.map((item) => <article className="card history-card" key={item.id} data-history-id={item.id} aria-label={item.title}>
         <h2>{item.title}</h2>
-        <p>{date(item.completedAt)} 완료 · {modes[item.executionMode]} · {item.stepCount}단계</p>
+        <p>{date(item.completedAt)} {item.executionMode === 'agent' ? agentStatusLabels[item.status] : '완료'} · {modes[item.executionMode]} · {item.stepCount}{item.executionMode === 'agent' ? '회 실행' : '단계'}</p>
         <p>{item.providers.map((provider) => provider.displayName).join(' · ')}</p>
         <div className="connection-actions">
           <button className="secondary-button" type="button" disabled={busy || filtering} onClick={() => void open(item.id)}>기록 열기</button>
@@ -124,8 +126,10 @@ export function History() {
     </div>
     {detail && <section className="history-detail" aria-labelledby="history-detail-title" data-testid="history-detail">
       <h2 id="history-detail-title">{detail.title}</h2>
-      <p>{modes[detail.executionMode]} · {date(detail.startedAt)} 시작 · {date(detail.completedAt)} 완료</p>
-      <LoopProgress loop={historyLoop(detail)} idPrefix="history-" />
+      <p>{modes[detail.executionMode]} · {date(detail.startedAt)} 시작 · {date(detail.completedAt)} {detail.executionMode === 'agent' ? '종료' : '완료'}</p>
+      {detail.executionMode === 'agent'
+        ? <AgentProgress goal={detail.userRequest} status={detail.status} record={detail.agent} />
+        : <LoopProgress loop={historyLoop(detail)} idPrefix="history-" />}
     </section>}
   </section>;
 }

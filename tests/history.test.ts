@@ -471,7 +471,7 @@ test('search, detail and export remain local, encrypted and read-only across sto
   const restarted = new LoopHistoryStore(directory, encryption);
   const match = (await restarted.list({ query: '원본 사용자' })).items[0]!;
   assert.deepEqual(await restarted.get(match.id), item);
-  assert.deepEqual(await exportCompletedResult(historyLoop(await restarted.get(match.id)), { exportMarkdown: async () => ({ status: 'saved' }) }), { status: 'saved' });
+  assert.deepEqual(await exportCompletedResult(historyLoop(await restarted.get(match.id) as LoopHistory), { exportMarkdown: async () => ({ status: 'saved' }) }), { status: 'saved' });
   assert.deepEqual(await fs.readFile(path.join(folder, `${item.id}.loop`)), bytes);
   assert.ok(!bytes.includes(Buffer.from(item.userRequest))); assert.ok(!bytes.includes(Buffer.from(item.finalResult)));
   assert.deepEqual(await fs.readdir(folder), [`${item.id}.loop`]); assert.equal(fetch.mock.callCount(), 0);

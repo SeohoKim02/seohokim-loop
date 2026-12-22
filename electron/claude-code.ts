@@ -1,0 +1,152 @@
+import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { decisionSchema } from '../src/domain/agent-loop.ts';
+import { ProviderError } from '../src/providers/provider-error.ts';
+import { directorRules } from './agent-prompts.ts';
+import type { ExecutionResult } from './agent-loop.ts';
+import { signedBy } from './codex-installation.ts';
+import { runCliProcess } from './codex-process.ts';
+import type { CliCommand, CliExit, CliRunner } from './codex-process.ts';
+
+/** Explicit allowlist: API keys, tokens, provider/base-URL overrides and Node hooks are never inherited. */
+export function claudeEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const allowed = ['SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT', 'OS', 'USERPROFILE', 'USERNAME', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA',
+    'PROGRAMDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'TEMP', 'TMP', 'HOME', 'USER', 'SHELL', 'LANG', 'TMPDIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_GIT_BASH_PATH'];
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of [...allowed, 'PATH']) {
+    const key = Object.keys(source).find((key) => key.toLowerCase() === name.toLowerCase());
+    if (key && source[key]) env[name] = source[key];
+  }
+  // Relative entries would resolve inside the selected project.
+  env.PATH = (env.PATH ?? '').split(path.delimiter).filter((entry) => path.isAbsolute(entry)).join(path.delimiter);
+  return env;
+}
+
+export async function findClaude(environment: NodeJS.ProcessEnv = process.env): Promise<CliCommand> {
+  const env = claudeEnvironment(environment);
+  if (process.platform !== 'win32') {
+    for (const directory of env.PATH!.split(path.delimiter)) {
+      try { const file = await realpath(path.join(directory, 'claude')); if ((await stat(file)).isFile()) return { file, prefix: [] }; } catch { /* next */ }
+    }
+    throw new ProviderError('CLI_NOT_INSTALLED');
+  }
+  // Official native installer first, then the official per-user npm package. Never a PATH .cmd/.ps1 shim.
+  const npmRoot = env.APPDATA && path.join(env.APPDATA, 'npm', 'node_modules', '@anthropic-ai', 'claude-code');
+  const candidates = [env.USERPROFILE && path.join(env.USERPROFILE, '.local', 'bin', 'claude.exe'), npmRoot && path.join(npmRoot, 'bin', 'claude.exe')];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    let file: string;
+    try { file = await realpath(candidate); if (!(await stat(file)).isFile()) continue; } catch { continue; }
+    if (npmRoot && candidate.startsWith(npmRoot)) {
+      try { if (JSON.parse(await readFile(path.join(npmRoot, 'package.json'), 'utf8')).name !== '@anthropic-ai/claude-code') throw new Error(); }
+      catch { throw new ProviderError('CLI_UNTRUSTED'); }
+    }
+    if (!await signedBy(file, 'Anthropic, PBC', env).catch(() => false)) throw new ProviderError('CLI_UNTRUSTED');
+    return { file, prefix: [] };
+  }
+  throw new ProviderError('CLI_NOT_INSTALLED');
+}
+
+// dontAsk denies whatever is not listed in --allowedTools. acceptEdits is not used:
+// it also auto-approves file-system commands such as rm and mv.
+// --restricted ignores user/project settings (their allow rules, hooks and env included)
+// and confines the file tools to the working directory.
+const common = ['-p', '--output-format', 'json', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
+  '--restricted', '--strict-mcp-config', '--disable-slash-commands', '--no-chrome'] as const;
+const fileTools = ['Read', 'Glob', 'Grep', 'Edit', 'Write'];
+const shellTools = process.platform === 'win32' ? ['Bash', 'PowerShell'] : ['Bash'];
+
+export const directorArgs = [...common, '--safe-mode', '--no-session-persistence', '--tools', '',
+  '--system-prompt', directorRules, '--json-schema', JSON.stringify(decisionSchema)] as const;
+
+/** Without an allowed command the shell tools do not exist at all, not even for read-only commands. */
+export function executorArgs(session: { id: string; resume: boolean }, commands: readonly string[]): string[] {
+  const shells = commands.length ? shellTools : [];
+  return [...common, '--tools', [...fileTools, ...shells].join(','),
+    '--allowedTools', [...fileTools, ...shells.flatMap((shell) => commands.map((command) => `${shell}(${command})`))].join(','),
+    session.resume ? '--resume' : '--session-id', session.id];
+}
+const requiredOptions = ['--print', '--output-format', '--permission-mode', '"dontAsk"', '--permission-prompts', '--restricted', '--strict-mcp-config',
+  '--disable-slash-commands', '--no-chrome', '--safe-mode', '--no-session-persistence', '--tools', '--allowedTools', '--system-prompt', '--json-schema', '--session-id', '--resume'];
+
+const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
+/** Validates the single `--output-format json` result. Raw diagnostics never leave this function. */
+export function parseClaudeResult({ stdout, stderr, code }: CliExit): Record<string, unknown> {
+  let data: unknown;
+  try { data = JSON.parse(stdout); } catch { /* classified below */ }
+  const parsed = object(data) && data.type === 'result' ? data : undefined;
+  if (code === 0 && parsed?.is_error === false && parsed.subtype === 'success') return parsed;
+  if (code === 0 && !parsed) throw new ProviderError('CLI_OUTPUT_INVALID');
+  const text = `${parsed ? parsed.result ?? '' : stdout}\n${stderr}`;
+  if (parsed?.api_error_status === 429 || /(usage|session|weekly|rate|hit your)[ _-]?limit|limit (reached|exceeded)|hit your .{0,30}limit/i.test(text)) throw new ProviderError('CLI_USAGE_LIMIT');
+  if (parsed?.api_error_status === 401 || /not logged in|\/login|authenticat|unauthorized|oauth token/i.test(text)) throw new ProviderError('CLI_LOGIN_REQUIRED');
+  if (/unknown option|unexpected argument/i.test(stderr)) throw new ProviderError('CLI_OPTIONS_INVALID');
+  throw new ProviderError('EXECUTION_FAILED');
+}
+
+export function denialLabels(value: unknown): string[] {
+  if (!Array.isArray(value)) throw new ProviderError('CLI_OUTPUT_INVALID');
+  const labels = value.map((item) => {
+    if (!object(item) || typeof item.tool_name !== 'string') throw new ProviderError('CLI_OUTPUT_INVALID');
+    const input = object(item.tool_input) ? item.tool_input : {};
+    const target = [input.command, input.file_path, input.path].find((part) => typeof part === 'string') as string | undefined;
+    return `${item.tool_name}${target ? `(${target})` : ''}`.replace(/\s+/g, ' ').slice(0, 300).toWellFormed();
+  });
+  return [...new Set(labels)].slice(0, 20);
+}
+
+export interface ClaudeOptions {
+  discover?: () => Promise<CliCommand>; run?: CliRunner; environment?: NodeJS.ProcessEnv; directorTimeoutMs?: number; executorTimeoutMs?: number;
+}
+export class ClaudeCode {
+  readonly #env: NodeJS.ProcessEnv;
+  readonly #discover: () => Promise<CliCommand>;
+  readonly #run: CliRunner;
+  readonly #directorTimeout: number;
+  readonly #executorTimeout: number;
+  constructor(options: ClaudeOptions = {}) {
+    this.#env = claudeEnvironment(options.environment ?? process.env);
+    this.#discover = options.discover ?? (() => findClaude(this.#env));
+    this.#run = options.run ?? runCliProcess;
+    this.#directorTimeout = options.directorTimeoutMs ?? 3 * 60_000;
+    this.#executorTimeout = options.executorTimeoutMs ?? 20 * 60_000;
+  }
+  // Metadata only. Runs before every model call, so a changed login or update is noticed.
+  private async inspect(cwd: string, signal: AbortSignal): Promise<CliCommand> {
+    const command = await this.#discover();
+    const options = { cwd, env: this.#env, signal, timeoutMs: 15_000, stdoutLimit: 131_072, stderrLimit: 16_384 };
+    const [version, help, auth] = await Promise.all([this.#run(command, ['--version'], options), this.#run(command, ['--help'], options),
+      this.#run(command, ['auth', 'status', '--json'], options)]);
+    if (version.code !== 0 || !/^\d+\.\d+\.\d+ \(Claude Code\)$/.test(version.stdout.trim())
+      || help.code !== 0 || !requiredOptions.every((option) => help.stdout.includes(option))) throw new ProviderError('CLI_UNSUPPORTED');
+    let status: unknown;
+    try { status = JSON.parse(auth.stdout); } catch { throw new ProviderError('CLI_AUTH_FAILED'); }
+    if (!object(status) || status.loggedIn !== true) throw new ProviderError('CLI_LOGIN_REQUIRED');
+    // claude.ai: browser sign-in. oauth_token: `claude setup-token`, which also requires a subscription.
+    if (status.apiProvider !== 'firstParty' || status.apiKeySource || (status.authMethod !== 'claude.ai' && status.authMethod !== 'oauth_token')) throw new ProviderError('CLI_API_AUTH');
+    return command;
+  }
+  private async isolated<T>(work: (cwd: string) => Promise<T>): Promise<T> {
+    const cwd = await mkdtemp(path.join(tmpdir(), 'seohokim-claude-'));
+    try { return await work(cwd); } finally { await rm(cwd, { recursive: true, force: true }); }
+  }
+  /** Director: no tools, no session, an empty directory instead of the project. */
+  direct(input: string, signal: AbortSignal): Promise<unknown> {
+    return this.isolated(async (cwd) => {
+      const command = await this.inspect(cwd, signal);
+      const result = parseClaudeResult(await this.#run(command, directorArgs, { cwd, env: this.#env, signal, input, timeoutMs: this.#directorTimeout }));
+      return result.structured_output;
+    });
+  }
+  async execute(project: string, input: string, session: { id: string; resume: boolean }, commands: readonly string[], signal: AbortSignal): Promise<ExecutionResult> {
+    const command = await this.isolated((cwd) => this.inspect(cwd, signal));
+    const result = parseClaudeResult(await this.#run(command, executorArgs(session, commands),
+      { cwd: project, env: this.#env, signal, input, timeoutMs: this.#executorTimeout, stdoutLimit: 4 * 1_048_576 }));
+    if (result.session_id !== session.id || typeof result.result !== 'string') throw new ProviderError('CLI_OUTPUT_INVALID');
+    const denials = denialLabels(result.permission_denials);
+    if (!result.result.trim() && !denials.length) throw new ProviderError('CLI_OUTPUT_INVALID');
+    return { report: result.result.trim() || '(보고 없음)', denials };
+  }
+}

@@ -9,13 +9,16 @@ import { History } from './ui/History.tsx';
 import { useHistorySave } from './ui/use-history-save.ts';
 import { historySaveMessage } from './application/history-ipc.ts';
 import { useAttachments } from './ui/use-attachments.ts';
+import { AgentLoopPage } from './ui/AgentLoop.tsx';
+import { useAgentLoop } from './ui/use-agent-loop.ts';
 import { AttachmentPreview } from './ui/AttachmentPreview.tsx';
 import { roleEligibility } from './application/role-eligibility.ts';
 
 export function App() {
   const [request, setRequest] = useState('');
   const attachments = useAttachments(request);
-  const [page, setPage] = useState<'loop' | 'connections' | 'history'>('loop');
+  const [page, setPage] = useState<'loop' | 'agent' | 'connections' | 'history'>('loop');
+  const agent = useAgentLoop();
   const connections = useConnections();
   const { providers } = connections;
   const { loop, error, isRunning, isCancelling, start, cancel, providerId, setProviderId, reviewerId, setReviewerId, executionMode, setExecutionMode } = useLoop(providers);
@@ -55,6 +58,7 @@ export function App() {
 
       <nav className="app-navigation" aria-label="주 메뉴">
         <button type="button" aria-current={page === 'loop' ? 'page' : undefined} onClick={() => setPage('loop')}>Loop</button>
+        {agent.enabled && <button type="button" aria-current={page === 'agent' ? 'page' : undefined} onClick={() => setPage('agent')}>에이전트 반복</button>}
         <button type="button" aria-current={page === 'connections' ? 'page' : undefined} onClick={() => setPage('connections')}>Connections</button>
         <button type="button" aria-current={page === 'history' ? 'page' : undefined} onClick={() => setPage('history')}>기록</button>
       </nav>
@@ -193,6 +197,7 @@ export function App() {
           </section>
         )}
         </div>
+        {agent.enabled && <div hidden={page !== 'agent'}><AgentLoopPage {...agent} /></div>}
         {page === 'connections' && <Connections {...connections} isLoopRunning={isRunning} />}
         {page === 'history' && <History />}
       </main>

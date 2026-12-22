@@ -69,11 +69,11 @@ test('Codex discovery rejects missing, mislabeled, unsupported and unsigned pack
     const pkg = { name: '@openai/codex', version: '0.1.0', repository: { url: 'git+https://github.com/openai/codex.git' } };
     await writeFile(path.join(packageRoot, 'package.json'), JSON.stringify(pkg));
     await assert.rejects(findCodex({ ...process.env, APPDATA: root }), isCode('CLI_UNSUPPORTED'));
-    await writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ ...pkg, version: '0.160.1' }));
+    await writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ ...pkg, version: '0.179.0' }));
     const platform = path.join(packageRoot, 'node_modules/@openai/codex-win32-x64');
     const bin = path.join(platform, 'vendor/x86_64-pc-windows-msvc/bin');
     await mkdir(bin, { recursive: true });
-    await writeFile(path.join(platform, 'package.json'), JSON.stringify({ name: '@openai/codex', version: '0.160.1-win32-x64' }));
+    await writeFile(path.join(platform, 'package.json'), JSON.stringify({ name: '@openai/codex', version: '0.179.0-win32-x64' }));
     await writeFile(path.join(bin, 'codex.exe'), 'MZ-fake-never-execute');
     await assert.rejects(findCodex({ ...process.env, APPDATA: root }), isCode('CLI_UNTRUSTED'));
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -83,7 +83,7 @@ test('Codex fixed execution flags cannot contain the prompt or grant shell/write
   assert.ok(codexExecArgs.includes('features.shell_tool=false')); assert.ok(codexExecArgs.includes('forced_login_method="chatgpt"'));
   assert.equal(codexExecArgs.at(-1), '-');
   assert.doesNotMatch(codexExecArgs.join(' '), /danger-full-access|workspace-write|yolo|bypass|approve-for-me/);
-  // Installed 0.160.1 rejects model_providers.openai before inference.
+  // Installed 0.179.0 rejects model_providers.openai before inference.
   assert.doesNotMatch(codexExecArgs.join(' '), /model_providers\.openai/);
   assert.ok(codexExecArgs.includes('features.view_image=false'));
   assert.doesNotMatch(codexExecArgs.join(' '), /tools\.view_image/);

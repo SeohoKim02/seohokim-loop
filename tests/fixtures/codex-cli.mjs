@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 const [scenario, marker, ...args] = process.argv.slice(2);
-if (args.includes('--version')) { console.log(scenario === 'version' ? 'codex-cli 0.1.0' : 'codex-cli 0.160.1'); process.exit(0); }
+if (args.includes('--version')) { console.log(scenario === 'version' ? 'codex-cli 0.1.0' : 'codex-cli 0.179.0'); process.exit(0); }
 if (args.includes('--help')) {
   console.log(scenario === 'options' ? '--json' : '--json --ephemeral --ignore-user-config --ignore-rules --strict-config --sandbox --skip-git-repo-check --stdio');
   process.exit(0);
@@ -27,7 +27,7 @@ if (scenario === 'hang' || scenario === 'tree') {
   if (marker !== '-') await writeFile(marker, JSON.stringify({ pid: process.pid, child: nested?.pid, cwd: process.cwd() }));
   setInterval(() => {}, 1000);
 } else if (scenario === 'startup-warning') {
-  // Observed 0.160.1 event structure; IDs aliased and diagnostic text removed.
+  // Previously observed event structure; IDs aliased and diagnostic text removed.
   process.stdout.write(await readFile(new URL('./codex-startup-warning.jsonl', import.meta.url)));
 } else if (scenario === 'early' || scenario === 'early-chunks') {
   // Synthetic reproduction of the reported ordering, NOT a captured live stream.

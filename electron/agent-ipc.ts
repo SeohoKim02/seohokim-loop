@@ -1,0 +1,21 @@
+import type { IpcMain, WebContents } from 'electron';
+import type { AgentAnswerInput, AgentBridge, AgentReply, AgentStartInput } from '../src/application/agent-ipc.ts';
+
+export function registerAgentIpc(ipc: Pick<IpcMain, 'handle' | 'removeHandler'>, contents: WebContents,
+  rendererUrl: string, service: AgentBridge): () => void {
+  const operations = [
+    ['state', 0, () => service.getAgentState()], ['select-project', 0, () => service.selectAgentProject()],
+    ['start', 1, (input: unknown) => service.startAgent(input as AgentStartInput)],
+    ['answer', 1, (input: unknown) => service.answerAgent(input as AgentAnswerInput)],
+    ['stop', 1, (id: unknown) => service.stopAgent(id as string)], ['retry-save', 1, (id: unknown) => service.retryAgentSave(id as string)],
+  ] as const;
+  for (const [name, count, action] of operations) {
+    ipc.handle(`seohokim-loop:agent:${name}`, async (event, ...args: unknown[]): Promise<AgentReply<unknown>> => {
+      if (contents.isDestroyed() || event.sender !== contents || event.senderFrame !== contents.mainFrame
+        || event.senderFrame?.url !== rendererUrl) return { ok: false, code: 'forbidden' };
+      if (args.length !== count) return { ok: false, code: 'invalid' };
+      try { return await action(args[0]); } catch { return { ok: false, code: 'unavailable' }; }
+    });
+  }
+  return () => { for (const [name] of operations) ipc.removeHandler(`seohokim-loop:agent:${name}`); };
+}
