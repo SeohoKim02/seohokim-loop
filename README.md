@@ -140,6 +140,7 @@ API 키가 아니라 **이미 구독 중인 요금제의 로그인**을 씁니�
 
 - 버그와 기능 요청: [Issues](https://github.com/SeohoKim02/seohokim-loop/issues)
 - 질문, 사용 후기, 협업 제안: [Discussions](https://github.com/SeohoKim02/seohokim-loop/discussions)
+- 기업 외주, 비공개 협업 문의: <seohokim.apps@gmail.com>
 - 코드 기여: [CONTRIBUTING.md](CONTRIBUTING.md)
 - 보안 문제: 공개 글 대신 [SECURITY.md](SECURITY.md)의 비공개 제보
 - 버전별 변경: [CHANGELOG.md](CHANGELOG.md)

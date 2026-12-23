@@ -140,6 +140,7 @@ The same task (fix a bug → write a README → record the change, 3 rounds) on 
 
 - Bugs and feature requests: [Issues](https://github.com/SeohoKim02/seohokim-loop/issues)
 - Questions, experience reports, collaboration: [Discussions](https://github.com/SeohoKim02/seohokim-loop/discussions)
+- Contract work and private collaboration: <seohokim.apps@gmail.com>
 - Code: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Security problems: privately, as described in [SECURITY.md](SECURITY.md)
 - Changes by version: [CHANGELOG.md](CHANGELOG.md)
