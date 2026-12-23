@@ -1,7 +1,7 @@
-import { AGENT_ROUNDS_DEFAULT, AGENT_ROUNDS_MAX, AGENT_WORKERS_MAX, defaultModel, defaultWorker, directorNames, effortLabels, efforts, executorMinutes, models, permissionLabels, workerNames } from '../domain/agent-loop.ts';
+import { AGENT_ROUNDS_DEFAULT, AGENT_ROUNDS_MAX, AGENT_WORKERS_MAX, defaultModel, defaultWorker, directorNames, effortLabels, efforts, executorMinutes, limitRetries, models, permissionLabels, workerNames } from '../domain/agent-loop.ts';
 import type { AgentSettings, AiKind, Effort, Permission, Worker } from '../domain/agent-loop.ts';
 import type { AccountState } from '../application/agent-ipc.ts';
-import { t } from './i18n.ts';
+import { limitRetryLabel, t } from './i18n.ts';
 
 /** Who directs, who works, with which models, and when to stop. The same editor serves the start form and a run in progress. */
 export interface AgentPlan { director: AiKind; settings: AgentSettings; maxRounds: number }
@@ -67,6 +67,8 @@ export function AgentSetup({ value, disabled, accounts, onChange }: { value: Age
       </fieldset>
       <label>{t('한 번 작업의 제한 시간')}<select data-testid="agent-minutes" value={settings.minutes} disabled={disabled} onChange={(event) => set({ minutes: Number(event.target.value) })}>
         {executorMinutes.map((minutes) => <option key={minutes} value={minutes}>{minutes ? t('{0}분', minutes) : t('제한 없음')}</option>)}</select></label>
+      <label>{t('사용량 한도에 걸리면')}<select data-testid="agent-limit-retry" value={settings.limitRetry} disabled={disabled} onChange={(event) => set({ limitRetry: Number(event.target.value) })}>
+        {limitRetries.map((minutes) => <option key={minutes} value={minutes}>{limitRetryLabel(minutes)}</option>)}</select></label>
     </div>
   </div>;
 }

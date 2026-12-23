@@ -29,15 +29,22 @@ export const permissionLabels: Record<AiKind, Partial<Record<Permission, string>
   codex: { read: '읽기만', edit: '폴더 안 수정과 명령 (네트워크 차단)' },
 };
 export interface Worker { kind: AiKind; model: string; effort: Effort; permission: Permission }
+/**
+ * What a run does at a usage limit.
+ * 0: wait for the reset time the CLI reports, and try every 10 minutes when it reports none.
+ * A number of minutes: try again that often, or at the reported reset time when that comes sooner.
+ * -1: stop without waiting.
+ */
+export const limitRetries = [0, 5, 10, 30, 60, -1] as const;
 /** An empty model means the CLI's own default. Codex names come from the catalog bundled with the verified CLI version. */
-export interface AgentSettings { directorModel: string; directorEffort: Effort; workers: Worker[]; minutes: number }
+export interface AgentSettings { directorModel: string; directorEffort: Effort; workers: Worker[]; minutes: number; limitRetry: number }
 export const claudeModels = ['haiku', 'sonnet', 'opus', 'fable'] as const;
 export const codexModels = ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna',
   'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5'] as const;
 export const models: Record<AiKind, readonly string[]> = { codex: codexModels, claude: claudeModels };
 export const defaultModel: Record<AiKind, string> = { codex: '', claude: 'sonnet' };
 export const defaultWorker = (kind: AiKind = 'claude'): Worker => ({ kind, model: defaultModel[kind], effort: 'low', permission: 'edit' });
-export const defaultSettings = (director: AiKind): AgentSettings => ({ directorModel: defaultModel[director], directorEffort: 'low', workers: [defaultWorker()], minutes: 20 });
+export const defaultSettings = (director: AiKind): AgentSettings => ({ directorModel: defaultModel[director], directorEffort: 'low', workers: [defaultWorker()], minutes: 20, limitRetry: 0 });
 const kinds: readonly unknown[] = ['codex', 'claude'];
 function parseWorker(value: unknown): Worker | undefined {
   if (!value || typeof value !== 'object' || Object.keys(value).length !== 4) return undefined;
@@ -45,15 +52,16 @@ function parseWorker(value: unknown): Worker | undefined {
   return kinds.includes(kind) && (model === '' || models[kind].includes(model)) && efforts.includes(effort) && Object.hasOwn(permissionLabels[kind], permission)
     ? { kind, model, effort, permission } : undefined;
 }
-/** Rebuilds the permitted fields, or returns undefined. */
+/** Rebuilds the permitted fields, or returns undefined. Settings stored before `limitRetry` existed mean 0. */
 export function parseSettings(director: AiKind, value: unknown): AgentSettings | undefined {
-  if (!value || typeof value !== 'object' || Object.keys(value).length !== 4) return undefined;
-  const { directorModel, directorEffort, workers, minutes } = value as AgentSettings;
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== (Object.hasOwn(value, 'limitRetry') ? 5 : 4)) return undefined;
+  const { directorModel, directorEffort, workers, minutes, limitRetry = 0 } = value as AgentSettings;
+  if (!(limitRetries as readonly unknown[]).includes(limitRetry)) return undefined;
   if (!Array.isArray(workers) || workers.length < 1 || workers.length > AGENT_WORKERS_MAX) return undefined;
   const parsed = workers.map(parseWorker);
   return (directorModel === '' || models[director].includes(directorModel)) && efforts.includes(directorEffort)
     && (executorMinutes as readonly number[]).includes(minutes) && parsed.every((worker) => worker)
-    ? { directorModel, directorEffort, workers: parsed as Worker[], minutes } : undefined;
+    ? { directorModel, directorEffort, workers: parsed as Worker[], minutes, limitRetry } : undefined;
 }
 /** The subscriptions a run needs to be signed in to. */
 export const kindsUsed = (director: AiKind, settings: AgentSettings): AiKind[] => [...new Set([director, ...settings.workers.map((worker) => worker.kind)])];
@@ -104,7 +112,7 @@ export const failureMessages: Record<AgentFailure, string> = {
   director_error: '지시 AI 실행 중 오류가 발생했습니다.',
   executor_error: '작업 AI 실행 중 오류가 발생했습니다.',
   timeout: '제한 시간을 초과해 중단했습니다.',
-  usage_limit: '구독 사용량 한도가 오래 풀리지 않아 중단했습니다. API 과금으로 전환하지 않습니다.',
+  usage_limit: '구독 사용량 한도 때문에 중단했습니다. API 과금으로 전환하지 않습니다.',
   invalid_json: 'AI 응답을 약속된 JSON 형식으로 해석하지 못했습니다.',
   repeated_failure: '같은 실패가 2회 연속 발생해 중단했습니다.',
   model_unavailable: '현재 계정 또는 CLI에서 선택한 모델을 사용할 수 없습니다. 다른 모델을 선택해주세요.',

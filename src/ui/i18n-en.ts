@@ -250,6 +250,7 @@ export const en: Record<string, string> = {
   '{0}에게 맡길 일을 적으세요': 'Tell {0} what you want', '먼저 마쳐야 할 설정': 'Finish the setup first', '맡길 일': 'What you want done', '이렇게 되면 완성': 'It is done when',
   '구독 사용량을 씁니다. 맡긴 일, 보고, 바뀐 파일 이름이 지시하는 곳에 전송됩니다.': 'This uses your subscriptions. Your request, the reports and the names of changed files are sent to the director.',
   '확인이 필요합니다.': 'Your answer is needed.', '답변하면 이어서 진행합니다.': 'The run continues once you answer.',
+  '사용량 한도에 걸리면': 'At a usage limit', '기다리지 않고 멈춤': 'stop without waiting', '{0}분마다 다시 시도': 'try again every {0} min', '초기화 시각에 맞춰 다시 시도': 'try again when it resets',
   '제한 없음': 'no limit', '한 번 작업 시간 제한 없음': 'no time limit per task',
   '시작': 'Start', '사용량 한도에 도달했습니다.': 'A usage limit was reached.', '{0}에 자동으로 다시 시도합니다.': 'The next automatic attempt is at {0}.',
   '앱과 PC를 켜 두면 초기화된 뒤 이어서 작업합니다. 아래에서 다른 계정이나 모델로 바꾸면 바로 이어갑니다.':
@@ -270,5 +271,5 @@ export const en: Record<string, string> = {
   '(안전 상한 {0}회)': '(safety limit: {0} rounds)', '회 반복하면 멈춤 (그 전에 완성되면 끝)': 'rounds at most (earlier when done)', '한 번 작업의 제한 시간': 'Time limit per task',
   '읽기만': 'read only', '파일 수정': 'edit files', '파일 수정 + 허용한 명령': 'edit files + allowed commands', '폴더 안 수정과 명령 (네트워크 차단)': 'edit + sandboxed commands (no network)',
   '작업 AI 실행 중 오류가 발생했습니다.': 'The working AI ended with an error.',
-  '구독 사용량 한도가 오래 풀리지 않아 중단했습니다. API 과금으로 전환하지 않습니다.': 'Stopped because the usage limit did not reset for a long time. The app never switches to API billing.',
+  '구독 사용량 한도 때문에 중단했습니다. API 과금으로 전환하지 않습니다.': 'Stopped because of the usage limit. The app never switches to API billing.',
 };

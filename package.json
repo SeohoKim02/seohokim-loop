@@ -56,6 +56,7 @@
     "vite": "^8.3.2"
   },
   "author": "SeohoKim",
+  "license": "MIT",
   "build": {
     "appId": "app.seohokim.loop",
     "productName": "SeohoKim Loop",

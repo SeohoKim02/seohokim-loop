@@ -14,6 +14,9 @@ export function t(text: string, ...values: (string | number)[]): string {
   const template = language === 'en' ? en[text] ?? text : text;
   return values.length ? template.replace(/\{(\d)\}/g, (_match: string, index: string) => String(values[Number(index)] ?? '')) : template;
 }
+/** The choice for a usage limit, as shown in the setup and in a run's settings. */
+export const limitRetryLabel = (minutes: number): string =>
+  minutes < 0 ? t('기다리지 않고 멈춤') : minutes ? t('{0}분마다 다시 시도', minutes) : t('초기화 시각에 맞춰 다시 시도');
 const PAGE = 'seohokim-loop:page';
 /** The tab that was open when the language changed. It is kept only across that one reload. */
 export const pageAfterReload: string | null = (() => {

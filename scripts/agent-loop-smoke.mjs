@@ -71,6 +71,10 @@ try {
   assert.equal(await page.getByTestId('agent-rounds').inputValue(), '5'); assert.equal(await page.getByTestId('agent-rounds').locator('option').count(), 30);
   await page.getByTestId('agent-until-done').check(); await page.getByTestId('agent-limited').check(); await page.getByTestId('agent-rounds').selectOption('4');
   assert.deepEqual(await page.getByTestId('agent-minutes').locator('option').allTextContents(), ['10분', '20분', '40분', '60분', '제한 없음']);
+  // What happens at a usage limit is the user's choice. The default waits for the reset.
+  assert.equal(await page.getByTestId('agent-limit-retry').inputValue(), '0');
+  assert.deepEqual(await page.getByTestId('agent-limit-retry').locator('option').allTextContents(),
+    ['초기화 시각에 맞춰 다시 시도', '5분마다 다시 시도', '10분마다 다시 시도', '30분마다 다시 시도', '60분마다 다시 시도', '기다리지 않고 멈춤']);
 
   await page.getByRole('button', { name: '폴더 선택' }).click();
   await page.getByTestId('agent-warning').getByText('커밋하지 않은 변경이 1개', { exact: false }).waitFor();
@@ -108,7 +112,7 @@ try {
 
   // A usage limit: the run waits, shows when it tries again, and continues at once after a change of model.
   // This run has no time limit per task: it ends only by a report or by the stop button.
-  await page.getByTestId('agent-minutes').selectOption('0');
+  await page.getByTestId('agent-minutes').selectOption('0'); await page.getByTestId('agent-limit-retry').selectOption('30');
   await start.click();
   const limited = page.getByTestId('agent-limit'); await limited.getByText('에 자동으로 다시 시도합니다.', { exact: false }).waitFor();
   await page.locator('[data-testid="agent-run"][data-status="waiting_limit"]').waitFor(); await limited.getByRole('button', { name: '지금 다시 시도' }).waitFor();
@@ -121,7 +125,7 @@ try {
   await live.getByText('적용했습니다. 다음 단계부터 바뀐 설정으로 진행합니다.').waitFor();
   assert.match(await page.locator('[data-round="1"] summary').textContent(), /1회차 · Claude Code haiku · 작업 중/);
   await page.getByText('회 · 완성될 때까지').waitFor();
-  assert.match(await page.getByTestId('agent-config').textContent(), /끝내는 조건: 완성되면 끝 · 한 번 작업 시간 제한 없음/);
+  assert.match(await page.getByTestId('agent-config').textContent(), /끝내는 조건: 완성되면 끝 · 한 번 작업 시간 제한 없음사용량 한도에 걸리면: 30분마다 다시 시도/);
   await page.getByRole('button', { name: '작업 중지', exact: true }).click();
   await page.locator('[data-testid="agent-run"][data-status="cancelled"]').waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);

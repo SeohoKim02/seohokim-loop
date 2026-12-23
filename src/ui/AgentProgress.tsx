@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { agentStatusLabels, directorNames, effortLabels, failureMessages, permissionLabels, roundLimit, verdictLabels, workerNames } from '../domain/agent-loop.ts';
 import type { AgentQuestion, AgentRecord, AgentRound, AgentRun, AgentStatus, Effort } from '../domain/agent-loop.ts';
-import { locale, t } from './i18n.ts';
+import { limitRetryLabel, locale, t } from './i18n.ts';
 
 const badge: Record<AgentStatus, string> = { running: 'running', waiting_user: 'pending', waiting_limit: 'pending', completed: 'completed', max_reached: 'pending', cancelled: 'cancelled', failed: 'failed' };
 const time = (iso: string) => new Date(iso).toLocaleTimeString(locale, { hour12: false });
@@ -51,6 +51,7 @@ export function AgentProgress({ goal, status, record, phase, children }: { goal:
       <p>{t('지시하는 곳')}: {directorNames[record.director]}, {choice(settings.directorModel, settings.directorEffort)}</p>
       {settings.workers.map((worker, index) => <p key={index}>{settings.workers.length > 1 ? t('작업하는 곳 {0}', index + 1) : t('작업하는 곳')}: {workerNames[worker.kind]}, {choice(worker.model, worker.effort)} · {t(permissionLabels[worker.kind][worker.permission] ?? '')}</p>)}
       <p>{t('끝내는 조건')}: {record.maxRounds ? t('{0}회 반복하면 멈춤', record.maxRounds) : t('완성되면 끝')} · {settings.minutes ? t('한 번 작업 {0}분', settings.minutes) : t('한 번 작업 시간 제한 없음')}</p>
+      <p>{t('사용량 한도에 걸리면')}: {limitRetryLabel(settings.limitRetry)}</p>
       {record.allowedCommands.length > 0 && <p>{t('허용 명령')}: {record.allowedCommands.join(', ')}</p>}
     </details>
     <Questions items={questions(0)} />

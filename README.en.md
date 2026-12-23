@@ -50,6 +50,7 @@ Step 3 stays locked until steps 1 and 2 are complete. Once started, every round 
 | Several workers | Up to 3. The director picks a suitable worker for each step. They share one folder, so one works at a time. |
 | When to stop | **When it is done** (safety limit: 30 rounds) or **after N rounds** (earlier if done). |
 | Time limit per task | 10 to 60 minutes, or **no limit**. Without a limit the app waits until the task reports or you stop it. |
+| At a usage limit | **try again when it resets** (default) / **try again every 5, 10, 30 or 60 minutes** / **stop without waiting**. |
 | Changes while running | Under **Change settings while running** you can change the models, the director, the workers, permissions and the stop condition. They apply from the next step. |
 | Language | Korean / English, top right. The instructions and reasons written by the AIs follow it too. |
 
@@ -57,9 +58,11 @@ Your choices are saved on this PC. Requests, reports and folders are not stored 
 
 ## When a usage limit is hit
 
-When a 5-hour or weekly limit is reached, the run does not fail. It **waits and continues**.
+When a 5-hour or weekly limit is reached, the run does not fail. It **waits and continues**. How it tries again is your choice, under **At a usage limit** in the settings.
 
-- If the CLI reports when the limit resets, the same step is retried right after that time; otherwise every 10 minutes.
+- **Try again when it resets** (default): the same step is retried right after the reset time the CLI reports, or every 10 minutes when it reports none.
+- **Try again every N minutes**: at the interval you chose, or at the reported reset time when that comes sooner. An attempt that still hits the limit uses no tokens.
+- **Stop without waiting**: the run ends as soon as a limit is hit.
 - While waiting you can press **Try now**, or switch to another tool or model in the settings to continue at once.
 - **The app and the PC must stay on.** The PC is kept from sleeping while it waits. After 8 days without a reset, the run stops.
 - It never switches to paid API usage.
@@ -109,6 +112,10 @@ The same task (fix a bug → write a README → record the change, 3 rounds) on 
 
 - **History**: the instructions, reports, verdicts and token use of finished runs.
 - **Loop / Connections**: the earlier mode that splits one request into steps using API keys or a local model (Ollama). See the [development log](docs/development-log.md) (Korean).
+
+## License
+
+[MIT](LICENSE). Anyone may use, modify and redistribute it, as long as the copyright notice and the license text stay with it. There is no warranty.
 
 ## Build it yourself
 

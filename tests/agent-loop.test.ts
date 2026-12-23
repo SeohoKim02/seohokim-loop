@@ -35,7 +35,7 @@ const limit = { result: { is_error: true, api_error_status: 429, result: "You've
 interface Script { director?: object[]; executor?: object[]; auth?: object; loginHang?: boolean; help?: string; codexLogin?: string; calls?: Call[]; pids?: number[] }
 
 const worker = (change: Partial<Worker> = {}): Worker => ({ kind: 'claude', model: '', effort: 'low', permission: 'edit', ...change });
-const base: AgentSettings = { directorModel: '', directorEffort: 'low', workers: [worker()], minutes: 20 };
+const base: AgentSettings = { directorModel: '', directorEffort: 'low', workers: [worker()], minutes: 20, limitRetry: 0 };
 const team = (...workers: Worker[]): AgentSettings => ({ ...base, workers });
 
 async function setup(script: Script, options: { git?: boolean; timeoutMs?: number; timing?: Partial<AgentTiming> } = {}) {
@@ -202,7 +202,7 @@ test('The hand-over stays small however long the reports are', async () => {
 test('Selected models and effort reach each CLI and the record', async () => {
   for (const [director, model] of [['claude', 'haiku'], ['codex', 'gpt-6-luna']] as const) {
     const t = await setup({ director: [go('일'), done], executor: [{}] });
-    const run = await t.start({ director, settings: { directorModel: model, directorEffort: 'low', workers: [worker({ model: 'opus', effort: 'high' })], minutes: 40 } }); assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
+    const run = await t.start({ director, settings: { directorModel: model, directorEffort: 'low', workers: [worker({ model: 'opus', effort: 'high' })], minutes: 40, limitRetry: 0 } }); assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
     for (const { role, args, kind } of (await t.state()).calls!) {
       assert.equal(args[args.indexOf('--model') + 1], role === 'director' ? model : 'opus');
       if (kind === 'codex') assert.ok(args.includes('model_reasoning_effort="low"')); else assert.equal(args[args.indexOf('--effort') + 1], role === 'director' ? 'low' : 'high');
@@ -227,8 +227,11 @@ test('Saved choices are restored and invalid ones fall back to the defaults', ()
   assert.deepEqual(defaults.settings.workers, [worker({ model: 'sonnet' })]);
   for (const bad of ['', '{', 'null', '[]', '{"maxRounds":99,"settings":{"workers":[{"kind":"x"}]},"director":"y"}']) assert.deepEqual(readPreferences(bad), defaults);
   const chosen = { director: 'codex' as const, maxRounds: 0, commandText: 'npm test',
-    settings: { directorModel: 'gpt-6-luna', directorEffort: 'high' as const, workers: [worker({ permission: 'commands' }), worker({ kind: 'codex', permission: 'read' })], minutes: 60 } };
+    settings: { directorModel: 'gpt-6-luna', directorEffort: 'high' as const, workers: [worker({ permission: 'commands' }), worker({ kind: 'codex', permission: 'read' })], minutes: 60, limitRetry: 30 } };
   assert.deepEqual(readPreferences(JSON.stringify(chosen)), chosen);
+  // Choices saved by an earlier version have no usage-limit choice yet: they are kept, with the default.
+  const { limitRetry: _later, ...earlier } = chosen.settings;
+  assert.deepEqual(readPreferences(JSON.stringify({ ...chosen, settings: earlier })), { ...chosen, settings: { ...earlier, limitRetry: 0 } });
 });
 test('Risky instructions and director questions wait for the user, and waiting can be stopped', async () => {
   const t = await setup({ director: [go('변경을 커밋하고 git push origin main 을 실행하세요')] });
@@ -468,4 +471,42 @@ test('An account check asked for again while it runs gives one answer instead of
   const [first, second] = await Promise.all([t.service.getAgentAccounts(), t.service.getAgentAccounts()]);
   assert.deepEqual(first, { ok: true, value: { codex: 'ready', claude: 'ready' } }); assert.deepEqual(second, first);
   assert.deepEqual(await t.service.getAgentAccounts(), first, 'A later check runs again.');
+});
+
+test('The user decides what a run does at a usage limit', async () => {
+  const stored = { directorModel: 'sonnet', directorEffort: 'low', workers: [worker()], minutes: 20 };
+  assert.equal(parseSettings('claude', stored)?.limitRetry, 0, 'Settings stored before the choice existed wait for the reset.');
+  for (const value of [0, 5, 10, 30, 60, -1]) assert.equal(parseSettings('claude', { ...stored, limitRetry: value })?.limitRetry, value);
+  for (const value of [7, -2, 1.5, '5', null]) assert.equal(parseSettings('claude', { ...stored, limitRetry: value }), undefined);
+  assert.equal(parseSettings('claude', { ...stored, other: 0 }), undefined);
+
+  // Stop without waiting.
+  const stop = await setup({ director: [limit, done] });
+  const stopped = await stop.start({ settings: { ...base, limitRetry: -1 } });
+  assert.equal(stopped.status, 'failed'); assert.equal(stopped.failure, 'usage_limit'); assert.deepEqual(stop.statuses, ['running', 'failed']);
+  assert.ok(validateHistory(agentHistory(stopped)));
+
+  // Every N minutes, also when the CLI reports a reset that is days away.
+  const days = `Claude AI usage limit reached|${Math.floor(Date.now() / 1000) + 3 * 86_400}`;
+  const far = { result: { is_error: true, api_error_status: 429, result: days }, code: 1 };
+  const every = await setup({ director: [far, go('일'), done], executor: [{ report: '했습니다.' }] }, { timing: { limitPollMs: 3_600_000, minuteMs: 20 } });
+  assert.ok((await every.service.startAgent(await every.input({ settings: { ...base, limitRetry: 5 } }))).ok);
+  const waiting = await every.until((run) => run.status === 'waiting_limit');
+  assert.ok(Date.parse(waiting.resumeAt!) - Date.now() <= 100, 'Five short "minutes", not three days.');
+  const finished = await every.settled(); assert.equal(finished.status, 'completed'); assert.equal(finished.settings.limitRetry, 5);
+
+  // A reported reset that comes sooner than the chosen interval is used.
+  const soon = { result: { is_error: true, api_error_status: 429, result: `Claude AI usage limit reached|${Math.floor(Date.now() / 1000) + 2}` }, code: 1 };
+  const sooner = await setup({ director: [soon, go('일'), done], executor: [{ report: '했습니다.' }] }, { timing: { limitPollMs: 3_600_000 } });
+  assert.ok((await sooner.service.startAgent(await sooner.input({ settings: { ...base, limitRetry: 60 } }))).ok);
+  const brief = await sooner.until((run) => run.status === 'waiting_limit');
+  assert.ok(Date.parse(brief.resumeAt!) - Date.now() < 5_000, 'The reset in two seconds, not sixty minutes.');
+  assert.equal((await sooner.settled()).status, 'completed');
+
+  // Changed while waiting: the next limit follows the new choice.
+  const changed = await setup({ director: [limit, limit, go('일'), done], executor: [{ report: '했습니다.' }] }, { timing: { limitPollMs: 3_600_000 } });
+  assert.ok((await changed.service.startAgent(await changed.input())).ok);
+  const held = await changed.until((run) => run.status === 'waiting_limit');
+  assert.ok((await changed.service.updateAgent({ runId: held.id, director: 'claude', maxRounds: 5, settings: { ...base, limitRetry: -1 } })).ok);
+  const ended = await changed.settled(); assert.equal(ended.status, 'failed'); assert.equal(ended.failure, 'usage_limit');
 });
