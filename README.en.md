@@ -2,9 +2,13 @@
 
 [한국어](README.md) · **English**
 
+[![release](https://img.shields.io/github/v/release/SeohoKim02/seohokim-loop)](https://github.com/SeohoKim02/seohokim-loop/releases/latest) [![windows-app](https://github.com/SeohoKim02/seohokim-loop/actions/workflows/windows-app.yml/badge.svg)](https://github.com/SeohoKim02/seohokim-loop/actions/workflows/windows-app.yml) [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A Windows desktop app that takes one request and keeps going until it is done: the AIs you already subscribe to **instruct → work → report → review** in a loop, without you in the middle.
 
 It automates what you would otherwise do by hand: get an instruction from a chat, copy it, paste it into a coding tool, then paste the work report back into the chat.
+
+![Setting it up, writing the request, waiting out a usage limit and finishing](docs/images/demo-en.gif)
 
 ```
                  ┌──────────── review the report ────────────┐
@@ -26,8 +30,8 @@ It uses the **sign-in of the plans you already pay for**, not API keys. The offi
 
 ## Install
 
-1. Run `SeohoKim-Loop-Setup-0.1.0.exe`. A **SeohoKim Loop** icon appears on the desktop. The installer is not code-signed, so if Windows warns you, choose **More info → Run anyway**.
-   - Get the installer from this repository's **Actions → windows-app** run (artifact `installer`), or [build it yourself](#build-it-yourself).
+1. Download `SeohoKim-Loop-Setup-x.y.z.exe` from the **[latest release](https://github.com/SeohoKim02/seohokim-loop/releases/latest)** and run it. A **SeohoKim Loop** icon appears on the desktop. The installer is not code-signed, so if Windows warns you, choose **More info → Run anyway**.
+   - This one file is all you need; no development tools. To make it yourself, see [Build it yourself](#build-it-yourself).
 2. Install the official CLI of each tool you want to use, in PowerShell. The app shows the same commands.
    - Claude · Claude Code: `irm https://claude.ai/install.ps1 | iex`
    - ChatGPT · Codex (0.179.0 or later): `npm install -g @openai/codex`
@@ -40,6 +44,22 @@ It uses the **sign-in of the plans you already pay for**, not API keys. The offi
 3. **Tell the director what you want.** Describe the task and what "done" means, then press **Start**.
 
 Step 3 stays locked until steps 1 and 2 are complete. Once started, every round shows its instruction, report and verdict.
+
+## Screens
+
+Decide **① who directs and who works, ② in which folder, ③ what you want done**, and you can start.
+
+<img src="docs/images/setup-en.png" alt="Setup: director and workers, models, permissions, when to stop, the folder and the request" width="760">
+
+The progress collects the instruction, the report and the verdict of every round.
+
+<img src="docs/images/progress-en.png" alt="Progress: instruction, report and verdict of each round" width="760">
+
+At a usage limit it shows which limit it is, when it resets and when the run continues.
+
+<img src="docs/images/limit-en.png" alt="The 5-hour usage limit was reached; the run continues 1 minute after the reset" width="760">
+
+The screens are examples made with fake CLIs.
 
 ## What you can set
 
@@ -115,6 +135,14 @@ The same task (fix a bug → write a README → record the change, 3 rounds) on 
 
 - **History**: the instructions, reports, verdicts and token use of finished runs.
 - **Loop / Connections**: the earlier mode that splits one request into steps using API keys or a local model (Ollama). See the [development log](docs/development-log.md) (Korean).
+
+## Taking part and getting in touch
+
+- Bugs and feature requests: [Issues](https://github.com/SeohoKim02/seohokim-loop/issues)
+- Questions, experience reports, collaboration: [Discussions](https://github.com/SeohoKim02/seohokim-loop/discussions)
+- Code: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Security problems: privately, as described in [SECURITY.md](SECURITY.md)
+- Changes by version: [CHANGELOG.md](CHANGELOG.md)
 
 ## License
 

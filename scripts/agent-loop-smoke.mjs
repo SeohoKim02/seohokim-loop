@@ -37,7 +37,8 @@ Module._load=function(name,...rest){
 require(${JSON.stringify(path.join(root, 'dist-electron/electron/main.cjs'))});
 `);
 const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-const extra = process.platform === 'linux' ? ['--no-sandbox'] : [];
+// SHOT_SCALE=2 renders the screenshots at twice the size: that is how the pictures in docs/images were made.
+const extra = [...(process.platform === 'linux' ? ['--no-sandbox'] : []), ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${Number(process.env.SHOT_SCALE)}`] : [])];
 const open = (args) => launchDesktop({ startPage: 'agent', executablePath: electron, args: [entry, ...args, ...extra, `--user-data-dir=${profile}`], cwd: root, env, timeout: 30_000 });
 const errors = []; let desktop;
 try {
@@ -153,7 +154,9 @@ try {
   // Only the choices of this screen and the language are kept in the page. No request, report or folder.
   assert.deepEqual(await page.evaluate(() => [Object.keys(localStorage).sort(), sessionStorage.length]), [['seohokim-loop:agent-plan', 'seohokim-loop:language'], 0]);
   assert.doesNotMatch(await page.evaluate(() => JSON.stringify({ ...localStorage })), /README|sample-project|사용법/);
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
+  // Nothing sticks out sideways in English either, where the texts are longer. A failure names what does.
+  assert.deepEqual(await page.evaluate(() => { const limit = document.documentElement.clientWidth; return [...document.querySelectorAll('body *')].filter((node) => node.getBoundingClientRect().right > limit + 1)
+    .map((node) => `${node.tagName.toLowerCase()}.${node.className} ${Math.round(node.getBoundingClientRect().right)} > ${limit}: ${node.textContent.trim().slice(0, 40)}`).slice(0, 6); }), []);
   await page.getByRole('button', { name: '한국어', exact: true }).click(); await page.getByRole('heading', { name: '누가 지시하고, 누가 작업할까요?' }).waitFor();
   if (process.platform === 'win32') {
     await page.getByRole('button', { name: '기록', exact: true }).click();

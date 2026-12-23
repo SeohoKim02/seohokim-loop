@@ -1,0 +1,31 @@
+# 변경 기록 · Changelog
+
+버전은 [유의적 버전](https://semver.org/lang/ko/)을 따릅니다. · Versions follow [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-23
+
+첫 공개 버전입니다. · The first public release.
+
+### 추가
+
+- **에이전트 반복**: 맡길 일과 완성 기준을 한 번 적으면 지시 → 작업 → 보고 → 검토를 끝날 때까지 자동으로 반복합니다.
+- **네 가지 도구 조합**: 지시하는 곳은 Claude 또는 ChatGPT, 작업하는 곳은 Claude Code 또는 Codex(1~3곳)를 고릅니다. API 키가 아니라 구독 로그인을 씁니다.
+- **설정**: 모델, 추론 강도, 작업하는 곳의 권한(읽기만 / 파일 수정 / 파일 수정 + 허용한 명령), 끝내는 조건(완성되면 끝 / N회 반복), 한 번 작업의 제한 시간(10~60분 또는 제한 없음). 실행 중에도 바꿀 수 있습니다.
+- **사용량 한도 대기**: 5시간·주간 한도에 걸리면 초기화 1분 뒤에 같은 단계부터 이어 갑니다. 초기화 시각을 모르면 고른 간격으로 다시 시도하고, 기다리지 않고 멈추게 할 수도 있습니다.
+- **토큰 절약**: 지시마다 새 세션에서 시작하고, 지시하는 곳에는 압축한 진행 요약만 보냅니다.
+- **안전**: 권한 우회 옵션을 쓰지 않고, 지시하는 곳은 파일을 읽거나 바꾸지 못하며, 삭제·배포·push·결제·외부 전송이 필요하면 멈추고 사용자에게 묻습니다.
+- **기록**: 끝난 작업을 Windows의 암호화 저장소에 보관합니다.
+- **한국어·영어** 화면과 Windows 설치 파일.
+
+### Added
+
+- **Agent loop**: write the request and when it is done once, and instruct → work → report → review repeats by itself until it is finished.
+- **Four tools, any combination**: Claude or ChatGPT directs; Claude Code or Codex (one to three) does the work. It uses your subscription sign-in, not API keys.
+- **Settings**: model, reasoning effort, a worker's permission (read only / edit files / edit files + allowed commands), when to stop (when done / after N rounds), time limit per task (10 to 60 minutes or none). They can be changed while a run is in progress.
+- **Waiting at a usage limit**: at a 5-hour or weekly limit the run continues from the same step 1 minute after the reset. When the reset time is unknown it tries again at the interval you chose, or stops if you prefer.
+- **Fewer tokens**: every instruction starts in a fresh session, and the director receives only a compressed summary of the progress.
+- **Safety**: no permission bypass, a director that cannot read or change files, and a stop with a question to the user whenever deleting, deploying, pushing, paying or sending data out would be needed.
+- **History**: finished runs are kept in Windows' encrypted storage.
+- **Korean and English** screens, and a Windows installer.
+
+[0.1.0]: https://github.com/SeohoKim02/seohokim-loop/releases/tag/v0.1.0

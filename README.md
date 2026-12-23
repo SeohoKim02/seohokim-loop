@@ -2,9 +2,13 @@
 
 **한국어** · [English](README.en.md)
 
+[![release](https://img.shields.io/github/v/release/SeohoKim02/seohokim-loop)](https://github.com/SeohoKim02/seohokim-loop/releases/latest) [![windows-app](https://github.com/SeohoKim02/seohokim-loop/actions/workflows/windows-app.yml/badge.svg)](https://github.com/SeohoKim02/seohokim-loop/actions/workflows/windows-app.yml) [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 구독 중인 AI에게 일을 한 번 맡기면, 끝날 때까지 **지시 → 작업 → 보고 → 검토**를 대신 이어 가는 Windows 데스크톱 앱입니다.
 
 지금까지 직접 하던 일(채팅에서 지시문을 받아 복사하고, 코딩 도구에 붙여 넣고, 작업 보고를 다시 채팅에 붙여 넣는 일)을 앱이 자동으로 반복합니다.
+
+![설정하고, 맡길 일을 적고, 한도에 걸려도 기다렸다가 끝까지 진행하는 화면](docs/images/demo-ko.gif)
 
 ```
                 ┌────────────── 보고 검토 ──────────────┐
@@ -26,8 +30,8 @@ API 키가 아니라 **이미 구독 중인 요금제의 로그인**을 씁니�
 
 ## 설치
 
-1. 설치 파일 `SeohoKim-Loop-Setup-0.1.0.exe`를 실행하면 바탕화면에 **SeohoKim Loop** 아이콘이 생깁니다. 코드 서명이 없어 Windows가 경고하면 **추가 정보 → 실행**을 누릅니다.
-   - 설치 파일은 이 저장소의 **Actions → windows-app** 실행 결과(installer)에서 받거나, 아래 [직접 빌드](#직접-빌드)로 만듭니다.
+1. **[최신 릴리스](https://github.com/SeohoKim02/seohokim-loop/releases/latest)**에서 설치 파일 `SeohoKim-Loop-Setup-x.y.z.exe`를 받아 실행하면 바탕화면에 **SeohoKim Loop** 아이콘이 생깁니다. 코드 서명이 없어 Windows가 경고하면 **추가 정보 → 실행**을 누릅니다.
+   - 개발 지식이 없어도 이 파일 하나로 설치됩니다. 직접 만들려면 아래 [직접 빌드](#직접-빌드)를 보세요.
 2. 사용할 곳의 공식 CLI를 PowerShell에서 설치합니다. 앱 화면에도 같은 명령이 표시됩니다.
    - Claude · Claude Code: `irm https://claude.ai/install.ps1 | iex`
    - ChatGPT · Codex (0.179.0 이상): `npm install -g @openai/codex`
@@ -40,6 +44,22 @@ API 키가 아니라 **이미 구독 중인 요금제의 로그인**을 씁니�
 3. **맡길 일을 적으세요.** 맡길 일과 "이렇게 되면 완성"을 적고 **시작**을 누릅니다.
 
 1·2번 설정을 마치기 전에는 3번 입력란이 열리지 않습니다. 시작한 뒤에는 회차마다 지시문, 보고, 판정이 화면에 쌓입니다.
+
+## 화면
+
+**① 누가 지시하고 누가 작업할지, ② 어느 폴더에서, ③ 무엇을 맡길지** 정하면 시작할 수 있습니다.
+
+<img src="docs/images/setup-ko.png" alt="설정 화면: 지시하는 곳과 작업하는 곳, 모델, 권한, 끝내는 조건, 폴더, 맡길 일" width="760">
+
+진행 상황에는 회차마다 지시문, 작업 보고, 판정이 쌓입니다.
+
+<img src="docs/images/progress-ko.png" alt="진행 상황: 회차별 지시문, 작업 보고, 판정" width="760">
+
+사용량 한도에 걸리면 어느 한도인지, 언제 초기화되고 언제 이어 가는지 보여 줍니다.
+
+<img src="docs/images/limit-ko.png" alt="5시간 사용량 한도에 도달해 초기화 1분 뒤에 이어 간다는 안내" width="760">
+
+화면은 가짜 CLI로 만든 예시입니다.
 
 ## 설정할 수 있는 것
 
@@ -115,6 +135,14 @@ API 키가 아니라 **이미 구독 중인 요금제의 로그인**을 씁니�
 
 - **기록**: 끝난 작업의 지시문, 보고, 판정, 사용 토큰을 다시 봅니다.
 - **Loop / Connections**: API 키나 로컬 모델(Ollama)을 연결해 한 요청을 여러 단계로 나눠 처리하는 이전 방식입니다. 자세한 내용은 [개발 기록](docs/development-log.md)에 있습니다.
+
+## 참여와 문의
+
+- 버그와 기능 요청: [Issues](https://github.com/SeohoKim02/seohokim-loop/issues)
+- 질문, 사용 후기, 협업 제안: [Discussions](https://github.com/SeohoKim02/seohokim-loop/discussions)
+- 코드 기여: [CONTRIBUTING.md](CONTRIBUTING.md)
+- 보안 문제: 공개 글 대신 [SECURITY.md](SECURITY.md)의 비공개 제보
+- 버전별 변경: [CHANGELOG.md](CHANGELOG.md)
 
 ## 라이선스
 

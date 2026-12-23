@@ -1,0 +1,39 @@
+# Publishes a release with the Windows installer: when a tag "v<version>" is pushed, or when started by hand on main.
+# The version is the one in package.json, and CHANGELOG.md must have a section for it.
+name: release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Version, tag and release notes
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = "v$version"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $tag) { throw "Tag $env:GITHUB_REF_NAME does not match version $version in package.json" }
+          $log = Get-Content CHANGELOG.md -Raw -Encoding utf8
+          $section = [regex]::Match($log, "(?ms)^## \[$([regex]::Escape($version))\][^\n]*\n(.*?)(?=^## \[|^\[$([regex]::Escape($version))\]:|\z)")
+          if (-not $section.Success) { throw "CHANGELOG.md has no section for $version" }
+          Set-Content notes.md $section.Groups[1].Value.Trim() -Encoding utf8
+          "VERSION=$version" >> $env:GITHUB_ENV
+          "TAG=$tag" >> $env:GITHUB_ENV
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run installer
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $installer = Get-Item artifacts\installer\*.exe
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
+          Add-Content notes.md "`n---`n`n설치 파일에 코드 서명이 없어 Windows가 경고하면 **추가 정보 → 실행**을 누릅니다. · The installer is not code-signed: if Windows warns, press **More info → Run anyway**.`n`nSHA-256 ($($installer.Name)): $hash" -Encoding utf8
+          gh release create $env:TAG $installer.FullName --title "SeohoKim Loop $env:VERSION" --notes-file notes.md --target $env:GITHUB_SHA

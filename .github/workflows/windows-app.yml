@@ -1,9 +1,10 @@
-# Builds the Windows installer, installs it and starts it from the desktop icon. Nothing is published.
+# Tests on Windows, builds the installer, installs it and starts it from the desktop icon. Nothing is published: releases are made by release.yml.
 name: windows-app
 on:
   workflow_dispatch:
+  pull_request:
   push:
-    branches: [claude/serene-euler-vcjg8o]
+    branches: [main, 'claude/**']
 permissions:
   contents: read
 jobs:
