@@ -1,39 +1,51 @@
-# Publishes a release with the Windows installer: when a tag "v<version>" is pushed, or when started by hand on main.
-# The version is the one in package.json, and CHANGELOG.md must have a section for it.
+# Publishes the Windows installer as a release, by itself:
+# when windows-app has passed for a push to main and package.json holds a version that has no release yet.
+# The installer is the very file that windows-app built, installed and checked. Its notes are that version's section of CHANGELOG.md.
+# So a release is made by raising the version in package.json, describing it in CHANGELOG.md and getting that into main.
 name: release
 on:
-  workflow_dispatch:
-  push:
-    tags: ['v*']
+  workflow_run:
+    workflows: [windows-app]
+    types: [completed]
+    branches: [main]
 permissions:
   contents: write
+  actions: read
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
   release:
-    runs-on: windows-latest
-    timeout-minutes: 30
+    # Only a passed run for a push to this repository's own main: never a pull request, never a fork.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - name: Version, tag and release notes
+        with: { ref: '${{ github.event.workflow_run.head_sha }}' }
+      - name: Is there a version without a release?
+        id: version
         run: |
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $tag = "v$version"
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $tag) { throw "Tag $env:GITHUB_REF_NAME does not match version $version in package.json" }
-          $log = Get-Content CHANGELOG.md -Raw -Encoding utf8
-          $section = [regex]::Match($log, "(?ms)^## \[$([regex]::Escape($version))\][^\n]*\n(.*?)(?=^## \[|^\[$([regex]::Escape($version))\]:|\z)")
-          if (-not $section.Success) { throw "CHANGELOG.md has no section for $version" }
-          Set-Content notes.md $section.Groups[1].Value.Trim() -Encoding utf8
-          "VERSION=$version" >> $env:GITHUB_ENV
-          "TAG=$tag" >> $env:GITHUB_ENV
-      - run: npm ci --no-audit --no-fund
-      - run: npm test
-      - run: npm run installer
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" > /dev/null 2>&1; then echo "v$version is already released."; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Release notes
+        if: steps.version.outputs.new == 'true'
+        run: node scripts/release-notes.mjs "${{ steps.version.outputs.version }}" > notes.md
+      - uses: actions/download-artifact@v4
+        if: steps.version.outputs.new == 'true'
+        with: { name: installer, path: installer, run-id: '${{ github.event.workflow_run.id }}', github-token: '${{ github.token }}' }
       - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: steps.version.outputs.new == 'true'
         run: |
-          $installer = Get-Item artifacts\installer\*.exe
-          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
-          Add-Content notes.md "`n---`n`n설치 파일에 코드 서명이 없어 Windows가 경고하면 **추가 정보 → 실행**을 누릅니다. · The installer is not code-signed: if Windows warns, press **More info → Run anyway**.`n`nSHA-256 ($($installer.Name)): $hash" -Encoding utf8
-          gh release create $env:TAG $installer.FullName --title "SeohoKim Loop $env:VERSION" --notes-file notes.md --target $env:GITHUB_SHA
+          version="${{ steps.version.outputs.version }}"
+          installer="installer/SeohoKim-Loop-Setup-$version.exe"
+          test -f "$installer"
+          printf '\n---\n\n설치 파일에 코드 서명이 없어 Windows가 경고하면 **추가 정보 → 실행**을 누릅니다. · The installer is not code-signed: if Windows warns, press **More info → Run anyway**.\n\nSHA-256 (%s): %s\n' \
+            "$(basename "$installer")" "$(sha256sum "$installer" | cut -d' ' -f1)" >> notes.md
+          gh release create "v$version" "$installer" --title "SeohoKim Loop $version" --notes-file notes.md --target "$COMMIT"

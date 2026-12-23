@@ -44,6 +44,10 @@ npm.cmd run test:agent # 가짜 CLI로 실제 창까지 확인
 - 무엇을 왜 바꿨고 어떻게 확인했는지 적어 주세요. 확인하지 못한 것도 적어 주세요.
 - 기여한 내용은 이 저장소의 [MIT 라이선스](LICENSE)로 배포됩니다.
 
+## 릴리스
+
+`package.json`의 버전을 올리고 `CHANGELOG.md`에 그 버전의 절을 쓴 뒤 `main`에 넣으면, `windows-app` 검사가 통과한 설치 파일이 그대로 릴리스로 올라갑니다. 따로 누를 것은 없습니다.
+
 ---
 
 ## Contributing in English
@@ -89,3 +93,7 @@ Layout: `src/` (screens and domain rules), `electron/` (running the CLIs, the lo
 - `npm run typecheck`, `npm test` and `npm run build` must pass. The `windows-app` check of the pull request verifies it on Windows.
 - Say what you changed, why, and how you checked it. Say what you could not check.
 - Your contribution is distributed under this repository's [MIT license](LICENSE).
+
+### Releases
+
+Raise the version in `package.json`, write that version's section in `CHANGELOG.md` and get it into `main`: the installer that passed the `windows-app` check is published as the release. Nothing else to press.
