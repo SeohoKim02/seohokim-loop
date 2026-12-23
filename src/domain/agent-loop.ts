@@ -31,11 +31,11 @@ export const permissionLabels: Record<AiKind, Partial<Record<Permission, string>
 export interface Worker { kind: AiKind; model: string; effort: Effort; permission: Permission }
 /**
  * What a run does at a usage limit.
- * 0: wait for the reset time the CLI reports, and try every 10 minutes when it reports none.
- * A number of minutes: try again that often, or at the reported reset time when that comes sooner.
- * -1: stop without waiting.
+ * A reset time the CLI reports is never the user's choice: the run resumes one minute after it.
+ * The choice is for a limit without a reported reset time: try again every that many minutes, or -1 to stop without waiting.
  */
-export const limitRetries = [0, 5, 10, 30, 60, -1] as const;
+export const limitRetries = [5, 10, 30, 60, -1] as const;
+export const LIMIT_RETRY_DEFAULT = 10;
 /** An empty model means the CLI's own default. Codex names come from the catalog bundled with the verified CLI version. */
 export interface AgentSettings { directorModel: string; directorEffort: Effort; workers: Worker[]; minutes: number; limitRetry: number }
 export const claudeModels = ['haiku', 'sonnet', 'opus', 'fable'] as const;
@@ -44,7 +44,7 @@ export const codexModels = ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gp
 export const models: Record<AiKind, readonly string[]> = { codex: codexModels, claude: claudeModels };
 export const defaultModel: Record<AiKind, string> = { codex: '', claude: 'sonnet' };
 export const defaultWorker = (kind: AiKind = 'claude'): Worker => ({ kind, model: defaultModel[kind], effort: 'low', permission: 'edit' });
-export const defaultSettings = (director: AiKind): AgentSettings => ({ directorModel: defaultModel[director], directorEffort: 'low', workers: [defaultWorker()], minutes: 20, limitRetry: 0 });
+export const defaultSettings = (director: AiKind): AgentSettings => ({ directorModel: defaultModel[director], directorEffort: 'low', workers: [defaultWorker()], minutes: 20, limitRetry: LIMIT_RETRY_DEFAULT });
 const kinds: readonly unknown[] = ['codex', 'claude'];
 function parseWorker(value: unknown): Worker | undefined {
   if (!value || typeof value !== 'object' || Object.keys(value).length !== 4) return undefined;
@@ -52,10 +52,10 @@ function parseWorker(value: unknown): Worker | undefined {
   return kinds.includes(kind) && (model === '' || models[kind].includes(model)) && efforts.includes(effort) && Object.hasOwn(permissionLabels[kind], permission)
     ? { kind, model, effort, permission } : undefined;
 }
-/** Rebuilds the permitted fields, or returns undefined. Settings stored before `limitRetry` existed mean 0. */
+/** Rebuilds the permitted fields, or returns undefined. Settings stored before `limitRetry` existed get the default. */
 export function parseSettings(director: AiKind, value: unknown): AgentSettings | undefined {
   if (!value || typeof value !== 'object' || Object.keys(value).length !== (Object.hasOwn(value, 'limitRetry') ? 5 : 4)) return undefined;
-  const { directorModel, directorEffort, workers, minutes, limitRetry = 0 } = value as AgentSettings;
+  const { directorModel, directorEffort, workers, minutes, limitRetry = LIMIT_RETRY_DEFAULT } = value as AgentSettings;
   if (!(limitRetries as readonly unknown[]).includes(limitRetry)) return undefined;
   if (!Array.isArray(workers) || workers.length < 1 || workers.length > AGENT_WORKERS_MAX) return undefined;
   const parsed = workers.map(parseWorker);
@@ -102,6 +102,9 @@ export interface AgentRun extends AgentRecord {
   createdAt: string; completedAt?: string; historySave?: 'saving' | 'saved' | 'failed';
   /** While waiting_limit: when the next automatic attempt is made. */
   resumeAt?: string;
+  /** While waiting_limit, when the CLI told: when the limit resets, and which one it is (`five_hour`, `seven_day`, ...). */
+  resetAt?: string;
+  limitWindow?: string;
 }
 
 export const agentStatusLabels: Record<AgentStatus, string> = {

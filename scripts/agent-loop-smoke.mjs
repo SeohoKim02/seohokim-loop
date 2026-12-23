@@ -16,7 +16,10 @@ await writeFile(path.join(project, 'draft.txt'), 'draft');
 const state = path.join(profile, 'state.json'); const entry = path.join(profile, 'agent-test.cjs');
 const pick = (nextInstruction, reason, worker) => ({ decision: { decision: 'continue', reason, nextInstruction, worker } });
 const limit = { result: { is_error: true, api_error_status: 429, result: "You've hit your limit · resets 3pm (Asia/Seoul)" }, code: 1 };
-await writeFile(state, JSON.stringify({ auth: { loggedIn: false },
+// What Claude Code reports about the subscription's usage windows when asked after a limit.
+const resetsAt = Math.floor(Date.now() / 1000) + 2 * 3600;
+const windows = { status: 'rejected', resetsAt, rateLimitType: 'five_hour', unifiedWindows: { five_hour: { utilization: 1, resetsAt, status: 'rejected' }, seven_day: { utilization: 0.4, resetsAt: resetsAt + 86_400, status: 'allowed' } } };
+await writeFile(state, JSON.stringify({ auth: { loggedIn: false }, windows,
   director: [pick('README에 사용법을 추가하세요.', '사용법이 없습니다.', 1), pick('테스트로 확인하세요.', '확인 결과가 없습니다.', 2),
     { decision: { decision: 'done', reason: '기준을 충족했습니다.', nextInstruction: '', worker: 1 } }, pick('문장을 다듬으세요.', '더 다듬을 수 있습니다.', 1)],
   executor: [{ report: 'README를 수정했습니다. <b>태그</b>', denied: ['npm test'] }, { report: '테스트가 통과했습니다.', ran: ['bash -lc "npm test"'] }, limit, { hang: true }] }));
@@ -71,10 +74,12 @@ try {
   assert.equal(await page.getByTestId('agent-rounds').inputValue(), '5'); assert.equal(await page.getByTestId('agent-rounds').locator('option').count(), 30);
   await page.getByTestId('agent-until-done').check(); await page.getByTestId('agent-limited').check(); await page.getByTestId('agent-rounds').selectOption('4');
   assert.deepEqual(await page.getByTestId('agent-minutes').locator('option').allTextContents(), ['10분', '20분', '40분', '60분', '제한 없음']);
-  // What happens at a usage limit is the user's choice. The default waits for the reset.
-  assert.equal(await page.getByTestId('agent-limit-retry').inputValue(), '0');
-  assert.deepEqual(await page.getByTestId('agent-limit-retry').locator('option').allTextContents(),
-    ['초기화 시각에 맞춰 다시 시도', '5분마다 다시 시도', '10분마다 다시 시도', '30분마다 다시 시도', '60분마다 다시 시도', '기다리지 않고 멈춤']);
+  // A known reset time is fixed (one minute after it). Waiting at all, and the interval for an unknown time, are the user's choice.
+  const limitWait = page.getByTestId('agent-limit-wait'); const limitRetry = page.getByTestId('agent-limit-retry');
+  assert.deepEqual(await limitWait.locator('option').allTextContents(), ['초기화 1분 뒤에 이어서 진행', '기다리지 않고 멈춤']); assert.equal(await limitWait.inputValue(), 'wait');
+  assert.deepEqual(await limitRetry.locator('option').allTextContents(), [5, 10, 30, 60].map((minutes) => `${minutes}분마다 다시 시도`)); assert.equal(await limitRetry.inputValue(), '10');
+  await limitWait.selectOption('stop'); assert.equal(await limitRetry.count(), 0);
+  await limitWait.selectOption('wait'); assert.equal(await limitRetry.inputValue(), '10');
 
   await page.getByRole('button', { name: '폴더 선택' }).click();
   await page.getByTestId('agent-warning').getByText('커밋하지 않은 변경이 1개', { exact: false }).waitFor();
@@ -114,7 +119,10 @@ try {
   // This run has no time limit per task: it ends only by a report or by the stop button.
   await page.getByTestId('agent-minutes').selectOption('0'); await page.getByTestId('agent-limit-retry').selectOption('30');
   await start.click();
-  const limited = page.getByTestId('agent-limit'); await limited.getByText('에 자동으로 다시 시도합니다.', { exact: false }).waitFor();
+  // The fake CLI reports the 5-hour window as refused until two hours from now: the run names it and resumes one minute after that reset.
+  const limited = page.getByTestId('agent-limit'); await limited.getByText('5시간 사용량 한도에 도달했습니다.').waitFor();
+  const clock = (time) => new Date(time).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  await limited.getByText(`${clock(resetsAt * 1000)}에 초기화됩니다. 1분 뒤인 ${clock(resetsAt * 1000 + 60_000)}에 자동으로 이어서 진행합니다.`).waitFor();
   await page.locator('[data-testid="agent-run"][data-status="waiting_limit"]').waitFor(); await limited.getByRole('button', { name: '지금 다시 시도' }).waitFor();
   await page.getByTestId('agent-live-settings').locator('summary').click();
   const live = page.getByTestId('agent-live-settings'); assert.equal(await page.getByTestId('agent-apply').isDisabled(), true);
@@ -125,7 +133,7 @@ try {
   await live.getByText('적용했습니다. 다음 단계부터 바뀐 설정으로 진행합니다.').waitFor();
   assert.match(await page.locator('[data-round="1"] summary').textContent(), /1회차 · Claude Code haiku · 작업 중/);
   await page.getByText('회 · 완성될 때까지').waitFor();
-  assert.match(await page.getByTestId('agent-config').textContent(), /끝내는 조건: 완성되면 끝 · 한 번 작업 시간 제한 없음사용량 한도에 걸리면: 30분마다 다시 시도/);
+  assert.match(await page.getByTestId('agent-config').textContent(), /끝내는 조건: 완성되면 끝 · 한 번 작업 시간 제한 없음사용량 한도에 걸리면: 초기화 1분 뒤 이어서 진행 · 시각을 모르면 30분마다 다시 시도/);
   await page.getByRole('button', { name: '작업 중지', exact: true }).click();
   await page.locator('[data-testid="agent-run"][data-status="cancelled"]').waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);

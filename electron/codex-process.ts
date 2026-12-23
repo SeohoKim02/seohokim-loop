@@ -6,8 +6,13 @@ import type { ProviderErrorCode } from '../src/providers/provider-error.ts';
 export interface CliCommand { file: string; prefix: readonly string[] }
 export interface CliRun {
   cwd: string; env: NodeJS.ProcessEnv; input?: string; signal?: AbortSignal;
-  /** Leave stdin open: an interactive sign-in ends as soon as its input closes. */
+  /** Leave stdin open: an interactive sign-in ends as soon as its input closes. `input` is then written without closing. */
   keepInputOpen?: boolean;
+  /**
+   * With keepInputOpen, for a server that answers and then waits for more: once the output so far satisfies this,
+   * stdin is closed so that it ends, and what it printed is the result even if it has to be stopped.
+   */
+  closeInputWhen?: (stdout: string) => boolean;
   timeoutMs: number; stdoutLimit?: number; stderrLimit?: number;
 }
 export interface CliExit { stdout: string; stderr: string; code: number | null }
@@ -23,9 +28,9 @@ export const runCliProcess: CliRunner = (command, args, options) => new Promise(
   });
   const out: Buffer[] = []; const err: Buffer[] = [];
   let outBytes = 0; let errBytes = 0; let stopped: ProviderErrorCode | undefined;
-  let settled = false; let exited = false; let killing = false;
-  let killTimer: ReturnType<typeof setTimeout> | undefined;
-  const cleanup = () => { clearTimeout(timer); clearTimeout(killTimer); options.signal?.removeEventListener('abort', cancel); };
+  let settled = false; let exited = false; let killing = false; let answered = false;
+  let killTimer: ReturnType<typeof setTimeout> | undefined; let lingerTimer: ReturnType<typeof setTimeout> | undefined;
+  const cleanup = () => { clearTimeout(timer); clearTimeout(killTimer); clearTimeout(lingerTimer); options.signal?.removeEventListener('abort', cancel); };
   const fail = (code: ProviderErrorCode) => { if (!settled) { settled = true; cleanup(); reject(new ProviderError(code)); } };
   const stop = (code: ProviderErrorCode) => {
     stopped ??= code;
@@ -52,6 +57,11 @@ export const runCliProcess: CliRunner = (command, args, options) => new Promise(
     outBytes += chunk.length;
     if (outBytes > (options.stdoutLimit ?? 1_048_576)) stop('CLI_OUTPUT_LIMIT');
     else if (!stopped) out.push(chunk);
+    if (options.closeInputWhen && !answered && !stopped && options.closeInputWhen(Buffer.concat(out).toString('utf8'))) {
+      answered = true; child.stdin.end();
+      // It has answered. One that does not end by itself is stopped, and the answer is kept.
+      lingerTimer = setTimeout(() => stop('TIMEOUT'), 3_000);
+    }
   });
   child.stderr.on('data', (chunk: Buffer) => {
     errBytes += chunk.length;
@@ -63,12 +73,13 @@ export const runCliProcess: CliRunner = (command, args, options) => new Promise(
   child.once('close', (code) => {
     if (settled) return;
     settled = true; cleanup();
-    if (stopped) reject(new ProviderError(stopped));
+    if (stopped && !(answered && stopped === 'TIMEOUT')) reject(new ProviderError(stopped));
     else resolve({ stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), code });
   });
   // A short command may exit before its empty stdin is closed; only lost input is a failure.
   child.stdin.on('error', () => { if (options.input && !settled && !exited) stop('EXECUTION_FAILED'); });
   if (!options.keepInputOpen) child.stdin.end(options.input ?? '');
+  else if (options.input) child.stdin.write(options.input);
 });
 
 export function codexEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

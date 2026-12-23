@@ -27,17 +27,15 @@ export type AgentChange = Pick<AgentLoopInput, 'director' | 'settings' | 'maxRou
 export interface AgentTiming {
   /** Pause before the single second attempt after a temporary error. */
   retryDelayMs: number;
-  /** How long to wait when the CLI did not say when a usage limit ends. */
-  limitPollMs: number;
-  /** Added to a stated reset time. */
+  /** Added to a stated reset time: the run resumes this long after it. */
   limitMarginMs: number;
   /** A limit that has not ended after this long stops the run. */
   limitMaxMs: number;
   tickMs: number;
-  /** The length of the user's "every N minutes". Tests shorten it. */
+  /** The length of a minute of the user's "every N minutes", used when the CLI states no reset time. Tests shorten it. */
   minuteMs: number;
 }
-const timing: AgentTiming = { retryDelayMs: 3_000, limitPollMs: 10 * 60_000, limitMarginMs: 60_000, limitMaxMs: 8 * 24 * 3_600_000, tickMs: 30_000, minuteMs: 60_000 };
+const timing: AgentTiming = { retryDelayMs: 3_000, limitMarginMs: 60_000, limitMaxMs: 8 * 24 * 3_600_000, tickMs: 30_000, minuteMs: 60_000 };
 
 export function agentFailure(cause: unknown, side: 'director' | 'executor'): AgentFailure {
   switch (cause instanceof ProviderError ? cause.code : undefined) {
@@ -105,23 +103,25 @@ export class AgentLoop {
   }
   /** False when the limit has lasted too long to keep waiting. */
   private async waitForReset(cause: unknown): Promise<boolean> {
-    const run = this.#run; const { signal } = this.#controller; const { limitPollMs, limitMarginMs, limitMaxMs, tickMs, minuteMs } = this.#timing;
+    const run = this.#run; const { signal } = this.#controller; const { limitMarginMs, limitMaxMs, tickMs, minuteMs } = this.#timing;
     // Read on every limit: the user may have changed it while the run was waiting.
     const { limitRetry } = run.settings;
     if (limitRetry < 0) return false;
     const start = Date.now();
     this.#limitSince ??= start;
     if (start - this.#limitSince > limitMaxMs) return false;
-    const stated = cause instanceof UsageLimitError ? cause.resetAt : undefined;
-    const reset = stated !== undefined && stated > start ? stated + limitMarginMs : undefined;
-    const at = limitRetry > 0 ? Math.min(reset ?? Infinity, start + limitRetry * minuteMs) : reset ?? start + limitPollMs;
+    const stated = cause instanceof UsageLimitError && cause.resetAt !== undefined && cause.resetAt > start ? cause.resetAt : undefined;
+    // A known reset time is fixed: one minute after it. The user's interval is for a limit that states no time.
+    const at = stated !== undefined ? stated + limitMarginMs : start + limitRetry * minuteMs;
     const { phase } = run; const wake = this.#wake = new AbortController();
+    if (stated !== undefined) run.resetAt = new Date(stated).toISOString();
+    if (cause instanceof UsageLimitError && cause.window) run.limitWindow = cause.window;
     run.resumeAt = new Date(at).toISOString(); run.phase = 'idle'; this.status('waiting_limit');
     try {
       // Short steps against the wall clock, so a PC that slept neither stretches nor skips the wait.
       while (Date.now() < at) await delay(Math.min(tickMs, at - Date.now()), undefined, { signal: AbortSignal.any([signal, wake.signal]) });
     } catch (stopped) { if (signal.aborted) throw stopped; /* woken: try now */ }
-    finally { delete run.resumeAt; this.#wake = undefined; }
+    finally { delete run.resumeAt; delete run.resetAt; delete run.limitWindow; this.#wake = undefined; }
     run.phase = phase; this.status('running');
     return true;
   }

@@ -16,7 +16,21 @@ if (kind === 'codex') {
   if (args.includes('--version')) { console.log('codex-cli 0.179.0'); process.exit(0); }
   if (args.includes('--help')) { console.log('--json --ephemeral --ignore-user-config --ignore-rules --strict-config --sandbox --skip-git-repo-check --stdio --output-schema'); process.exit(0); }
   if (args[0] === 'login') { console.error(state.codexLogin ?? 'Logged in using ChatGPT'); process.exit(0); }
-  if (args[0] === 'app-server') process.exit(0);
+  if (args[0] === 'app-server') {
+    // The strict-config check closes stdin at once. The question about the usage windows is answered from `codexWindows`, like the real server.
+    let text = ''; let answered = false;
+    for await (const chunk of process.stdin) {
+      text += chunk;
+      if (answered || !text.includes('"account/rateLimits/read"')) continue;
+      answered = true;
+      (state.calls ??= []).push({ kind, role: 'windows', args, input: text, cwd: process.cwd(), env: Object.keys(process.env) }); writeFileSync(stateFile, JSON.stringify(state));
+      console.log(JSON.stringify({ id: 1, result: { userAgent: 'fake' } })); console.log(JSON.stringify({ method: 'configWarning', params: {} }));
+      console.log(JSON.stringify(state.codexWindows ? { id: 2, result: state.codexWindows } : { error: { code: -32600, message: 'codex account authentication required to read rate limits' }, id: 2 }));
+    }
+    // A server that keeps running after its input closed.
+    if (answered && state.codexWindowsLinger) { setInterval(() => {}, 1000); await new Promise(() => {}); }
+    process.exit(0);
+  }
 } else {
   if (args[0] === '--version') { console.log('2.1.355 (Claude Code)'); process.exit(0); }
   if (args[0] === '--help') {
@@ -27,6 +41,15 @@ if (kind === 'codex') {
 }
 
 let input = ''; for await (const chunk of process.stdin) input += chunk;
+// The question about the usage windows, asked after a limit: answered from `windows`, without taking a scripted step.
+if (kind === 'claude' && args.includes('stream-json')) {
+  (state.calls ??= []).push({ kind, role: 'windows', args, input, cwd: process.cwd(), env: Object.keys(process.env) });
+  writeFileSync(stateFile, JSON.stringify(state));
+  if (state.windows === 'broken') { print('not json\n'); process.exit(1); }
+  for (const event of [{ type: 'system', subtype: 'init' }, ...(state.windows ? [{ type: 'rate_limit_event', rate_limit_info: state.windows }] : []),
+    { type: 'result', subtype: 'success', is_error: !!state.windows, api_error_status: state.windows ? 429 : null, result: 'ok' }]) console.log(JSON.stringify(event));
+  process.exit(state.windows ? 1 : 0);
+}
 // A director call carries the decision schema; anything else is a worker.
 const role = args.includes('--json-schema') || args.includes('--output-schema') ? 'director' : 'executor';
 const step = (state[role] ??= []).shift() ?? {};

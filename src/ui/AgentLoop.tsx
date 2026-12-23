@@ -12,6 +12,9 @@ import type { useAgentLoop } from './use-agent-loop.ts';
 
 const warningText = (warning: ProjectWarning, count: number) => warning === 'not_git' ? t('git 저장소가 아닙니다. 에이전트가 바꾼 내용을 git으로 비교하거나 되돌릴 수 없습니다.')
   : warning === 'dirty' ? t('커밋하지 않은 변경이 {0}개 있습니다. 에이전트의 변경과 섞일 수 있습니다.', count) : t('git 상태를 확인하지 못했습니다.');
+const clock = (time: string) => new Date(time).toLocaleString(locale, { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+/** Which limit it is, when the CLI told. */
+const limitTitle = (window?: string) => window === 'five_hour' ? t('5시간 사용량 한도에 도달했습니다.') : window?.startsWith('seven_day') ? t('주간 사용량 한도에 도달했습니다.') : t('사용량 한도에 도달했습니다.');
 const lines = (value: string) => [...new Set(value.split('\n').map((line) => line.trim()).filter(Boolean))];
 const commandError = (commands: string[]) => {
   const invalid = commands.find((command) => !validCommand(command));
@@ -100,7 +103,9 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
     {run && <AgentProgress goal={run.goal} status={run.status} record={run} phase={run.phase}>
       {active && <div className="agent-live" data-testid="agent-live">
         {run.status === 'waiting_limit' && <div className="agent-limit" role="status" data-testid="agent-limit">
-          <p><strong>{t('사용량 한도에 도달했습니다.')}</strong> {run.resumeAt && t('{0}에 자동으로 다시 시도합니다.', new Date(run.resumeAt).toLocaleString(locale, { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }))}</p>
+          <p><strong>{limitTitle(run.limitWindow)}</strong> {run.resumeAt && (run.resetAt
+            ? t('{0}에 초기화됩니다. 1분 뒤인 {1}에 자동으로 이어서 진행합니다.', clock(run.resetAt), clock(run.resumeAt))
+            : t('초기화 시각을 알 수 없어 {0}에 다시 시도합니다.', clock(run.resumeAt)))}</p>
           <p className="agent-note">{t('앱과 PC를 켜 두면 초기화된 뒤 이어서 작업합니다. 아래에서 다른 계정이나 모델로 바꾸면 바로 이어갑니다.')}</p>
           <button className="secondary-button" type="button" disabled={busy} onClick={() => void resume()}>{t('지금 다시 시도')}</button>
         </div>}

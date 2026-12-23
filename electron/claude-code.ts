@@ -7,7 +7,7 @@ import type { AgentUsage, ModelChoice, Permission } from '../src/domain/agent-lo
 import { ProviderError } from '../src/providers/provider-error.ts';
 import type { ExecutionResult } from './agent-loop.ts';
 import { signedBy } from './codex-installation.ts';
-import { resetTime, UsageLimitError } from './usage-limit.ts';
+import { limitFromEvents, resetTime, UsageLimitError } from './usage-limit.ts';
 import { runCliProcess } from './codex-process.ts';
 import type { CliCommand, CliExit, CliRunner } from './codex-process.ts';
 
@@ -63,6 +63,12 @@ const shellTools = process.platform === 'win32' ? ['Bash', 'PowerShell'] : ['Bas
 const modelArgs = ({ model, effort }: ModelChoice) => [...(model ? ['--model', model] : []), '--effort', effort];
 export const directorArgs = (choice: ModelChoice, rules: string, schema: object): string[] => [...common, ...modelArgs(choice), '--safe-mode', '--tools', '',
   '--system-prompt', rules, '--json-schema', JSON.stringify(schema)];
+/**
+ * Asks only for the usage windows. Only the `stream-json` output carries them, so a limit met in a normal run is asked about once more this way.
+ * At a limit the request is refused and uses nothing; otherwise it is a one-word exchange with no tools.
+ */
+export const limitProbeArgs = (model: string): string[] => [...common.map((part) => part === 'json' ? 'stream-json' : part), '--verbose', ...modelArgs({ model, effort: 'low' }),
+  '--safe-mode', '--tools', '', '--system-prompt', 'Reply with the single word: ok'];
 
 /**
  * read: the editing tools do not exist. edit: files only. commands: also the listed commands.
@@ -163,15 +169,29 @@ export class ClaudeCode {
   direct(input: string, rules: string, schema: object, choice: ModelChoice, signal: AbortSignal): Promise<{ answer: unknown; usage?: AgentUsage }> {
     return this.isolated(async (cwd) => {
       const command = await this.inspect(cwd, signal);
-      const result = parseClaudeResult(await this.#run(command, directorArgs(choice, rules, schema), { cwd, env: this.#env, signal, input, timeoutMs: this.#directorTimeout }));
+      const result = await this.limited(command, choice.model, signal, async () => parseClaudeResult(await this.#run(command, directorArgs(choice, rules, schema), { cwd, env: this.#env, signal, input, timeoutMs: this.#directorTimeout })));
       return { answer: result.structured_output, usage: claudeUsage(result) };
     });
+  }
+  /**
+   * A usage limit is reported with the reset time of the window that refused, read from the CLI's own figures.
+   * The time in the error text is the fallback, and no time at all is a valid answer.
+   */
+  private async limited<T>(command: CliCommand, model: string, signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+    try { return await work(); }
+    catch (cause) {
+      if (!(cause instanceof UsageLimitError) || signal.aborted) throw cause;
+      const known = await this.isolated(async (cwd) => limitFromEvents((await this.#run(command, limitProbeArgs(model),
+        { cwd, env: this.#env, signal, input: 'ok', timeoutMs: 60_000 })).stdout)).catch(() => ({} as ReturnType<typeof limitFromEvents>));
+      if (signal.aborted) throw new ProviderError('CANCELLED');
+      throw new UsageLimitError(known.resetAt ?? cause.resetAt, known.window);
+    }
   }
   async execute(project: string, input: string, noReport: string, choice: ModelChoice & { minutes: number; permission: Permission }, commands: readonly string[], signal: AbortSignal): Promise<ExecutionResult> {
     const command = await this.isolated((cwd) => this.inspect(cwd, signal));
     const session = randomUUID();
-    const result = parseClaudeResult(await this.#run(command, executorArgs(session, choice, choice.permission, commands),
-      { cwd: project, env: this.#env, signal, input, timeoutMs: this.#executorTimeout ?? taskTimeoutMs(choice.minutes), stdoutLimit: 4 * 1_048_576 }));
+    const result = await this.limited(command, choice.model, signal, async () => parseClaudeResult(await this.#run(command, executorArgs(session, choice, choice.permission, commands),
+      { cwd: project, env: this.#env, signal, input, timeoutMs: this.#executorTimeout ?? taskTimeoutMs(choice.minutes), stdoutLimit: 4 * 1_048_576 })));
     if (result.session_id !== session || typeof result.result !== 'string') throw new ProviderError('CLI_OUTPUT_INVALID');
     const denials = denialLabels(result.permission_denials);
     if (!result.result.trim() && !denials.length) throw new ProviderError('CLI_OUTPUT_INVALID');

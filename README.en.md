@@ -50,7 +50,7 @@ Step 3 stays locked until steps 1 and 2 are complete. Once started, every round 
 | Several workers | Up to 3. The director picks a suitable worker for each step. They share one folder, so one works at a time. |
 | When to stop | **When it is done** (safety limit: 30 rounds) or **after N rounds** (earlier if done). |
 | Time limit per task | 10 to 60 minutes, or **no limit**. Without a limit the app waits until the task reports or you stop it. |
-| At a usage limit | **try again when it resets** (default) / **try again every 5, 10, 30 or 60 minutes** / **stop without waiting**. |
+| At a usage limit | **Continue 1 minute after the reset** (default) or **stop without waiting**. For a limit whose reset time is unknown, choose how often to try again: every **5, 10, 30 or 60 minutes**. |
 | Changes while running | Under **Change settings while running** you can change the models, the director, the workers, permissions and the stop condition. They apply from the next step. |
 | Language | Korean / English, top right. The instructions and reasons written by the AIs follow it too. |
 
@@ -58,11 +58,13 @@ Your choices are saved on this PC. Requests, reports and folders are not stored 
 
 ## When a usage limit is hit
 
-When a 5-hour or weekly limit is reached, the run does not fail. It **waits and continues**. How it tries again is your choice, under **At a usage limit** in the settings.
+When a 5-hour or weekly limit is reached, the run does not fail. It **waits and continues**.
 
-- **Try again when it resets** (default): the same step is retried right after the reset time the CLI reports, or every 10 minutes when it reports none.
-- **Try again every N minutes**: at the interval you chose, or at the reported reset time when that comes sooner. An attempt that still hits the limit uses no tokens.
-- **Stop without waiting**: the run ends as soon as a limit is hit.
+- **When the reset time is known**: the run continues from the same step **1 minute after** the reset. This is the same for all four tools and is fixed. The screen shows which limit it is (5-hour or weekly), when it resets and when the run continues.
+  - **Claude and Claude Code**: the CLI itself reports the reset times of the 5-hour window and the weekly window, which move as you use it. At a limit the app asks for them once and uses the window that refused. When both are used up, it waits for the later one.
+  - **ChatGPT and Codex**: the time in the limit message (`try again at …`) is used. When the message has no time, the Codex CLI is asked for the account's usage windows and the reset of the used-up window is used.
+- **When it is not known**: the step is retried at the interval chosen in the settings (5, 10, 30 or 60 minutes; 10 by default). An attempt that still hits the limit uses no tokens.
+- Choosing **stop without waiting** in the settings ends the run as soon as a limit is hit.
 - While waiting you can press **Try now**, or switch to another tool or model in the settings to continue at once.
 - **The app and the PC must stay on.** The PC is kept from sleeping while it waits. After 8 days without a reset, the run stops.
 - It never switches to paid API usage.
@@ -106,7 +108,8 @@ The same task (fix a bug → write a README → record the change, 3 rounds) on 
 - When you allow a command for Claude Code, scripts the agent has edited run under that command too. This is not an OS sandbox.
 - Detecting risky instructions is a wording-based aid. The actual blocking is done by each CLI's permissions.
 - History is kept in Windows' encrypted storage. On other systems, history is not saved.
-- Codex as a worker and waiting for a real usage limit were verified with a fake CLI and with the real CLI's option checks. A complete run on a real ChatGPT account has not been done yet.
+- Codex as a worker and waiting for a usage limit were verified with a fake CLI and with the real CLI's option checks. A complete run on a real ChatGPT account has not been done yet.
+- The format of the usage windows was confirmed with the output and the protocol of the real CLIs (Claude Code 2.1.356, Codex 0.180.0), not with the answer at the moment of a real limit. If the windows cannot be read, the time in the message is used, and without one the chosen interval.
 
 ## Other screens
 

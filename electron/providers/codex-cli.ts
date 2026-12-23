@@ -7,7 +7,7 @@ import { ProviderError, toProviderFailure } from '../../src/providers/provider-e
 import { taskTimeoutMs } from '../../src/domain/agent-loop.ts';
 import type { AgentUsage, ModelChoice, Permission } from '../../src/domain/agent-loop.ts';
 import type { ExecutionResult } from '../agent-loop.ts';
-import { UsageLimitError } from '../usage-limit.ts';
+import { codexLimitsAnswered, codexLimitsRequest, limitFromCodex, UsageLimitError } from '../usage-limit.ts';
 import { throwIfCancelled } from '../../src/providers/cancellation.ts';
 import { findCodex, supportedCodex } from '../codex-installation.ts';
 import { cliError, cliFailure, codexUsage, parseCodexEvents, parseCodexWork } from '../codex-events.ts';
@@ -215,8 +215,9 @@ export class CodexCliProvider implements AIProvider {
   private async run(input: string, job: Job | undefined, signal: AbortSignal): Promise<Result> {
     const decision = job && 'schema' in job ? job : undefined; const task = job && 'project' in job ? job : undefined;
     const cwd = await mkdtemp(path.join(tmpdir(), 'seohokim-codex-run-'));
+    let command: CliCommand | undefined;
     try {
-      const command = await this.inspect(cwd, signal);
+      command = await this.inspect(cwd, signal);
       throwIfCancelled(signal);
       this.#status.state = 'running';
       if (Buffer.byteLength(input, 'utf8') > 900_000) throw new ProviderError('INVALID_REQUEST');
@@ -240,12 +241,26 @@ export class CodexCliProvider implements AIProvider {
       this.failure(cause);
       this.#status.lastExecution = cause instanceof ProviderError && cause.code === 'CANCELLED' ? 'cancelled' : 'failed';
       if (this.#status.lastExecution === 'cancelled') this.#status.state = this.#authenticated ? 'ready' : 'login_required';
-      // The reset time of a usage limit is needed to continue afterwards.
-      throw cause instanceof UsageLimitError ? cause : this.#error;
+      // An agent run continues after the reset, so it needs the time. The message usually states it; otherwise the account is asked.
+      if (cause instanceof UsageLimitError) throw cause.resetAt !== undefined || !job || !command || signal.aborted ? cause : await this.limit(command, cwd, cause, signal);
+      throw this.#error;
     } finally {
       // Only the directory returned by mkdtemp for this invocation is removed.
       await rm(cwd, { recursive: true, force: true });
     }
+  }
+
+  /**
+   * Asks the CLI's own app server when the account's usage windows reset. Only the signed-in CLI talks to ChatGPT, and no model is called.
+   * Any failure leaves the limit without a time, which is a valid answer.
+   */
+  private async limit(command: CliCommand, cwd: string, cause: UsageLimitError, signal: AbortSignal): Promise<UsageLimitError> {
+    try {
+      const answer = await this.#run(command, codexConfigCheckArgs, { cwd, env: this.#env, signal, keepInputOpen: true, input: codexLimitsRequest,
+        closeInputWhen: codexLimitsAnswered, timeoutMs: 20_000, stderrLimit: 1_048_576 });
+      const known = limitFromCodex(answer.stdout);
+      return known.resetAt === undefined ? cause : new UsageLimitError(known.resetAt, known.window);
+    } catch { return cause; }
   }
 
   async close(): Promise<void> {

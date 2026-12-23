@@ -111,7 +111,7 @@ function validateAgent(value: unknown): AgentHistory {
   return result;
 }
 export function agentHistory(run: AgentRun): HistoryRecord {
-  const { id, goal, createdAt, completedAt, status, phase: _phase, historySave: _save, resumeAt: _resume, ...agent } = run;
+  const { id, goal, createdAt, completedAt, status, phase: _phase, historySave: _save, resumeAt: _resume, resetAt: _reset, limitWindow: _window, ...agent } = run;
   return validateHistory({ schemaVersion: 2, id, title: titleOf(goal), userRequest: goal, executionMode: 'agent',
     createdAt, startedAt: createdAt, completedAt, status, agent });
 }

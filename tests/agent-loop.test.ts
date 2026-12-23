@@ -9,10 +9,10 @@ import { AgentService } from '../electron/agent-service.ts';
 import { registerAgentIpc } from '../electron/agent-ipc.ts';
 import { registerHistoryIpc } from '../electron/history-ipc.ts';
 import { readGitState, resolveProject } from '../electron/agent-project.ts';
-import { ClaudeCode, claudeEnvironment, directorArgs, executorArgs, parseClaudeResult } from '../electron/claude-code.ts';
+import { ClaudeCode, claudeEnvironment, directorArgs, executorArgs, limitProbeArgs, parseClaudeResult } from '../electron/claude-code.ts';
 import { parseCodexWork } from '../electron/codex-events.ts';
 import { CodexCliProvider, codexWorkArgs } from '../electron/providers/codex-cli.ts';
-import { resetTime, UsageLimitError } from '../electron/usage-limit.ts';
+import { codexLimitsAnswered, codexLimitsRequest, limitFromCodex, limitFromEvents, resetTime, UsageLimitError } from '../electron/usage-limit.ts';
 import type { AgentTiming } from '../electron/agent-loop.ts';
 import { LoopHistoryStore } from '../electron/history-store.ts';
 import { agentHistory, validateHistory } from '../src/domain/loop-history.ts';
@@ -32,10 +32,10 @@ const done = { decision: { decision: 'done', reason: '기준 충족', nextInstru
 const askUser = { decision: { decision: 'ask_user', reason: '어느 쪽인가요?', nextInstruction: '' } };
 interface Call { kind: string; role: string; args: string[]; input: string; cwd: string; env: string[]; schema?: string }
 const limit = { result: { is_error: true, api_error_status: 429, result: "You've hit your session limit" }, code: 1 };
-interface Script { director?: object[]; executor?: object[]; auth?: object; loginHang?: boolean; help?: string; codexLogin?: string; calls?: Call[]; pids?: number[] }
+interface Script { director?: object[]; executor?: object[]; auth?: object; loginHang?: boolean; help?: string; codexLogin?: string; calls?: Call[]; pids?: number[]; windows?: object | string; codexWindows?: object; codexWindowsLinger?: boolean }
 
 const worker = (change: Partial<Worker> = {}): Worker => ({ kind: 'claude', model: '', effort: 'low', permission: 'edit', ...change });
-const base: AgentSettings = { directorModel: '', directorEffort: 'low', workers: [worker()], minutes: 20, limitRetry: 0 };
+const base: AgentSettings = { directorModel: '', directorEffort: 'low', workers: [worker()], minutes: 20, limitRetry: 10 };
 const team = (...workers: Worker[]): AgentSettings => ({ ...base, workers });
 
 async function setup(script: Script, options: { git?: boolean; timeoutMs?: number; timing?: Partial<AgentTiming> } = {}) {
@@ -51,7 +51,7 @@ async function setup(script: Script, options: { git?: boolean; timeoutMs?: numbe
     encrypt: async (value) => Buffer.from(value, 'utf8').map((byte) => byte ^ 0x5a) as Buffer,
     decrypt: async (value) => Buffer.from(value.map((byte) => byte ^ 0x5a)).toString('utf8') });
   const statuses: string[] = [];
-  const service = new AgentService({ timing: { retryDelayMs: 0, limitPollMs: 60, limitMarginMs: 0, tickMs: 10, ...options.timing }, onStatus: (status) => { statuses.push(status); throw new Error('ignored'); }, selectFolder: async () => project,
+  const service = new AgentService({ timing: { retryDelayMs: 0, minuteMs: 6, limitMarginMs: 0, tickMs: 10, ...options.timing }, onStatus: (status) => { statuses.push(status); throw new Error('ignored'); }, selectFolder: async () => project,
     claude: new ClaudeCode({ discover: command('claude'), environment, directorTimeoutMs: timeoutMs, executorTimeoutMs: timeoutMs }),
     codex: new CodexCliProvider(true, { discover: command('codex'), environment, timeoutMs, workTimeoutMs: timeoutMs }),
     save: async (run) => { await store.save(agentHistory(run)); } });
@@ -202,7 +202,7 @@ test('The hand-over stays small however long the reports are', async () => {
 test('Selected models and effort reach each CLI and the record', async () => {
   for (const [director, model] of [['claude', 'haiku'], ['codex', 'gpt-6-luna']] as const) {
     const t = await setup({ director: [go('일'), done], executor: [{}] });
-    const run = await t.start({ director, settings: { directorModel: model, directorEffort: 'low', workers: [worker({ model: 'opus', effort: 'high' })], minutes: 40, limitRetry: 0 } }); assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
+    const run = await t.start({ director, settings: { directorModel: model, directorEffort: 'low', workers: [worker({ model: 'opus', effort: 'high' })], minutes: 40, limitRetry: 10 } }); assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
     for (const { role, args, kind } of (await t.state()).calls!) {
       assert.equal(args[args.indexOf('--model') + 1], role === 'director' ? model : 'opus');
       if (kind === 'codex') assert.ok(args.includes('model_reasoning_effort="low"')); else assert.equal(args[args.indexOf('--effort') + 1], role === 'director' ? 'low' : 'high');
@@ -231,7 +231,7 @@ test('Saved choices are restored and invalid ones fall back to the defaults', ()
   assert.deepEqual(readPreferences(JSON.stringify(chosen)), chosen);
   // Choices saved by an earlier version have no usage-limit choice yet: they are kept, with the default.
   const { limitRetry: _later, ...earlier } = chosen.settings;
-  assert.deepEqual(readPreferences(JSON.stringify({ ...chosen, settings: earlier })), { ...chosen, settings: { ...earlier, limitRetry: 0 } });
+  assert.deepEqual(readPreferences(JSON.stringify({ ...chosen, settings: earlier })), { ...chosen, settings: { ...earlier, limitRetry: 10 } });
 });
 test('Risky instructions and director questions wait for the user, and waiting can be stopped', async () => {
   const t = await setup({ director: [go('변경을 커밋하고 git push origin main 을 실행하세요')] });
@@ -334,7 +334,7 @@ test('A usage limit is waited out and the same step continues after the reset', 
   assert.equal((await codex.start({ director: 'codex' })).status, 'completed'); assert.ok(codex.statuses.includes('waiting_limit'));
 });
 test('A limit wait shows when it ends, can be skipped, stopped, and gives up after too long', async () => {
-  const t = await setup({ director: [go('작업'), done], executor: [limit, { report: '끝' }] }, { timing: { limitPollMs: 3_600_000 } });
+  const t = await setup({ director: [go('작업'), done], executor: [limit, { report: '끝' }] }, { timing: { minuteMs: 360_000 } });
   assert.ok((await t.service.startAgent(await t.input())).ok);
   const waiting = await t.until((run) => run.status === 'waiting_limit');
   assert.ok(Date.parse(waiting.resumeAt!) > Date.now() + 3_000_000); assert.equal(t.service.pending, true);
@@ -342,10 +342,10 @@ test('A limit wait shows when it ends, can be skipped, stopped, and gives up aft
   assert.deepEqual(await t.service.resumeAgent('other'), { ok: false, code: 'invalid' });
   assert.deepEqual(await t.service.resumeAgent(waiting.id), { ok: true, value: null });
   assert.equal((await t.settled()).status, 'completed'); assert.deepEqual(await t.service.resumeAgent(waiting.id), { ok: false, code: 'busy' });
-  const stopped = await setup({ director: [limit] }, { timing: { limitPollMs: 3_600_000 } });
+  const stopped = await setup({ director: [limit] }, { timing: { minuteMs: 360_000 } });
   assert.ok((await stopped.service.startAgent(await stopped.input())).ok); const run = await stopped.until((run) => run.status === 'waiting_limit');
   await stopped.service.stopAgent(run.id); assert.equal((await stopped.run()).status, 'cancelled'); assert.equal((await stopped.run()).historySave, 'saved');
-  const endless = await setup({ director: [limit, limit, limit] }, { timing: { limitPollMs: 30, limitMaxMs: 1 } });
+  const endless = await setup({ director: [limit, limit, limit] }, { timing: { minuteMs: 3, limitMaxMs: 1 } });
   const failed = await endless.start(); assert.equal(failed.status, 'failed'); assert.equal(failed.failure, 'usage_limit');
 });
 test('The reset time of a usage limit is read from the CLI message', () => {
@@ -356,9 +356,106 @@ test('The reset time of a usage limit is read from the CLI message', () => {
   assert.equal(at('Weekly limit reached ∙ resets Mon 9am (Asia/Seoul)'), '2026-12-28T00:00:00.000Z');
   assert.equal(at('try again in 3 days 5 hours 2 minutes.'), '2026-12-26T00:52:00.000Z');
   assert.equal(at('{"resets_in_seconds":7200}'), '2026-12-22T21:50:00.000Z');
+  // Codex names the day when the reset is not today.
+  assert.equal(at("You've hit your usage limit. Upgrade to Pro or try again at Dec 24th, 2026 3:15 PM (Asia/Seoul)."), '2026-12-24T06:15:00.000Z');
+  assert.equal(at('try again at Dec 23rd 9:05 AM (America/New_York)'), '2026-12-23T14:05:00.000Z');
+  assert.equal(at('try again at Jan 1st, 2027 12:30 AM (UTC)'), undefined, 'More than eight days ahead is not believed.');
+  assert.equal(resetTime('try again at Jan 2nd 12:30 AM (UTC)', Date.UTC(2026, 11, 30)), Date.UTC(2027, 0, 2, 0, 30), 'A date without a year that has passed this year means next year.');
+  assert.equal(new Date(resetTime('try again at Dec 24th, 2026 3:15 PM.', now)!).getHours(), 15, 'Without a zone it is this computer\'s clock, as Codex prints it.');
   for (const unknown of ['limit reached', 'resets 25pm', 'resets 9am (Mars/Phobos)', 'try again in 30 days', 'reached|1000000000']) assert.equal(at(unknown), undefined, unknown);
   assert.throws(() => parseClaudeResult({ stdout: JSON.stringify({ type: 'result', is_error: true, api_error_status: 429, result: 'resets in 2 hours' }), stderr: '', code: 1 }),
     (cause: unknown) => cause instanceof UsageLimitError && cause.code === 'CLI_USAGE_LIMIT' && cause.resetAt! > Date.now() + 7_000_000);
+});
+test('The usage windows Claude Code reports give the reset time of the limit that refused', async () => {
+  const now = Date.UTC(2026, 11, 22, 19, 50); const five = now / 1000 + 2 * 3600; const week = now / 1000 + 3 * 86_400;
+  const stream = (info: unknown) => [{ type: 'system', subtype: 'init' }, { type: 'rate_limit_event', rate_limit_info: info }, { type: 'result', is_error: true }].map((event) => JSON.stringify(event)).join('\n');
+  // The shape below is the one Claude Code 2.1.356 printed for a real subscription.
+  const allowed = { status: 'allowed_warning', resetsAt: week, rateLimitType: 'seven_day', utilization: 0.87,
+    unifiedWindows: { five_hour: { utilization: 0.09, resetsAt: five, status: 'allowed' }, seven_day: { utilization: 0.87, resetsAt: week, status: 'allowed_warning' } } };
+  assert.deepEqual(limitFromEvents(stream(allowed), now), {}, 'Nothing is refused.');
+  const hourly = { ...allowed, status: 'rejected', resetsAt: five, rateLimitType: 'five_hour', unifiedWindows: { ...allowed.unifiedWindows, five_hour: { utilization: 1, resetsAt: five, status: 'rejected' } } };
+  assert.deepEqual(limitFromEvents(stream(hourly), now), { resetAt: five * 1000, window: 'five_hour' });
+  const both = { ...hourly, unifiedWindows: { five_hour: hourly.unifiedWindows.five_hour, seven_day: { utilization: 1, resetsAt: week, status: 'rejected' } } };
+  assert.deepEqual(limitFromEvents(stream(both), now), { resetAt: week * 1000, window: 'seven_day' }, 'With two limits the run can continue only after the later reset.');
+  assert.deepEqual(limitFromEvents(stream({ status: 'rejected', resetsAt: five, rateLimitType: 'five_hour' }), now), { resetAt: five * 1000, window: 'five_hour' }, 'Without the window list.');
+  assert.deepEqual(limitFromEvents(`${stream(allowed)}\n${stream(hourly)}`, now).window, 'five_hour', 'The last event counts.');
+  for (const useless of ['', 'not json', stream(null), stream({ status: 'rejected' }), stream({ status: 'rejected', resetsAt: now / 1000 - 60 }), stream({ status: 'rejected', resetsAt: now / 1000 + 30 * 86_400 }),
+    stream({ status: 'rejected', resetsAt: 'soon' }), '{"type":"rate_limit_event"']) assert.deepEqual(limitFromEvents(useless, now), {});
+  const args = limitProbeArgs('opus');
+  assert.ok(args.includes('stream-json') && args.includes('--verbose') && args.includes('--safe-mode') && args.includes('--no-session-persistence'));
+  assert.equal(args[args.indexOf('--tools') + 1], '', 'The question cannot use a tool.'); assert.equal(args[args.indexOf('--model') + 1], 'opus', 'The limit of the model that was refused.');
+  assert.ok(!args.includes('--json-schema') && !args.includes('--session-id') && !args.some((part) => /dangerously|bypass/i.test(part)));
+
+  // In a run: the hourly window's reset is known, so the run resumes exactly one minute after it, whatever interval was chosen.
+  const reset = Math.floor(Date.now() / 1000) + 2 * 3600;
+  const windows = { status: 'rejected', resetsAt: reset, rateLimitType: 'five_hour', unifiedWindows: { five_hour: { utilization: 1, resetsAt: reset, status: 'rejected' }, seven_day: { utilization: 0.4, resetsAt: reset + 86_400, status: 'allowed' } } };
+  for (const side of ['director', 'executor'] as const) {
+    const t = await setup({ ...(side === 'director' ? { director: [limit] } : { director: [go('작업')], executor: [limit] }), windows }, { timing: { limitMarginMs: 60_000 } });
+    assert.ok((await t.service.startAgent(await t.input({ settings: { ...base, limitRetry: 60 } }))).ok);
+    const waiting = await t.until((run) => run.status === 'waiting_limit');
+    assert.equal(waiting.resetAt, new Date(reset * 1000).toISOString()); assert.equal(waiting.resumeAt, new Date(reset * 1000 + 60_000).toISOString()); assert.equal(waiting.limitWindow, 'five_hour');
+    const asked = (await t.state()).calls!.filter((call) => call.role === 'windows'); assert.equal(asked.length, 1);
+    assert.equal(asked[0]!.cwd.startsWith(t.project), false, 'Asked outside the project.'); assert.ok(!asked[0]!.env.some((name) => /API_KEY|AUTH_TOKEN|BASE_URL/.test(name)));
+    await t.service.stopAgent(waiting.id); const ended = await t.settled(); assert.equal(ended.resetAt, undefined); assert.equal(ended.limitWindow, undefined);
+    assert.ok(validateHistory(agentHistory(ended)));
+  }
+  // The question fails or says nothing: the time in the message is used, and without one the user's interval.
+  for (const answer of ['broken', undefined]) {
+    const text = await setup({ director: [{ result: { is_error: true, api_error_status: 429, result: `Claude AI usage limit reached|${reset}` }, code: 1 }], ...(answer ? { windows: answer } : {}) }, { timing: { limitMarginMs: 60_000 } });
+    assert.ok((await text.service.startAgent(await text.input())).ok);
+    const waiting = await text.until((run) => run.status === 'waiting_limit');
+    assert.equal(waiting.resumeAt, new Date(reset * 1000 + 60_000).toISOString()); assert.equal(waiting.limitWindow, undefined);
+    await text.service.stopAgent(waiting.id);
+  }
+});
+test('ChatGPT and Codex resume one minute after the reset too: from the message, or from the account when the message has no time', async () => {
+  const now = Date.UTC(2026, 11, 22, 19, 50); const five = now / 1000 + 2 * 3600; const week = now / 1000 + 3 * 86_400;
+  // The answer of `account/rateLimits/read`, with the fields of Codex 0.180.0's own protocol types.
+  const snapshot = (primary: object | null, secondary: object | null) => ({ ordinaryUsageAllowed: false, rateLimitsByLimitId: null, rateLimitResetCredits: null, accountId: null, rateLimitUpsell: null,
+    rateLimits: { limitId: 'codex', limitName: null, normalModelSlug: null, primary, secondary, credits: null, individualLimit: null, spendControlReached: null, planType: 'plus', rateLimitReachedType: 'rate_limit_reached' } });
+  const answer = (result: unknown) => [{ id: 1, result: { userAgent: 'x' } }, { method: 'configWarning', params: {} }, { id: 2, result }].map((message) => JSON.stringify(message)).join('\n');
+  const hour = (usedPercent: number) => ({ usedPercent, windowDurationMins: 300, resetsAt: five }); const weekly = (usedPercent: number) => ({ usedPercent, windowDurationMins: 10_080, resetsAt: week });
+  assert.deepEqual(limitFromCodex(answer(snapshot(hour(100), weekly(40))), now), { resetAt: five * 1000, window: 'five_hour' });
+  assert.deepEqual(limitFromCodex(answer(snapshot(hour(100), weekly(100))), now), { resetAt: week * 1000, window: 'seven_day' }, 'With two used-up windows, the later reset.');
+  assert.deepEqual(limitFromCodex(answer(snapshot({ usedPercent: 100, windowDurationMins: null, resetsAt: five }, null)), now), { resetAt: five * 1000 });
+  for (const useless of ['', 'not json', answer(snapshot(hour(99), weekly(40))), answer(snapshot(null, null)), answer(snapshot({ usedPercent: 100, windowDurationMins: 300, resetsAt: null }, null)), answer(null), answer({}),
+    answer(snapshot({ usedPercent: 100, windowDurationMins: 300, resetsAt: now / 1000 - 5 }, null)), JSON.stringify({ id: 2, error: { code: -32600, message: 'codex account authentication required to read rate limits' } })])
+    assert.deepEqual(limitFromCodex(useless, now), {});
+  assert.equal(codexLimitsAnswered(JSON.stringify({ id: 1, result: {} })), false); assert.equal(codexLimitsAnswered(answer({})), true);
+  assert.equal(codexLimitsAnswered(JSON.stringify({ id: 2, error: {} })), true, 'A refusal is an answer too.');
+  assert.deepEqual(codexLimitsRequest.trim().split('\n').map((line) => JSON.parse(line).method), ['initialize', 'initialized', 'account/rateLimits/read']);
+
+  const reset = Math.floor(Date.now() / 1000) + 2 * 3600;
+  const codexWindows = snapshot({ usedPercent: 100, windowDurationMins: 300, resetsAt: reset }, { usedPercent: 40, windowDurationMins: 10_080, resetsAt: reset + 86_400 });
+  const bare = { fail: "You've hit your usage limit." };
+  // The message has no time: the account's windows give it, for a director and for a worker, also from a server that does not end by itself.
+  for (const [side, linger] of [['director', false], ['executor', false], ['director', true]] as const) {
+    const t = await setup({ ...(side === 'director' ? { director: [bare] } : { director: [go('작업')], executor: [bare] }), codexWindows, codexWindowsLinger: linger }, { timing: { limitMarginMs: 60_000 } });
+    assert.ok((await t.service.startAgent(await t.input(side === 'director' ? { director: 'codex', settings: { ...base, limitRetry: 60 } } : { settings: { ...team(worker({ kind: 'codex', model: 'gpt-6-luna' })), limitRetry: 60 } }))).ok);
+    const waiting = await t.until((run) => run.status === 'waiting_limit');
+    assert.equal(waiting.resetAt, new Date(reset * 1000).toISOString()); assert.equal(waiting.resumeAt, new Date(reset * 1000 + 60_000).toISOString()); assert.equal(waiting.limitWindow, 'five_hour');
+    const asked = (await t.state()).calls!.filter((call) => call.role === 'windows'); assert.equal(asked.length, 1);
+    assert.equal(asked[0]!.args[0], 'app-server'); assert.ok(asked[0]!.args.includes('--strict-config')); assert.equal(asked[0]!.cwd.startsWith(t.project), false);
+    assert.ok(!asked[0]!.env.some((name) => /API_KEY|AUTH_TOKEN|BASE_URL/.test(name)));
+    await t.service.stopAgent(waiting.id); await t.settled();
+  }
+  // The message states the time, as Codex writes it (to the minute, on this computer's clock): that is the limit that refused, and nothing more is asked.
+  const stated = new Date(reset * 1000); const sameDay = stated.toDateString() === new Date().toDateString();
+  const clock = `${stated.getHours() % 12 || 12}:${String(stated.getMinutes()).padStart(2, '0')} ${stated.getHours() < 12 ? 'AM' : 'PM'}`;
+  const day = `${stated.toLocaleString('en-US', { month: 'short' })} ${stated.getDate()}${['th', 'st', 'nd', 'rd'][stated.getDate() % 10 > 3 || Math.floor(stated.getDate() / 10) === 1 ? 0 : stated.getDate() % 10]}, ${stated.getFullYear()} `;
+  const told = await setup({ director: [{ fail: `You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro) or try again at ${sameDay ? '' : day}${clock}.` }], codexWindows }, { timing: { limitMarginMs: 60_000 } });
+  assert.ok((await told.service.startAgent(await told.input({ director: 'codex' }))).ok);
+  const waiting = await told.until((run) => run.status === 'waiting_limit'); const minute = Math.floor(reset / 60) * 60_000;
+  assert.equal(waiting.resetAt, new Date(minute).toISOString()); assert.equal(waiting.resumeAt, new Date(minute + 60_000).toISOString());
+  assert.equal((await told.state()).calls!.filter((call) => call.role === 'windows').length, 0);
+  await told.service.stopAgent(waiting.id);
+  // Neither the message nor the account gives a time (here: the server refuses): the user's interval.
+  const unknown = await setup({ director: [bare] }, { timing: { minuteMs: 1_000 } });
+  const before = Date.now(); assert.ok((await unknown.service.startAgent(await unknown.input({ director: 'codex', settings: { ...base, limitRetry: 30 } }))).ok);
+  const polling = await unknown.until((run) => run.status === 'waiting_limit');
+  assert.equal(polling.resetAt, undefined); assert.ok(Date.parse(polling.resumeAt!) - before >= 30_000 && Date.parse(polling.resumeAt!) <= Date.now() + 30_000);
+  assert.equal((await unknown.state()).calls!.filter((call) => call.role === 'windows').length, 1);
+  await unknown.service.stopAgent(polling.id);
 });
 test('Codex can do the work, inside its sandbox, and risky commands it ran are shown to the user', async () => {
   for (const permission of ['edit', 'read'] as const) {
@@ -426,7 +523,7 @@ test('Models, workers and the round limit can be changed while a run is in progr
   // A newly added account is verified first; switching during a limit wait continues at once.
   const offline = await setup({ codexLogin: 'Not logged in', director: [askUser] }); const asked = await offline.start();
   assert.deepEqual(await offline.service.updateAgent({ ...change, runId: asked.id }), { ok: false, code: 'account' }); assert.equal((await offline.run()).director, 'claude');
-  const limited = await setup({ director: [go('작업'), done], executor: [limit, { report: 'Codex가 이어서 끝냄' }] }, { timing: { limitPollMs: 3_600_000 } });
+  const limited = await setup({ director: [go('작업'), done], executor: [limit, { report: 'Codex가 이어서 끝냄' }] }, { timing: { minuteMs: 360_000 } });
   assert.ok((await limited.service.startAgent(await limited.input())).ok); const paused = await limited.until((run) => run.status === 'waiting_limit');
   assert.ok((await limited.service.updateAgent({ runId: paused.id, director: 'claude', maxRounds: 0, settings: team(worker({ kind: 'codex' })) })).ok);
   const ended = await limited.settled(); assert.equal(ended.status, 'completed'); assert.deepEqual(ended.rounds.map(({ kind, report }) => [kind, report]), [['codex', 'Codex가 이어서 끝냄']]);
@@ -473,12 +570,35 @@ test('An account check asked for again while it runs gives one answer instead of
   assert.deepEqual(await t.service.getAgentAccounts(), first, 'A later check runs again.');
 });
 
-test('The user decides what a run does at a usage limit', async () => {
+test('A known reset time is fixed at one minute after it; the user chooses the rest', async () => {
   const stored = { directorModel: 'sonnet', directorEffort: 'low', workers: [worker()], minutes: 20 };
-  assert.equal(parseSettings('claude', stored)?.limitRetry, 0, 'Settings stored before the choice existed wait for the reset.');
-  for (const value of [0, 5, 10, 30, 60, -1]) assert.equal(parseSettings('claude', { ...stored, limitRetry: value })?.limitRetry, value);
-  for (const value of [7, -2, 1.5, '5', null]) assert.equal(parseSettings('claude', { ...stored, limitRetry: value }), undefined);
+  assert.equal(parseSettings('claude', stored)?.limitRetry, 10, 'Settings stored before the choice existed get the default.');
+  for (const value of [5, 10, 30, 60, -1]) assert.equal(parseSettings('claude', { ...stored, limitRetry: value })?.limitRetry, value);
+  for (const value of [0, 7, -2, 1.5, '5', null]) assert.equal(parseSettings('claude', { ...stored, limitRetry: value }), undefined);
   assert.equal(parseSettings('claude', { ...stored, other: 0 }), undefined);
+  const stating = (resetSeconds: number) => ({ result: { is_error: true, api_error_status: 429, result: `Claude AI usage limit reached|${resetSeconds}` }, code: 1 });
+
+  // The reset time is known: exactly one minute after it, whatever interval was chosen.
+  for (const limitRetry of [5, 60]) {
+    const reset = Math.floor(Date.now() / 1000) + 3 * 86_400;
+    const known = await setup({ director: [stating(reset)] }, { timing: { limitMarginMs: 60_000 } });
+    assert.ok((await known.service.startAgent(await known.input({ settings: { ...base, limitRetry } }))).ok);
+    const waiting = await known.until((run) => run.status === 'waiting_limit');
+    assert.equal(waiting.resumeAt, new Date(reset * 1000 + 60_000).toISOString());
+    await known.service.stopAgent(waiting.id);
+  }
+  const soon = await setup({ director: [stating(Math.floor(Date.now() / 1000) + 2), go('일'), done], executor: [{ report: '했습니다.' }] }, { timing: { minuteMs: 360_000 } });
+  const resumed = await soon.start({ settings: { ...base, limitRetry: 60 } }); assert.equal(resumed.status, 'completed');
+  assert.deepEqual(soon.statuses, ['running', 'waiting_limit', 'running', 'completed']);
+
+  // No reset time: every N of the user's minutes.
+  for (const limitRetry of [5, 60]) {
+    const unknown = await setup({ director: [limit] }, { timing: { minuteMs: 1_000 } });
+    const before = Date.now(); assert.ok((await unknown.service.startAgent(await unknown.input({ settings: { ...base, limitRetry } }))).ok);
+    const waiting = await unknown.until((run) => run.status === 'waiting_limit'); const wait = Date.parse(waiting.resumeAt!) - before;
+    assert.ok(wait >= limitRetry * 1_000 && wait <= limitRetry * 1_000 + (Date.now() - before), `${limitRetry}: ${wait}`); assert.equal(waiting.resetAt, undefined);
+    await unknown.service.stopAgent(waiting.id);
+  }
 
   // Stop without waiting.
   const stop = await setup({ director: [limit, done] });
@@ -486,25 +606,8 @@ test('The user decides what a run does at a usage limit', async () => {
   assert.equal(stopped.status, 'failed'); assert.equal(stopped.failure, 'usage_limit'); assert.deepEqual(stop.statuses, ['running', 'failed']);
   assert.ok(validateHistory(agentHistory(stopped)));
 
-  // Every N minutes, also when the CLI reports a reset that is days away.
-  const days = `Claude AI usage limit reached|${Math.floor(Date.now() / 1000) + 3 * 86_400}`;
-  const far = { result: { is_error: true, api_error_status: 429, result: days }, code: 1 };
-  const every = await setup({ director: [far, go('일'), done], executor: [{ report: '했습니다.' }] }, { timing: { limitPollMs: 3_600_000, minuteMs: 20 } });
-  assert.ok((await every.service.startAgent(await every.input({ settings: { ...base, limitRetry: 5 } }))).ok);
-  const waiting = await every.until((run) => run.status === 'waiting_limit');
-  assert.ok(Date.parse(waiting.resumeAt!) - Date.now() <= 100, 'Five short "minutes", not three days.');
-  const finished = await every.settled(); assert.equal(finished.status, 'completed'); assert.equal(finished.settings.limitRetry, 5);
-
-  // A reported reset that comes sooner than the chosen interval is used.
-  const soon = { result: { is_error: true, api_error_status: 429, result: `Claude AI usage limit reached|${Math.floor(Date.now() / 1000) + 2}` }, code: 1 };
-  const sooner = await setup({ director: [soon, go('일'), done], executor: [{ report: '했습니다.' }] }, { timing: { limitPollMs: 3_600_000 } });
-  assert.ok((await sooner.service.startAgent(await sooner.input({ settings: { ...base, limitRetry: 60 } }))).ok);
-  const brief = await sooner.until((run) => run.status === 'waiting_limit');
-  assert.ok(Date.parse(brief.resumeAt!) - Date.now() < 5_000, 'The reset in two seconds, not sixty minutes.');
-  assert.equal((await sooner.settled()).status, 'completed');
-
   // Changed while waiting: the next limit follows the new choice.
-  const changed = await setup({ director: [limit, limit, go('일'), done], executor: [{ report: '했습니다.' }] }, { timing: { limitPollMs: 3_600_000 } });
+  const changed = await setup({ director: [limit, limit, go('일'), done], executor: [{ report: '했습니다.' }] }, { timing: { minuteMs: 360_000 } });
   assert.ok((await changed.service.startAgent(await changed.input())).ok);
   const held = await changed.until((run) => run.status === 'waiting_limit');
   assert.ok((await changed.service.updateAgent({ runId: held.id, director: 'claude', maxRounds: 5, settings: { ...base, limitRetry: -1 } })).ok);
