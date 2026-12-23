@@ -1,13 +1,10 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { launchDesktop } from './smoke-window.mjs';
+import { launchDesktop, bridgeMethods } from './smoke-window.mjs';
 import { historySnapshot } from '../src/domain/loop-history.ts';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
@@ -52,7 +49,7 @@ async function launch() {
     const preferences = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
     if (!preferences.contextIsolation || preferences.nodeIntegration || !preferences.sandbox) throw new Error('Isolation regression');
   });
-  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', 14]);
+  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', bridgeMethods.length]);
 }
 const nav = (name) => page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
 const phase = (value) => page.locator(`[data-testid="history-save"][data-phase="${value}"]`).waitFor();
@@ -147,7 +144,7 @@ try {
   assert.equal(await page.getByRole('button', { name: '재저장 중…', exact: true }).isDisabled(), true);
   assert.equal(await page.getByRole('button', { name: 'Start Loop', exact: true }).isDisabled(), true);
   // Programmatic submit also cannot replace a result while save acknowledgement is pending.
-  await page.locator('form.request-card').evaluate((form) => form.requestSubmit());
+  await page.locator('form.request-card:not(.agent-form)').evaluate((form) => form.requestSubmit());
   assert.deepEqual(await liveLoop(), original); assert.equal((await stats()).saves, before.saves + 1);
   await nav('기록'); await nav('Loop'); await phase('resaving');
   await releaseEncryption(); await phase('saved');
@@ -178,7 +175,7 @@ try {
   const automatic = await liveLoop(); const autoBefore = await stats();
   assert.equal(await page.getByRole('button', { name: '다시 저장', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Start Loop', exact: true }).isDisabled(), true);
-  await page.locator('form.request-card').evaluate((form) => form.requestSubmit());
+  await page.locator('form.request-card:not(.agent-form)').evaluate((form) => form.requestSubmit());
   await nav('Connections'); await nav('Loop'); await phase('saving');
   assert.deepEqual(await liveLoop(), automatic); assert.deepEqual(await stats(), autoBefore);
   await releaseEncryption(); await phase('saved'); assert.equal((await list()).length, 3);
@@ -209,6 +206,8 @@ try {
     nativeSaveDialog: 'Selection simulated; actual writer verified, native dialog interaction unverified', errors }, null, 2));
   console.log(`PASS: ${mode} manual History re-save — ${checks.join('; ')}`);
 } finally {
+  // A check that failed while encryption was held would otherwise keep the app from quitting.
+  await desktop?.evaluate(({ safeStorage }) => { const test = globalThis.resaveTest; if (test) { safeStorage.encryptStringAsync = test.encrypt; test.release?.(); } }).catch(() => {});
   await desktop?.close(); await vite?.close();
   assert.equal(path.dirname(directory), path.resolve(tmpdir())); assert.ok(path.basename(directory).startsWith('seohokim-resave-smoke-'));
   await rm(directory, { recursive: true, force: true, maxRetries: 3 });

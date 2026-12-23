@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { IpcMain, WebContents } from 'electron';
 import type { ResultExportReply } from '../src/application/result-export.ts';
 

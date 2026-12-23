@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import { parseTaskPlan } from './task-planner.ts';
 import { validModelIdentity } from '../providers/model-capability.ts';
 import type { ModelRole, TechnicalModel, QualityCriterion, QualityCheck, QualityEvaluation, QualityState } from '../providers/model-capability.ts';

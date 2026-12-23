@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -57,7 +54,7 @@ try {
   await page.locator('#execution-mode').waitFor();
   await show('Connections');
   const card = page.locator('[data-testid="connection-card"][data-provider-id="codex-cli-local"]');
-  await card.getByText('CLI 버전: 0.160.1', { exact: true }).waitFor();
+  await card.getByText('CLI 버전: 0.179.0', { exact: true }).waitFor();
   assert.equal(await page.getByTestId('connection-card').count(), 5);
   assert.equal(await card.locator('input').count(), 0);
   assert.ok((await card.innerText()).includes('미검증 (모델 호출 없음)'));

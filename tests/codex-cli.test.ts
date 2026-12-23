@@ -1,10 +1,8 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtemp, readFile, writeFile, mkdir, rm, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CodexCliProvider, codexExecArgs, codexConfigCheckArgs } from '../electron/providers/codex-cli.ts';
@@ -39,7 +37,11 @@ async function waitMarker(marker: string): Promise<{ pid: number; child?: number
   }
   throw new Error('Fixture did not start');
 }
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const alive = (pid: number) => {
+  try { process.kill(pid, 0); } catch { return false; }
+  // A killed Linux process stays visible as a zombie until its new parent reaps it.
+  try { return !readFileSync(`/proc/${pid}/stat`, 'utf8').includes(') Z'); } catch { return process.platform !== 'linux'; }
+};
 
 test('Codex disabled gate never discovers or launches a process', async () => {
   const provider = new CodexCliProvider(false, { discover: async () => { assert.fail(); } });
@@ -61,7 +63,8 @@ test('Codex missing install and unexpected discovery errors are safe', async () 
   const broken = new CodexCliProvider(true, { discover: async () => { throw new Error('private-credential'); } });
   await assert.rejects(broken.execute(request), isCode('EXECUTION_FAILED'));
 });
-test('Codex discovery rejects missing, mislabeled, unsupported and unsigned packages without executing them', async () => {
+// Discovery supports Windows only; elsewhere it stops before reading any package.
+test('Codex discovery rejects missing, mislabeled, unsupported and unsigned packages without executing them', { skip: process.platform !== 'win32' && 'Windows-only discovery' }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'codex-install-test-'));
   const packageRoot = path.join(root, 'npm/node_modules/@openai/codex');
   try {
@@ -72,11 +75,11 @@ test('Codex discovery rejects missing, mislabeled, unsupported and unsigned pack
     const pkg = { name: '@openai/codex', version: '0.1.0', repository: { url: 'git+https://github.com/openai/codex.git' } };
     await writeFile(path.join(packageRoot, 'package.json'), JSON.stringify(pkg));
     await assert.rejects(findCodex({ ...process.env, APPDATA: root }), isCode('CLI_UNSUPPORTED'));
-    await writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ ...pkg, version: '0.160.1' }));
+    await writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ ...pkg, version: '0.179.0' }));
     const platform = path.join(packageRoot, 'node_modules/@openai/codex-win32-x64');
     const bin = path.join(platform, 'vendor/x86_64-pc-windows-msvc/bin');
     await mkdir(bin, { recursive: true });
-    await writeFile(path.join(platform, 'package.json'), JSON.stringify({ name: '@openai/codex', version: '0.160.1-win32-x64' }));
+    await writeFile(path.join(platform, 'package.json'), JSON.stringify({ name: '@openai/codex', version: '0.179.0-win32-x64' }));
     await writeFile(path.join(bin, 'codex.exe'), 'MZ-fake-never-execute');
     await assert.rejects(findCodex({ ...process.env, APPDATA: root }), isCode('CLI_UNTRUSTED'));
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -86,7 +89,7 @@ test('Codex fixed execution flags cannot contain the prompt or grant shell/write
   assert.ok(codexExecArgs.includes('features.shell_tool=false')); assert.ok(codexExecArgs.includes('forced_login_method="chatgpt"'));
   assert.equal(codexExecArgs.at(-1), '-');
   assert.doesNotMatch(codexExecArgs.join(' '), /danger-full-access|workspace-write|yolo|bypass|approve-for-me/);
-  // Installed 0.160.1 rejects model_providers.openai before inference.
+  // Installed 0.179.0 rejects model_providers.openai before inference.
   assert.doesNotMatch(codexExecArgs.join(' '), /model_providers\.openai/);
   assert.ok(codexExecArgs.includes('features.view_image=false'));
   assert.doesNotMatch(codexExecArgs.join(' '), /tools\.view_image/);
@@ -120,7 +123,8 @@ test('Codex refresh is deduplicated and performs metadata only', async () => {
     launches++; assert.ok(args.includes('--help') || args.includes('--version') || args[0] === 'login' || args[0] === 'app-server');
     return runCliProcess(cmd, args, options);
   } });
-  await Promise.all([provider.refresh(), provider.refresh()]); assert.equal(launches, 6);
+  // Version, the two option lists, the director run's options, a worker run's options, sign-in and the strict settings check.
+  await Promise.all([provider.refresh(), provider.refresh()]); assert.equal(launches, 7);
 });
 
 test('Codex configuration probe sends no RPC or prompt and preserves the original config/home', async () => {
@@ -204,8 +208,8 @@ const finalEvent = { type: 'item.completed', item: { id: 'final', type: 'agent_m
 const completeEvent = { type: 'turn.completed', usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } };
 const jsonl = (events: unknown[]) => events.map((event) => JSON.stringify(event)).join('\n') + '\n';
 
-test('Codex synthetic startup ErrorItem is a diagnostic, not a fatal event or final response', async () => {
-  const stream = await readFile(new URL('./fixtures/codex-startup-synthetic.jsonl', import.meta.url), 'utf8');
+test('Codex recorded startup ErrorItem is a diagnostic, not a fatal event or final response', async () => {
+  const stream = await readFile(new URL('./fixtures/codex-startup-warning.jsonl', import.meta.url), 'utf8');
   assert.equal(parseCodexEvents(stream), 'LOOP_OK');
 });
 const warningEvent = { type: 'item.completed', item: { id: 'warning', type: 'error', message: 'private-credential diagnostic' } };

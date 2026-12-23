@@ -1,10 +1,5 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { TextAttachment } from './text-attachments.ts';
 export interface ProviderRequest {
-  /** Deterministic Mock example language only; real adapters ignore this metadata. */
-  locale?: 'ko' | 'en';
   attachments?: readonly TextAttachment[];
   userRequest: string;
   stepTitle: string;

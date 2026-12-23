@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { ProviderErrorCode } from './provider-error.ts';
 
 export const configurableProviderId = 'openai-compatible';

@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { TechnicalModel } from '../../src/providers/model-capability.ts';
 import { ProviderError } from '../../src/providers/provider-error.ts';
 

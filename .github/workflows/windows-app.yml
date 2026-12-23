@@ -1,0 +1,74 @@
+# Tests on Windows, builds the installer, installs it and starts it from the desktop icon. Nothing is published: releases are made by release.yml.
+name: windows-app
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main, 'claude/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run test:agent
+      - run: npm run test:codex
+      - run: npm run test:history
+  screens:
+    # The earlier features, driven through the real window with local fake servers.
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: node scripts/run-screens.mjs
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --no-audit --no-fund
+      - run: npm run installer
+      - name: Install the official CLIs the way the app tells the user to (not signed in)
+        run: |
+          # While a Codex release is being published its Windows package can be missing for some minutes: npm then installs a launcher without the program.
+          foreach ($try in 1..6) {
+            npm install -g --prefix "$env:APPDATA\npm" @openai/codex
+            & "$env:APPDATA\npm\codex.cmd" --version
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($try -eq 6) { throw 'Codex CLI could not be installed' }
+            npm uninstall -g --prefix "$env:APPDATA\npm" @openai/codex; Start-Sleep 120
+          }
+          irm https://claude.ai/install.ps1 | iex
+          & "$env:USERPROFILE\.local\bin\claude.exe" --version
+      - name: Install and start from the desktop icon
+        run: |
+          Start-Process -Wait (Get-Item artifacts\installer\*.exe).FullName -ArgumentList '/S'
+          $icon = Join-Path ([Environment]::GetFolderPath('Desktop')) 'SeohoKim Loop.lnk'
+          $target = (New-Object -ComObject WScript.Shell).CreateShortcut($icon).TargetPath
+          Write-Output "PASS desktop icon -> $target"
+          Invoke-Item $icon
+          Start-Sleep 8
+          $window = Get-Process 'SeohoKim Loop' | Where-Object MainWindowTitle -eq 'SeohoKim Loop'
+          if (-not $window) { throw 'No window after clicking the desktop icon' }
+          Write-Output 'PASS window opened from the desktop icon'
+          $window | ForEach-Object { $_.CloseMainWindow() } | Out-Null
+          Start-Sleep 3
+          "APP=$target" >> $env:GITHUB_ENV
+      - run: node scripts/installed-app-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        with: { name: installer, path: artifacts/installer/*.exe, retention-days: 30, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens, path: artifacts/*.png, retention-days: 1 }

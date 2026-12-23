@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import { createHash } from 'node:crypto';
 
 // Original, deterministic test documents. No user files, downloaded PDFs or runtime PDF writer dependency.

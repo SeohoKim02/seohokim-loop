@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -8,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { launchDesktop, captureDesktop } from './smoke-window.mjs';
+import { launchDesktop, captureDesktop, bridgeMethods, enabled } from './smoke-window.mjs';
 import { TaskPlanner } from '../src/application/task-planner.ts';
 import { IpcProvider } from '../src/providers/ipc-provider.ts';
 
@@ -139,7 +136,7 @@ async function launch(ids, bases) {
   assert.equal(preferences.contextIsolation, true); assert.equal(preferences.nodeIntegration, false); assert.equal(preferences.sandbox, true);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined'); assert.equal(await page.evaluate(() => typeof window.process), 'undefined');
   assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()),
-    ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'saveHistory', 'selectOllamaModel', 'selectTextFiles', 'testConnection']);
+    bridgeMethods);
   assert.equal(await page.locator('#execution-mode').inputValue(), 'auto');
   assert.equal(await page.locator('#provider, #reviewer').count(), 0);
   await page.getByRole('textbox', { name: '새 작업' }).fill(requestText);
@@ -182,7 +179,7 @@ try {
       assert.equal(requests.length, beforeLaunch, 'Startup, navigation, refresh and mode changes spend nothing.');
       const current = prepare(ids, { count: ids.length === 2 ? 5 : 2, hold: true });
       const start = page.getByRole('button', { name: 'Start Loop', exact: true });
-      await start.evaluate((button) => { button.click(); button.click(); });
+      await enabled(start); await start.evaluate((button) => { button.click(); button.click(); });
       for (let index = 0; index < current.sequence.length; index++) {
         await arrival(current.arrived[index]);
         assert.equal(requests.length, beforeLaunch + index + 1);
@@ -249,7 +246,7 @@ try {
       for (const recovery of ['success', 'failure', 'cancel']) {
         const before = requests.length;
         const repair = prepare(ids, { count: 2, recovery, hold: true });
-        await start.evaluate((button) => { button.click(); button.click(); });
+        await enabled(start); await start.evaluate((button) => { button.click(); button.click(); });
         await arrival(repair.arrived[0]); releases.shift()();
         await arrival(repair.arrived[1]);
         assert.match(await page.getByTestId('auto-plan').innerText(), /작업 계획을 다시 정리하고 있습니다/);

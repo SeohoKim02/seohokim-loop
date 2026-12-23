@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import { spawn } from 'node:child_process';
 import electron from 'electron';
 

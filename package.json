@@ -2,26 +2,24 @@
   "name": "seohokim-loop",
   "version": "0.1.0",
   "private": true,
-  "description": "여러 AI의 협업을 위한 Windows 데스크톱 앱 — v0.1 Mock 실행",
+  "description": "구독 중인 AI를 연결해 작업을 자동으로 반복하는 Windows 데스크톱 앱",
   "type": "module",
   "main": "dist-electron/electron/main.cjs",
-  "engines": {
-    "node": ">=24.22.1 <25"
-  },
+  "engines": { "node": ">=24.0.0" },
   "scripts": {
     "dev": "tsc -p tsconfig.electron.json && node scripts/desktop.mjs --dev",
     "start": "npm run build && node scripts/desktop.mjs",
     "build": "npm run typecheck && vite build && tsc -p tsconfig.electron.json",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "node --test tests/*.test.ts",
-    "test:desktop": "npm run build && node scripts/smoke.mjs --background",
-    "test:provider": "npm run build && node scripts/provider-smoke.mjs --background",
-    "test:settings": "npm run build && node scripts/settings-smoke.mjs --background",
-    "test:anthropic": "npm run build && node scripts/anthropic-smoke.mjs --background",
-    "test:collaboration": "npm run build && node scripts/collaboration-smoke.mjs --background",
-    "test:auto": "npm run build && node scripts/auto-smoke.mjs --background",
-    "test:auto-retry": "npm run build && node scripts/auto-retry-smoke.mjs --background",
-    "test:auto-fallback": "npm run build && node scripts/auto-fallback-smoke.mjs --background",
+    "test:desktop": "npm run build && node scripts/smoke.mjs",
+    "test:provider": "npm run build && node scripts/provider-smoke.mjs",
+    "test:settings": "npm run build && node scripts/settings-smoke.mjs",
+    "test:anthropic": "npm run build && node scripts/anthropic-smoke.mjs",
+    "test:collaboration": "npm run build && node scripts/collaboration-smoke.mjs",
+    "test:auto": "npm run build && node scripts/auto-smoke.mjs",
+    "test:auto-retry": "npm run build && node scripts/auto-retry-smoke.mjs",
+    "test:auto-fallback": "npm run build && node scripts/auto-fallback-smoke.mjs",
     "test:parallel": "npm run build && node scripts/parallel-smoke.mjs --background",
     "test:export": "npm run build && node scripts/export-smoke.mjs --background",
     "test:history": "npm run build && node scripts/history-smoke.mjs --background",
@@ -29,9 +27,17 @@
     "test:history-search": "npm run build && node scripts/history-search-smoke.mjs --background",
     "test:attachments": "npm run build && node scripts/attachments-smoke.mjs --background",
     "test:pdf": "npm run build && node scripts/attachments-smoke.mjs --pdf --background",
-    "test:cancellation": "npm run build && node scripts/cancellation-smoke.mjs --background",
+    "test:cancellation": "npm run build && node scripts/cancellation-smoke.mjs",
     "test:codex": "npm run build && node scripts/codex-cli-smoke.mjs --background",
-    "test:ollama": "npm run build && node scripts/ollama-smoke.mjs --background"
+    "test:agent": "npm run build && node scripts/agent-loop-smoke.mjs --background",
+    "test:ollama": "npm run build && node scripts/ollama-smoke.mjs --background",
+    "smoke:codex": "npm run build && node scripts/codex-cli-live-smoke.mjs --background",
+    "smoke:auto": "npm run build && node scripts/auto-smoke.mjs --live",
+    "smoke:collaboration": "npm run build && node scripts/collaboration-smoke.mjs --live",
+    "smoke:anthropic": "npm run build && node scripts/anthropic-smoke.mjs --live",
+    "smoke:provider": "npm run build && node scripts/provider-smoke.mjs --live",
+    "smoke:connection": "npm run build && node scripts/provider-smoke.mjs --live --check-only",
+    "installer": "npm run build && electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
     "pdfjs-dist": "6.4.299",
@@ -43,10 +49,44 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
-    "electron": "^44.10.0",
+    "electron": "^44.5.1",
+    "electron-builder": "^26.18.0",
     "playwright-core": "^1.63.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.3"
+    "vite": "^8.3.2"
   },
-  "license": "Apache-2.0"
+  "author": "SeohoKim",
+  "license": "MIT",
+  "build": {
+    "appId": "app.seohokim.loop",
+    "productName": "SeohoKim Loop",
+    "files": [
+      "dist/**",
+      "dist-electron/**",
+      "package.json",
+      "!node_modules/react{,-dom}/**",
+      "!node_modules/scheduler/**"
+    ],
+    "directories": {
+      "output": "artifacts/installer",
+      "buildResources": "build"
+    },
+    "electronLanguages": [
+      "ko",
+      "en-US"
+    ],
+    "win": {
+      "target": "nsis",
+      "artifactName": "SeohoKim-Loop-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "SeohoKim Loop",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    }
+  }
 }

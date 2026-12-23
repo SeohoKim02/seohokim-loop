@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 const messages = {
   OLLAMA_NOT_INSTALLED: 'Ollama 설치 또는 로컬 서버를 찾지 못했습니다. 공식 Windows 설치 방법을 확인해주세요.',
   OLLAMA_STOPPED: 'Ollama 로컬 서버가 응답하지 않습니다. Ollama를 실행한 뒤 다시 확인해주세요.',

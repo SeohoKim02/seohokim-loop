@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { AIProvider } from './ai-provider.ts';
 import { ProviderError } from './provider-error.ts';
 import type { ProviderErrorCode } from './provider-error.ts';
@@ -18,7 +15,6 @@ export interface ProviderConnection {
   readonly supportsConnectionCheck: boolean;
   readonly unavailableReason?: ProviderErrorCode;
   readonly singleOnly?: boolean;
-  readonly experimentalManual?: boolean;
   readonly localCli?: LocalCliStatus;
   readonly ollama?: OllamaStatus;
   readonly modelPolicy?: ModelAutoPolicy;
@@ -42,7 +38,6 @@ export class ProviderRegistry {
         configured: state.configured, unavailableReason: state.unavailableReason,
         supportsConnectionCheck: typeof provider.testConnection === 'function',
         ...(state.singleOnly ? { singleOnly: true } : {}),
-        ...(state.experimentalManual === true ? { experimentalManual: true } : {}),
         ...(state.modelPolicy !== undefined ? { modelPolicy: copyModelPolicy(state.modelPolicy) } : {}),
         ...(state.ollama ? { ollama: { state: state.ollama.state, installed: state.ollama.installed,
           version: state.ollama.version, models: [...state.ollama.models], selectedModel: state.ollama.selectedModel,

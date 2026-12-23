@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -47,7 +44,6 @@ test('preview allows an empty file without fabricating text', () => {
 test('preview view has no IO, storage, execution or credential dependencies', async () => {
   const source = await readFile(new URL('../src/ui/AttachmentPreview.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /dangerouslySetInnerHTML|\beval\s*\(|new Function|fetch\s*\(|seohoKimLoop|electron|node:|localStorage|sessionStorage|console\.|apiKey/i);
-  assert.equal(source.match(/^import /gm)?.length, 2);
-  assert.match(source, /import \{ useLanguage \} from '\.\.\/i18n\/react\.tsx'/);
+  assert.equal(source.match(/^import /gm)?.length, 1);
   assert.match(source, /import type \{ TextAttachment \}/);
 });

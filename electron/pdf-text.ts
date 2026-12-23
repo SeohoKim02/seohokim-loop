@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import { Worker } from 'node:worker_threads';
 import { PDF_BYTES, ATTACHMENT_TEXT_LIMIT, AttachmentError } from '../src/providers/text-attachments.ts';
 import type { AttachmentCode } from '../src/providers/text-attachments.ts';

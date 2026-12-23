@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -8,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { launchDesktop, captureDesktop } from './smoke-window.mjs';
+import { launchDesktop, captureDesktop, bridgeMethods, enabled } from './smoke-window.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const artifacts = path.join(root, 'artifacts');
@@ -101,7 +98,7 @@ try {
   assert.equal(preferences.contextIsolation, true); assert.equal(preferences.nodeIntegration, false); assert.equal(preferences.sandbox, true);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined'); assert.equal(await page.evaluate(() => typeof window.process), 'undefined');
   assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()),
-    ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'saveHistory', 'selectOllamaModel', 'selectTextFiles', 'testConnection']);
+    bridgeMethods);
   const modeChoice = page.locator('#execution-mode');
   const start = page.getByRole('button', { name: 'Start Loop', exact: true });
   const stop = page.getByRole('button', { name: '작업 중지', exact: true });
@@ -139,7 +136,7 @@ try {
     await deadline(current.closed.promise, 'Client HTTP connection did not close after cancellation.');
     assert.ok(Date.now() - cancelStarted < 5000);
     assert.equal(requests.length, before + holdAt + 1); assert.equal(await page.getByTestId('final-result').count(), 0);
-    assert.equal(await page.getByRole('alert').count(), 0); assert.equal(await stop.count(), 0); assert.equal(await start.isEnabled(), true);
+    assert.equal(await page.getByRole('alert').count(), 0); assert.equal(await stop.count(), 0); await enabled(start);
     const cancelledIndex = holdAt - (kind === 'auto' ? 1 : 0);
     if (cancelledIndex >= 0) {
       const steps = page.getByTestId('step'); assert.equal(await steps.nth(cancelledIndex).getAttribute('data-status'), 'cancelled');
@@ -166,7 +163,7 @@ try {
     const before = requests.length; const current = prepare(kind, sequence);
     await start.click(); await page.locator('[data-testid="loop"][data-status="completed"]').waitFor();
     assert.equal(requests.length, before + sequence.length); assert.equal(await page.getByTestId('final-result').innerText(), current.outputs.at(-1));
-    assert.equal(await stop.count(), 0); assert.equal(await start.isEnabled(), true);
+    assert.equal(await stop.count(), 0); await enabled(start);
     const unknown = await page.evaluate(() => window.seohoKimLoop.cancelExecution(crypto.randomUUID()));
     assert.deepEqual(unknown, { ok: true, value: { cancelled: false } });
     assert.equal(await page.getByTestId('loop').getAttribute('data-status'), 'completed');

@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -8,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { launchDesktop, captureDesktop } from './smoke-window.mjs';
+import { launchDesktop, captureDesktop, bridgeMethods, enabled } from './smoke-window.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const artifacts = path.join(root, 'artifacts');
@@ -117,7 +114,7 @@ async function launch(ids, bases) {
   }, bases[1]);
   const prefs = await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences());
   assert.equal(prefs.contextIsolation, true); assert.equal(prefs.nodeIntegration, false); assert.equal(prefs.sandbox, true);
-  assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()), ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration', 'saveConfiguration', 'saveHistory', 'selectOllamaModel', 'selectTextFiles', 'testConnection']);
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.seohoKimLoop).sort()), bridgeMethods);
   assert.equal(await page.evaluate(() => typeof window.process), 'undefined'); assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
   assert.equal(await page.locator('#execution-mode').inputValue(), 'auto'); await page.locator('#request').fill(requestText);
   return page;
@@ -130,7 +127,7 @@ try {
     const stop = page.getByRole('button', { name: '작업 중지', exact: true });
     for (const kind of ['normal', 'success', 'failure', 'wait-cancel', 'http-cancel', 'auth', 'quota', 'budget', 'maximum', 'normal']) {
       const before = requests.length; const current = prepare(kind, ids);
-      await start.evaluate((button) => { button.click(); button.click(); });
+      await enabled(start); await start.evaluate((button) => { button.click(); button.click(); });
       if (kind === 'wait-cancel') {
         await page.locator('[data-testid="step"][data-retry-pending="true"]').waitFor();
         await stop.click(); await page.locator('[data-testid="loop"][data-status="cancelled"]').waitFor();
@@ -173,7 +170,7 @@ try {
       else assert.equal(await page.getByTestId('final-result').count(), 0);
       if (expected === 'failed') assert.match(await page.getByRole('alert').innerText(), /작업을 완료하지 못했습니다/);
       if (expected === 'cancelled') assert.equal(await page.getByRole('alert').count(), 0);
-      assert.equal(await start.isEnabled(), true); await noSecrets(page);
+      await enabled(start); await noSecrets(page);
       checks.push({ providers: ids, scenario: kind, status: expected, plannerCalls: current.planner, stepAttempts: current.attempts });
     }
     await desktop.close(); desktop = undefined;

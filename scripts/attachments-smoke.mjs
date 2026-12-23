@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
@@ -8,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { launchDesktop } from './smoke-window.mjs';
+import { launchDesktop, bridgeMethods } from './smoke-window.mjs';
 import { ATTACHMENT_POLICY } from '../src/providers/text-attachments.ts';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
@@ -188,7 +185,7 @@ try {
   }, base);
   const preferences = await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences());
   assert.equal(preferences.contextIsolation, true); assert.equal(preferences.nodeIntegration, false); assert.equal(preferences.sandbox, true);
-  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', 14]);
+  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', bridgeMethods.length]);
   const unexpectedUrls = [];
   await page.route(/^https?:\/\//, async (route) => {
     const url = new URL(route.request().url());
@@ -216,7 +213,7 @@ try {
     assert.equal(await preview().count(), 0);
     assert.equal(await rows().getByRole('button', { name: '내용 보기' }).isDisabled(), true);
     assert.equal(await page.getByRole('button', { name: 'Start Loop', exact: true }).isDisabled(), true);
-    await page.locator('form.request-card').evaluate((form) => form.requestSubmit());
+    await page.locator('form.request-card:not(.agent-form)').evaluate((form) => form.requestSubmit());
     const duplicate = await page.evaluate(() => window.seohoKimLoop.selectTextFiles()); assert.deepEqual(duplicate, { status: 'failed', code: 'busy' });
     assert.equal(requests.length, 0);
     for (let i = 0; i < 100 && !await desktop.evaluate(() => globalThis.pdfWorkerReady); i++) await new Promise((resolve) => setTimeout(resolve, 30));

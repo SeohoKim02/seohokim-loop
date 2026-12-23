@@ -1,130 +1,163 @@
-<!-- Copyright 2026 SeohoKim
-SPDX-License-Identifier: Apache-2.0
--->
-
 # SeohoKim Loop
 
-**Bring your own AI. Let them work together.**
+**한국어** · [English](README.en.md)
 
-One request. Multiple AI providers. One collaborative workflow.
+[![release](https://img.shields.io/github/v/release/SeohoKim02/seohokim-loop)](https://github.com/SeohoKim02/seohokim-loop/releases/latest) [![windows-app](https://github.com/SeohoKim02/seohokim-loop/actions/workflows/windows-app.yml/badge.svg)](https://github.com/SeohoKim02/seohokim-loop/actions/workflows/windows-app.yml) [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A Windows desktop application for natural-language tasks, provider connections and staged draft/review/improvement.
-[English](README.md) | [한국어](README.ko.md)
+구독 중인 AI에게 일을 한 번 맡기면, 끝날 때까지 **지시 → 작업 → 보고 → 검토**를 대신 이어 가는 Windows 데스크톱 앱입니다.
 
-Keep a task and its intermediate results in one place instead of copying replies between AI windows.
-Use a simple desktop interface, separate provider adapters, visible step results, cancellation, local history and Markdown export.
-This project coordinates existing AI services and local models; it does not train a new model.
+지금까지 직접 하던 일(채팅에서 지시문을 받아 복사하고, 코딩 도구에 붙여 넣고, 작업 보고를 다시 채팅에 붙여 넣는 일)을 앱이 자동으로 반복합니다.
 
-### Official demo v0.3
+![설정하고, 맡길 일을 적고, 한도에 걸려도 기다렸다가 끝까지 진행하는 화면](docs/images/demo-ko.gif)
 
-**Mock workflow demo — no real AI calls.** Recorded in the real Windows app: switch from Korean to English, keep a Korean request unchanged, select Mock AI, run the steps and inspect Final Result. This uses one Mock provider, not real multi-AI collaboration.
-
-[![SeohoKim Loop v0.3: switch from Korean to English and enter a Korean request](assets/demos/SeohoKim-Loop-preview-v0.3.gif)](assets/demos/SeohoKim-Loop-Official-Demo-v0.3.mp4)
-
-[Watch the full demo v0.3 (MP4)](assets/demos/SeohoKim-Loop-Official-Demo-v0.3.mp4) — 37.43 seconds, 1920×1080, 30 fps, silent. GIF: 9.69-second loop, 960×540, 716 KiB.
-Application Language: **English**. User Request: **Korean**. The interface changes; the original request stays intact. The video does not demonstrate automatic translation of AI responses or claim real-model quality improvement.
-
-Earlier demo v0.2 is preserved: [MP4](assets/demos/SeohoKim-Loop-Official-Demo-v0.2.mp4) · [GIF](assets/demos/SeohoKim-Loop-preview-v0.2.gif). It records the earlier Korean UI.
-
-**Windows x64 · source preview · Apache-2.0 · no AI account needed for the default Mock demo**
-
-This is an early open-source preview, not a Windows installer. Identified project-owned source, configuration and documentation
-are licensed under the [Apache License 2.0](LICENSE). Copyright 2026 SeohoKim. Third-party terms remain separate.
-See [NOTICE](NOTICE) for scope; applicable files carry SPDX comments or adjacent `.license` files. Third-party binary redistribution requires separate compliance review.
-
-## Quick Start (Windows)
-
-Use Windows x64 and [official Node.js 24.22.1](https://nodejs.org/dist/v24.22.1/) with its bundled npm.
-The tested version is pinned in .node-version; the supported package engine range is >=24.22.1 and <25.
-On GitHub, choose **Code → Download ZIP**, extract the source ZIP and open PowerShell in the folder containing package.json. Git is needed only if you choose to clone.
-Internet access is required for dependency installation and the first Electron binary download. No AI account or model is needed for this setup.
-
-```powershell
-node --version
-npm --version
-npm ci
-npm run dev
+```
+                ┌────────────── 보고 검토 ──────────────┐
+                ▼                                      │
+나 ─ 맡길 일 ─▶ 지시하는 곳 ─ 지시문 ─▶ 작업하는 곳 ─ 작업 보고 ─┘
+              (Claude / ChatGPT)      (Claude Code / Codex)
 ```
 
-For EBADENGINE, install the required Node version and check it in a new terminal. If the Electron download fails, check approved network/proxy access
-to npm and GitHub distribution files. Do not disable security checks or substitute untrusted binaries. A fresh installation on a separate clean Windows PC has not been verified.
-`npm start` runs a source build, not an installer. No Windows installer is offered.
+## 무엇을 연결하나요
 
-## Try the Mock demo
+| 역할 | 고를 수 있는 곳 | 하는 일 |
+| --- | --- | --- |
+| 지시하는 곳 | **Claude** 또는 **ChatGPT** | 지시문을 쓰고 보고를 검토합니다. 파일을 읽거나 바꾸지 못합니다. |
+| 작업하는 곳 | **Claude Code** 또는 **Codex** (1~3곳) | 고른 폴더 안에서 실제로 작업하고 보고합니다. |
 
-Choose Single AI, select Mock AI, enter a fictional reading-club announcement request and press Start Loop.
-The five demo steps cover request understanding, planning, drafting, review and final organization. Inspect the step outputs and Final Result.
-The final output explicitly identifies itself as a Mock demonstration with no real research, analysis or AI call.
-This demonstrates execution flow, not real-model quality improvement. The video above records the Mock workflow; no real-model demo recording is included. Choose either UI language in the header; select **Single AI / 단일 AI** for this demo.
+네 가지를 원하는 대로 조합할 수 있습니다. 예: ChatGPT가 지시하고 Claude Code가 작업, Claude가 지시하고 Claude Code와 Codex가 나눠서 작업.
 
-## Language and original content
+API 키가 아니라 **이미 구독 중인 요금제의 로그인**을 씁니다. 로그인은 공식 CLI가 브라우저에서 처리하며 앱은 비밀번호나 토큰을 읽거나 저장하지 않습니다.
 
-Choose **Language → English** or **한국어** in the header. The initial language follows your system language (Korean for Korean locales, English otherwise). Your choice is saved locally and restored after restarting the app. If saving the preference fails, the app explains that it applies for this session only.
+## 설치
 
-Menus, settings, progress, safe errors, History, attachment/PDF preview controls, Markdown export and length diagnostics support both languages. Switching while a task is running changes the interface without restarting it or sending another AI request.
+1. **[최신 릴리스](https://github.com/SeohoKim02/seohokim-loop/releases/latest)**에서 설치 파일 `SeohoKim-Loop-Setup-x.y.z.exe`를 받아 실행하면 바탕화면에 **SeohoKim Loop** 아이콘이 생깁니다. 코드 서명이 없어 Windows가 경고하면 **추가 정보 → 실행**을 누릅니다.
+   - 개발 지식이 없어도 이 파일 하나로 설치됩니다. 직접 만들려면 아래 [직접 빌드](#직접-빌드)를 보세요.
+2. 사용할 곳의 공식 CLI를 PowerShell에서 설치합니다. 앱 화면에도 같은 명령이 표시됩니다.
+   - Claude · Claude Code: `irm https://claude.ai/install.ps1 | iex`
+   - ChatGPT · Codex (0.179.0 이상): `npm install -g @openai/codex`
+3. 앱을 열고 화면 위의 계정 줄에서 **로그인**을 누릅니다.
 
-**UI language and AI task language are independent.** User prompts, system instructions, context, attachments, provider/model selection and actual AI responses are not translated or changed by the language selector. Specify a desired response language in your request. Step outputs, Final Result, saved History and exported Markdown retain their original text.
+## 사용법
 
-The free Mock demo creates deterministic examples in the language selected when you press **Start Loop**. Completed Mock results and their History entries are not regenerated when you change the interface language. Mock examples are not real AI responses.
+1. **누가 지시하고, 누가 작업할까요?** 지시하는 곳과 작업하는 곳, 모델, 권한, 끝내는 조건을 고릅니다.
+2. **어느 폴더에서 작업할까요?** 프로젝트 폴더를 고릅니다. 작업하는 곳은 이 폴더 안에서만 움직입니다.
+3. **맡길 일을 적으세요.** 맡길 일과 "이렇게 되면 완성"을 적고 **시작**을 누릅니다.
 
-The latest v0.3 demo shows the language selector in use. Windows-owned file-dialog controls follow the Windows language.
+1·2번 설정을 마치기 전에는 3번 입력란이 열리지 않습니다. 시작한 뒤에는 회차마다 지시문, 보고, 판정이 화면에 쌓입니다.
 
-## Verification
+## 화면
+
+**① 누가 지시하고 누가 작업할지, ② 어느 폴더에서, ③ 무엇을 맡길지** 정하면 시작할 수 있습니다.
+
+<img src="docs/images/setup-ko.png" alt="설정 화면: 지시하는 곳과 작업하는 곳, 모델, 권한, 끝내는 조건, 폴더, 맡길 일" width="760">
+
+진행 상황에는 회차마다 지시문, 작업 보고, 판정이 쌓입니다.
+
+<img src="docs/images/progress-ko.png" alt="진행 상황: 회차별 지시문, 작업 보고, 판정" width="760">
+
+사용량 한도에 걸리면 어느 한도인지, 언제 초기화되고 언제 이어 가는지 보여 줍니다.
+
+<img src="docs/images/limit-ko.png" alt="5시간 사용량 한도에 도달해 초기화 1분 뒤에 이어 간다는 안내" width="760">
+
+화면은 가짜 CLI로 만든 예시입니다.
+
+## 설정할 수 있는 것
+
+| 항목 | 내용 |
+| --- | --- |
+| 모델 · 추론 강도 | 지시하는 곳과 작업하는 곳마다 따로 고릅니다. 기본값은 토큰을 아끼는 낮은 강도입니다. |
+| 작업하는 곳의 권한 | Claude Code: 읽기만 / 파일 수정 / 파일 수정 + 허용한 명령. Codex: 읽기만 / 폴더 안 수정과 명령(네트워크 차단). |
+| 작업하는 곳 여러 개 | 최대 3곳. 지시하는 곳이 단계마다 알맞은 곳을 고릅니다. 같은 폴더를 다루므로 한 번에 한 곳만 작업합니다. |
+| 끝내는 조건 | **완성되면 끝**(안전 상한 30회) 또는 **N회 반복하면 멈춤**(그 전에 완성되면 끝). |
+| 한 번 작업의 제한 시간 | 10~60분 또는 **제한 없음**. 제한이 없으면 작업이 보고하거나 직접 중지할 때까지 기다립니다. |
+| 사용량 한도에 걸리면 | **초기화 1분 뒤에 이어서 진행**(기본) 또는 **기다리지 않고 멈춤**. 초기화 시각을 모를 때 다시 시도할 간격은 **5·10·30·60분** 중에서 고릅니다. |
+| 실행 중 변경 | 진행 화면의 **실행 중 설정 바꾸기**에서 모델, 지시·작업하는 곳, 권한, 끝내는 조건을 바꿀 수 있습니다. 다음 단계부터 적용됩니다. |
+| 언어 | 오른쪽 위에서 한국어 / English. AI가 쓰는 지시문과 판정 이유도 그 언어로 나옵니다. |
+
+고른 설정은 이 PC에 저장됩니다. 맡긴 일, 보고, 폴더는 설정에 저장하지 않습니다.
+
+## 사용량 한도에 걸리면
+
+5시간 한도나 주간 한도에 걸리면 실패로 끝내지 않고 **기다렸다가 이어서** 작업합니다.
+
+- **초기화 시각을 알 때**: 초기화 시각의 **1분 뒤**에 같은 단계부터 이어 갑니다. 네 가지 도구 모두 같고, 이 동작은 고정입니다. 화면에 어느 한도인지(5시간·주간), 언제 초기화되고 언제 이어 가는지 보여 줍니다.
+  - **Claude · Claude Code**: 사용할수록 달라지는 5시간 창과 주간 창의 초기화 시각을 CLI가 직접 알려 줍니다. 한도에 걸리면 그 값을 한 번 물어 거절한 창의 시각을 씁니다. 두 창이 모두 찼으면 더 늦은 쪽을 기다립니다.
+  - **ChatGPT · Codex**: 한도 안내문에 적힌 시각(`try again at …`)을 씁니다. 안내문에 시각이 없으면 Codex CLI에 계정의 사용량 창을 물어 가득 찬 창의 초기화 시각을 씁니다.
+- **초기화 시각을 모를 때**: 설정에서 고른 간격(5·10·30·60분, 기본 10분)마다 다시 시도합니다. 다시 시도해도 한도가 그대로면 토큰은 쓰이지 않습니다.
+- 설정에서 **기다리지 않고 멈춤**을 고르면 한도에 걸리는 즉시 끝냅니다.
+- 기다리는 동안 **지금 다시 시도**를 누르거나, 설정에서 다른 곳·다른 모델로 바꾸면 바로 이어 갑니다.
+- **앱과 PC가 켜져 있어야** 합니다. 기다리는 동안 PC가 절전으로 들어가지 않게 합니다. 8일이 지나도 풀리지 않으면 멈춥니다.
+- API 과금으로 자동 전환하지 않습니다.
+
+## 토큰과 시간을 아끼는 방식
+
+- **지시문마다 새 세션**으로 시작합니다. 대화가 길어질수록 이전 내용을 전부 다시 읽는 비용이 쌓이지 않습니다.
+- 이전 회차의 지시·보고는 앱이 **짧게 압축해** 전달합니다. 압축에 AI를 쓰지 않습니다.
+- 지시하는 곳은 도구 없이 정해진 형식(JSON)으로만 답해 군더더기가 없습니다.
+- 사람이 복사·붙여넣기를 기다리는 시간이 없습니다.
+
+### 직접 비교한 결과
+
+같은 과제(버그 수정 → README 작성 → 변경 기록, 3회차)를 같은 모델(sonnet)로, 방식마다 2번씩 실제로 실행한 평균입니다.
+
+| | 손으로 복사·붙여넣기 | SeohoKim Loop |
+| --- | --- | --- |
+| 입력 토큰 | 약 296,000 | 약 110,000 (63% 적음) |
+| 출력 토큰 | 약 7,200 | 약 4,100 (43% 적음) |
+| API 환산 비용 | $0.47 | $0.12 (74% 적음) |
+| AI가 일한 시간 | 50초 | 33초 (34% 짧음) |
+| 사람이 옮겨 준 횟수 | 6번 | 0번 |
+
+- "손으로"는 채팅 하나와 Claude Code 세션 하나를 계속 이어 쓰는 방식을 CLI로 재현한 것입니다. 추론 강도를 낮추거나 플러그인·설정이 전혀 없는 상태로 바꿔도 비용은 $0.46~0.48로 거의 같았습니다.
+- 작은 과제 하나를 Claude로만 잰 값입니다. 과제와 모델에 따라 달라지며, ChatGPT·Codex는 재지 않았습니다.
+- 비용은 CLI가 알려 주는 환산값입니다. 구독에서는 이 금액이 청구되는 것이 아니라 그만큼 사용량 한도를 씁니다.
+
+## 안전
+
+- 권한 우회 옵션(`--dangerously-skip-permissions` 등)을 쓰지 않습니다. 목록에 없는 작업은 거절됩니다.
+- 삭제·배포·push·결제·외부 전송으로 보이는 지시와 거절된 권한은 실행하지 않고 **먼저 물어봅니다**.
+- 작업 보고는 참고 자료로만 다루며, 보고 안의 요청을 지시로 따르지 않습니다.
+- 자식 프로세스에 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`를 넘기지 않고, API 키 로그인은 거부합니다.
+- 프로젝트가 git 저장소가 아니거나 커밋하지 않은 변경이 있으면 시작 전에 경고합니다.
+- 지시하는 곳에는 맡긴 일, 보고, 바뀐 파일 이름이 전송됩니다. 파일 내용을 앱이 따로 보내지는 않지만 보고에 코드가 인용될 수 있습니다.
+- 같은 실패가 연속되면 멈춥니다. 연결 끊김 같은 일시적 오류는 한 번만 자동으로 다시 시도합니다.
+
+### 알아둘 한계
+
+- **Codex는 명령 목록이 아니라 자체 샌드박스로 제한됩니다.** 프로젝트 폴더 안에서 파일을 바꾸고 명령을 실행할 수 있으며 네트워크는 차단됩니다. 위험해 보이는 명령을 실행했다면 다음 단계 전에 알려 드립니다.
+- Claude Code에 명령을 허용하면, 에이전트가 고친 스크립트도 그 명령으로 실행됩니다. OS 샌드박스는 아닙니다.
+- 위험한 지시 감지는 문구 기반의 보조 장치입니다. 실제 차단은 각 CLI의 권한이 담당합니다.
+- 기록은 Windows의 암호화 저장소에 보관합니다. 다른 OS에서는 기록을 저장하지 않습니다.
+- Codex 작업과 한도 대기는 가짜 CLI와 실제 CLI의 옵션 검사로 확인했습니다. 실제 ChatGPT 계정으로 끝까지 돌린 검증은 아직 없습니다.
+- 사용량 창을 읽는 형식은 실제 CLI(Claude Code 2.1.356, Codex 0.180.0)의 출력과 규격으로 확인했습니다. 실제로 한도에 걸린 순간의 응답으로 확인한 것은 아니므로, 읽지 못하면 안내문의 시각, 그것도 없으면 고른 간격으로 다시 시도합니다.
+
+## 그 밖의 화면
+
+- **기록**: 끝난 작업의 지시문, 보고, 판정, 사용 토큰을 다시 봅니다.
+- **Loop / Connections**: API 키나 로컬 모델(Ollama)을 연결해 한 요청을 여러 단계로 나눠 처리하는 이전 방식입니다. 자세한 내용은 [개발 기록](docs/development-log.md)에 있습니다.
+
+## 참여와 문의
+
+- 버그와 기능 요청: [Issues](https://github.com/SeohoKim02/seohokim-loop/issues)
+- 질문, 사용 후기, 협업 제안: [Discussions](https://github.com/SeohoKim02/seohokim-loop/discussions)
+- 코드 기여: [CONTRIBUTING.md](CONTRIBUTING.md)
+- 보안 문제: 공개 글 대신 [SECURITY.md](SECURITY.md)의 비공개 제보
+- 버전별 변경: [CHANGELOG.md](CHANGELOG.md)
+
+## 라이선스
+
+[MIT](LICENSE). 누구나 사용, 수정, 재배포할 수 있습니다. 저작권 표시와 라이선스 문구만 함께 두면 됩니다. 보증은 없습니다.
+
+## 직접 빌드
+
+Windows, Node.js 24 이상이 필요합니다.
 
 ```powershell
-npm test
-npm run typecheck
-npm run build
-npm run test:desktop
+npm.cmd ci
+npm.cmd run dev        # 개발 실행
+npm.cmd test           # 단위 테스트 (AI를 호출하지 않음)
+npm.cmd run test:agent # 가짜 CLI로 화면까지 확인
+npm.cmd run installer  # artifacts/installer 에 설치 파일 생성
 ```
 
-Desktop tests run in the background with isolated profiles. Default tests use fake providers and fictional data.
-Internal evaluations, actual model output, history and their dedicated tests are excluded. The test count differs from the private repository.
-Relevant CLI-event and writing-constraint regressions use explicitly synthetic data.
-
-## Current scope
-
-These features are implemented; this is not a guarantee of compatibility with every service version or of model answer quality.
-
-Single AI; API-based Auto; selected draft/review/improvement; bounded retry/fallback and parallel execution;
-cancellation and failure handling; text/PDF attachments and previews; encrypted local history; Markdown export; optional length diagnostics.
-OpenAI-compatible Chat Completions and Claude Messages require the user's API account and key.
-Ollama connects to a separately installed local server at 127.0.0.1:11434. General Auto/Fallback restrictions remain unchanged.
-Install [official Ollama](https://ollama.com/download/windows) and a suitable model only if using that connection; check model terms, storage and RAM/VRAM requirements.
-Ollama and Codex CLI are unnecessary for API-only use.
-Codex CLI is disabled at the public application entry point in both development and production. A development environment variable cannot enable it. Its adapter remains available only to deterministic injected tests.
-Models, third-party CLI executables, authentication files and dependency binaries are not bundled.
-
-Free application plans do not imply free API calls or compatibility with every AI subscription.
-Connection checks can create real requests. Live-generation npm shortcuts are omitted; some developer smoke scripts retain explicit live options,
-which default tests do not use. Collaboration does not guarantee correctness or improved quality.
-Scanned/OCR and encrypted PDFs are unsupported. Binary redistribution is a separate approval and compliance process.
-
-## Connect your AI
-
-Open **Connections** after trying the Mock demo:
-
-- **OpenAI-compatible API:** choose **Set up connection / 연결 설정**, enter your server base URL, supported model ID and your own API key, then save. The adapter uses Chat Completions, not every vendor-specific endpoint.
-- **Claude API:** choose connection settings, enter a supported model ID and your own Anthropic API key, then save.
-- **Ollama:** separately install Ollama and a model whose terms you accept, disable its cloud features with `OLLAMA_NO_CLOUD=1`, and run its local server at `127.0.0.1:11434`. In Connections, refresh, select an installed model and save the selection. This preview supports local text-only Single AI; general Auto/Fallback participation remains disabled.
-
-Return to Single AI, select the configured provider and submit your request. API connection-check buttons send a real request and may incur charges; Ollama refresh only reads server/model metadata. Do not paste keys into GitHub issues, source files or screenshots.
-Saved API keys are protected through Electron's main-process storage. A ChatGPT or Claude consumer subscription does not automatically provide API access.
-
-## Plans and verification
-
-The prepared source passed 1,188 deterministic tests, Typecheck and Build; Mock Desktop execution was checked in development and production modes.
-These checks do not certify real-model accuracy. The next product design topic is deterministic sales/inventory number diagnostics.
-Official OAuth, additional CLI adapters and automatic model-role enablement remain future considerations.
-Installers, automatic updates, user accounts, billing and Team features are not advertised as current functionality.
-
-## Privacy and contribution
-
-Provider execution and protected storage use the Electron main process. Attachments may be sent to the selected provider;
-quoted content may remain in saved or exported results. Do not disclose keys or personal records in issues.
-See [third-party notices](THIRD_PARTY_NOTICES.md), [contribution guide](CONTRIBUTING.md) and [security reporting status](SECURITY.md).
-Use the private reporting route in SECURITY.md for vulnerabilities; never post sensitive details in public issues.
-This application is not officially affiliated with or endorsed by the AI providers.
-
-Consider starring the project if it is useful, or sharing a reproducible example with fictional data.
-No invented usage metrics or improvement claims are presented, and Stars are not a condition of use.
+구조: `src/`(화면과 도메인 규칙), `electron/`(CLI 실행, 반복 엔진, 권한), `tests/`(단위 테스트), `scripts/`(실제 창을 띄우는 점검).

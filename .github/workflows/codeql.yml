@@ -1,0 +1,20 @@
+# Code scanning: looks for security problems in the TypeScript and JavaScript code. Results appear under Security → Code scanning.
+name: codeql
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 3 * * 1'
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with: { languages: javascript-typescript, build-mode: none }
+      - uses: github/codeql-action/analyze@v4

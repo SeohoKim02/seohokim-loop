@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { AIProvider } from '../providers/ai-provider.ts';
 import type { ProviderRegistry } from '../providers/provider-registry.ts';
 import type { PlannedStep } from '../domain/loop.ts';

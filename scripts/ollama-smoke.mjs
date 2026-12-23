@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 // Local fake HTTP server only. Never installs Ollama, downloads models or calls an external AI.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';

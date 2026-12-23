@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { AIProvider, ProviderExecutionOptions, ProviderRequest, ProviderResponse } from '../../src/providers/ai-provider.ts';
 import { abortCode, throwIfCancelled } from '../../src/providers/cancellation.ts';
 import { ProviderError } from '../../src/providers/provider-error.ts';

@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { CollaborationConfiguration, PlannedStep } from '../domain/loop.ts';
 import type { ProviderRequest } from '../providers/ai-provider.ts';
 import type { LoopPlanner } from './loop-service.ts';
@@ -17,12 +14,11 @@ export class DraftReviewImprove implements LoopPlanner {
 
   plan(_userRequest: string): readonly PlannedStep[] {
     const { primaryProviderId, reviewerProviderId } = this.collaboration;
-    const steps: PlannedStep[] = [
+    return [
       { title: '초안 작성', role: 'primary', providerId: primaryProviderId },
       { title: '검토', role: 'reviewer', providerId: reviewerProviderId },
       { title: '개선', role: 'primary', providerId: primaryProviderId },
     ];
-    return steps;
   }
 
   buildRequest(request: ProviderRequest): ProviderRequest {

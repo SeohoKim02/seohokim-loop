@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { IpcMain, WebContents } from 'electron';
 import { HistoryError } from '../src/domain/loop-history.ts';
 import type { HistoryReply } from '../src/application/history-ipc.ts';
@@ -8,8 +5,13 @@ import type { LoopHistoryStore } from './history-store.ts';
 
 export function registerHistoryIpc(ipc: Pick<IpcMain, 'handle' | 'removeHandler'>, contents: WebContents,
   rendererUrl: string, store: LoopHistoryStore): () => void {
+  // Agent records are written only by main, from the run it executed itself.
+  const saveLoop = (input: unknown) => {
+    if (input && typeof input === 'object' && (input as { schemaVersion?: unknown }).schemaVersion === 2) throw new HistoryError('invalid');
+    return store.save(input);
+  };
   const operations = [
-    ['save', 1, (input: unknown) => store.save(input)], ['list', 0, (input: unknown) => store.list(input)],
+    ['save', 1, saveLoop], ['list', 0, (input: unknown) => store.list(input)],
     ['get', 1, (id: unknown) => store.get(id)], ['delete', 1, (id: unknown) => store.remove(id)],
   ] as const;
   for (const [name, count, action] of operations) {

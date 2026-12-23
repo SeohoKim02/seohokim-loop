@@ -1,6 +1,4 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
+import type { AgentBridge } from '../application/agent-ipc.ts';
 import type { ProviderRequest, ProviderResponse } from './ai-provider.ts';
 import type { AttachmentBridge } from '../application/attachment-ipc.ts';
 import type { ProviderConnection } from './provider-registry.ts';
@@ -31,6 +29,6 @@ export interface ProviderBridge {
 
 declare global {
   interface Window {
-    readonly seohoKimLoop?: ProviderBridge & ResultExportBridge & HistoryBridge & AttachmentBridge & OllamaBridge;
+    readonly seohoKimLoop?: ProviderBridge & ResultExportBridge & HistoryBridge & AttachmentBridge & OllamaBridge & AgentBridge;
   }
 }

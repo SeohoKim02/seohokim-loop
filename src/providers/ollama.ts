@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { ProviderReply } from './provider-ipc.ts';
 import type { TechnicalModel } from './model-capability.ts';
 

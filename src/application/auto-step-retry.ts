@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import { ProviderError } from '../providers/provider-error.ts';
 import { throwIfCancelled } from '../providers/cancellation.ts';
 

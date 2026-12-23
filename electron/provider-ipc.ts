@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron';
 import type { ProviderBridge } from '../src/providers/provider-ipc.ts';
 import type { OllamaBridge } from '../src/providers/ollama.ts';

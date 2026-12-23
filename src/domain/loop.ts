@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 export type LoopMode = 'auto' | 'manual';
 export type LoopStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
 export type StepStatus = LoopStatus;

@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { LoopService } from '../src/application/loop-service.ts';

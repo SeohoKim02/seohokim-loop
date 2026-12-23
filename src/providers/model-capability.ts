@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { AutoRole } from '../domain/loop.ts';
 
 export type ModelRole = 'planning' | AutoRole;

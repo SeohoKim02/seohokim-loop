@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import { abortable, throwIfCancelled } from '../providers/cancellation.ts';
 
 // Per Loop, one active text request per provider, including retries and fallback.

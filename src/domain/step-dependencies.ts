@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 interface DependencyStep {
   readonly dependsOn?: readonly number[];
   readonly usesPreviousOutputs?: boolean;

@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { ProviderConnection } from '../providers/provider-registry.ts';
 import { modelRoles, validModelIdentity } from '../providers/model-capability.ts';
 import type { ModelRole } from '../providers/model-capability.ts';

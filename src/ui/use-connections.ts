@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProviderConnection } from '../providers/provider-registry.ts';
 import { connectionCheckFailure } from '../providers/connection-check.ts';
@@ -8,6 +5,7 @@ import type { ConnectionCheckResult } from '../providers/connection-check.ts';
 import { ProviderError } from '../providers/provider-error.ts';
 import { configurableProviderIds, configurationErrorMessage } from '../providers/connection-configuration.ts';
 import type { ConnectionConfiguration, SaveConnectionConfiguration } from '../providers/connection-configuration.ts';
+import { t } from './i18n.ts';
 
 export interface ConnectionCheckState {
   checking: boolean;
@@ -73,7 +71,7 @@ export function useConnections() {
       if (version === requestVersion.current) {
         // Do not advertise a stale connection as usable after a failed lookup.
         setProviders([]);
-        setError('AI 연결 상태를 불러오지 못했습니다. 새로고침으로 다시 확인해주세요.');
+        setError(t('AI 연결 상태를 불러오지 못했습니다. 새로고침으로 다시 확인해주세요.'));
       }
     } finally {
       if (version === requestVersion.current) setIsLoading(false);

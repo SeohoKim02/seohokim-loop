@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import { cancelLoop, normalizeRequest } from '../domain/loop.ts';
 import { abortable, isCancellation, throwIfCancelled } from '../providers/cancellation.ts';
 import type { Loop } from '../domain/loop.ts';

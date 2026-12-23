@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import { access } from 'node:fs/promises';
 import path from 'node:path';
 import http from 'node:http';

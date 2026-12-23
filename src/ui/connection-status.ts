@@ -1,13 +1,11 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { ProviderConnection } from '../providers/provider-registry.ts';
 import type { LocalCliState } from '../providers/local-cli.ts';
+import { t } from './i18n.ts';
 
 export const localCliLabels: Record<LocalCliState, string> = {
-  disabled: '개발용 연결 꺼짐', not_installed: 'CLI 미설치', installed: 'CLI 설치됨',
-  login_required: 'ChatGPT 로그인 필요', authenticated: '로그인 확인됨', ready: '로그인 확인 · 실행 가능',
-  running: '실행 중', usage_limit: '사용량 제한', failed: '실행/확인 실패', unsupported: '지원하지 않는 버전',
+  disabled: t('개발용 연결 꺼짐'), not_installed: t('CLI 미설치'), installed: t('CLI 설치됨'),
+  login_required: t('ChatGPT 로그인 필요'), authenticated: t('로그인 확인됨'), ready: t('로그인 확인 · 실행 가능'),
+  running: t('실행 중'), usage_limit: t('사용량 제한'), failed: t('실행/확인 실패'), unsupported: t('지원하지 않는 버전'),
 };
 
 export interface ConnectionStatus {
@@ -24,21 +22,21 @@ export function connectionStatus(connection: ProviderConnection): ConnectionStat
   if (connection.configured) {
     return {
       state: 'ready',
-      label: connection.type === 'mock' ? '사용 가능' : '설정 완료',
+      label: connection.type === 'mock' ? t('사용 가능') : t('설정 완료'),
       detail: connection.type === 'mock'
-        ? '인터넷 연결 없이 작업 흐름을 체험할 수 있습니다.'
-        : 'Loop에서 선택할 수 있습니다. 설정 완료는 실제 연결 성공을 뜻하지 않습니다.',
+        ? t('인터넷 연결 없이 작업 흐름을 체험할 수 있습니다.')
+        : t('Loop에서 선택할 수 있습니다. 설정 완료는 실제 연결 성공을 뜻하지 않습니다.'),
     };
   }
 
   switch (connection.unavailableReason) {
     case 'CONFIG_MISSING':
-      return { state: 'needs_configuration', label: '설정 필요', detail: 'AI 연결 설정이 필요합니다.' };
+      return { state: 'needs_configuration', label: t('설정 필요'), detail: t('AI 연결 설정이 필요합니다.') };
     case 'API_KEY_MISSING':
-      return { state: 'needs_configuration', label: '설정 필요', detail: 'API 키 설정이 필요합니다.' };
+      return { state: 'needs_configuration', label: t('설정 필요'), detail: t('API 키 설정이 필요합니다.') };
     case 'INVALID_BASE_URL':
-      return { state: 'needs_configuration', label: '설정 필요', detail: '서버 주소 설정을 확인해주세요.' };
+      return { state: 'needs_configuration', label: t('설정 필요'), detail: t('서버 주소 설정을 확인해주세요.') };
     default:
-      return { state: 'unavailable', label: '사용할 수 없음', detail: '연결 설정을 확인한 뒤 앱을 다시 시작해주세요.' };
+      return { state: 'unavailable', label: t('사용할 수 없음'), detail: t('연결 설정을 확인한 뒤 앱을 다시 시작해주세요.') };
   }
 }

@@ -1,8 +1,6 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import { ProviderError } from '../src/providers/provider-error.ts';
 import type { ProviderErrorCode } from '../src/providers/provider-error.ts';
+import { resetTime, UsageLimitError } from './usage-limit.ts';
 
 // Classification consumes bounded private diagnostics; only fixed codes leave main.
 export function cliFailure(text: string): ProviderErrorCode {
@@ -12,6 +10,23 @@ export function cliFailure(text: string): ProviderErrorCode {
   if (/model_not_found|model.*not.*(supported|available)|unsupported.model/i.test(text)) return 'CLI_MODEL_UNAVAILABLE';
   if (/unauthorized|authentication|token.*expired|not logged in|401/i.test(text)) return 'CLI_AUTH_FAILED';
   return 'EXECUTION_FAILED';
+}
+
+/** The same classification as an error; a usage limit keeps the reset time the CLI stated. */
+export function cliError(text: string): ProviderError {
+  const code = cliFailure(text);
+  return code === 'CLI_USAGE_LIMIT' ? new UsageLimitError(resetTime(text)) : new ProviderError(code);
+}
+
+/** Token counts of an already validated event stream. Missing or malformed counts are left out. */
+export function codexUsage(stdout: string): { input: number; output: number } | undefined {
+  for (const line of stdout.split(/\r?\n/).filter(Boolean).reverse()) {
+    const event = JSON.parse(line);
+    if (event?.type !== 'turn.completed') continue;
+    const input = event.usage?.input_tokens; const output = event.usage?.output_tokens;
+    return Number.isSafeInteger(input) && input >= 0 && Number.isSafeInteger(output) && output >= 0 ? { input, output } : undefined;
+  }
+  return undefined;
 }
 
 export function parseCodexEvents(stdout: string): string {
@@ -30,7 +45,7 @@ export function parseCodexEvents(stdout: string): string {
     if (event.type === 'error' || event.type === 'turn.failed') {
       const error = event.type === 'error' ? event : event.error;
       if (!object(error) || typeof error.message !== 'string' || !error.message.trim()) invalid();
-      throw new ProviderError(cliFailure(error.message));
+      throw cliError(error.message);
     }
     switch (event.type) {
       case 'thread.started':
@@ -50,7 +65,7 @@ export function parseCodexEvents(stdout: string): string {
         const prior = items.get(item.id);
         if (prior && (prior.completed || prior.type !== item.type || event.type === 'item.started')) invalid();
         // Official ErrorItem is a non-fatal diagnostic, unlike top-level error
-        // or turn.failed. 0.160.1 emits startup feature warnings this way.
+        // or turn.failed. Codex emits startup feature warnings this way.
         // Validate and discard the diagnostic; it can never supply final text.
         if (item.type === 'error') {
           if (event.type !== 'item.completed' || typeof item.message !== 'string'
@@ -85,4 +100,28 @@ export function parseCodexEvents(stdout: string): string {
   }
   if (!completed || !final) throw new ProviderError('CLI_OUTPUT_INVALID');
   return final;
+}
+
+/**
+ * A working run: tool activity is expected, so only the envelope is validated. The report is the
+ * last final message, and the commands that ran are returned for the app's own check.
+ */
+export function parseCodexWork(stdout: string): { report: string; commands: string[] } {
+  if (!stdout.endsWith('\n') || stdout.includes('\uFFFD')) throw new ProviderError('CLI_OUTPUT_INVALID');
+  let completed = false; let report = ''; const commands: string[] = [];
+  for (const line of stdout.split(/\r?\n/).filter(Boolean)) {
+    let event;
+    try { event = JSON.parse(line); } catch { throw new ProviderError('CLI_OUTPUT_INVALID'); }
+    if (!event || typeof event !== 'object' || completed) throw new ProviderError('CLI_OUTPUT_INVALID');
+    if (event.type === 'error' || event.type === 'turn.failed') {
+      const message = (event.type === 'error' ? event : event.error)?.message;
+      throw typeof message === 'string' && message.trim() ? cliError(message) : new ProviderError('CLI_OUTPUT_INVALID');
+    }
+    if (event.type === 'turn.completed') { completed = true; continue; }
+    const item = event.type === 'item.completed' && event.item && typeof event.item === 'object' ? event.item : undefined;
+    if (item?.type === 'agent_message' && typeof item.text === 'string' && item.phase !== 'commentary') report = item.text.slice(0, 100_000);
+    if (item?.type === 'command_execution' && typeof item.command === 'string' && commands.length < 200) commands.push(item.command.replace(/\s+/g, ' ').slice(0, 300).toWellFormed());
+  }
+  if (!completed) throw new ProviderError('CLI_OUTPUT_INVALID');
+  return { report: report.trim(), commands: [...new Set(commands)] };
 }

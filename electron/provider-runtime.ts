@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import { MockProvider } from '../src/providers/mock-provider.ts';
 import { ProviderRegistry } from '../src/providers/provider-registry.ts';
 import { OpenAICompatibleProvider } from './providers/openai-compatible.ts';
@@ -16,9 +13,6 @@ import type { OllamaProvider } from './providers/ollama.ts';
 
 type Config = { baseUrl?: string; model?: string; apiKey?: string };
 type Store = Pick<ConnectionStore, 'read' | 'save' | 'remove'>;
-export function localManualExperimentEnabled(isPackaged: boolean, environment: NodeJS.ProcessEnv): boolean {
-  return !isPackaged && environment.SEOHOKIM_LOOP_LOCAL_COLLABORATION === '1';
-}
 interface ConnectionState {
   store?: Store;
   environment?: Config;
@@ -55,11 +49,8 @@ export class ProviderRuntime {
   readonly #states: Record<ConfigurableProviderId, ConnectionState>;
   readonly local?: CodexCliProvider;
   readonly ollama?: OllamaProvider;
-  private readonly experimentalManual: boolean;
 
-  constructor(environment: NodeJS.ProcessEnv, openaiStore: Store, anthropicStore?: Store, local?: CodexCliProvider, ollama?: OllamaProvider,
-    experimentalManual = false) {
-    this.experimentalManual = experimentalManual;
+  constructor(environment: NodeJS.ProcessEnv, openaiStore: Store, anthropicStore?: Store, local?: CodexCliProvider, ollama?: OllamaProvider) {
     this.registry = createProviderRegistry(environment);
     this.local = local;
     this.ollama = ollama;
@@ -87,13 +78,13 @@ export class ProviderRuntime {
 
   async refreshConnections(): Promise<void> {
     await Promise.all([this.local?.refresh(), this.ollama?.refresh()]);
-    if (this.local) this.registry.replace(this.local, { type: 'local-cli', configured: this.local.configured, singleOnly: true, experimentalManual: this.experimentalManual,
+    if (this.local) this.registry.replace(this.local, { type: 'local-cli', configured: this.local.configured, singleOnly: true,
       unavailableReason: this.local.unavailableReason, localCli: this.local.status });
     this.updateOllama();
   }
 
   private updateOllama(): void {
-    if (this.ollama) this.registry.replace(this.ollama, { type: 'local-ollama', configured: this.ollama.configured, singleOnly: true, experimentalManual: this.experimentalManual,
+    if (this.ollama) this.registry.replace(this.ollama, { type: 'local-ollama', configured: this.ollama.configured, singleOnly: true,
       unavailableReason: this.ollama.unavailableReason, ollama: this.ollama.status, modelPolicy: this.ollama.modelPolicy });
   }
   async selectOllamaModel(model: unknown) {

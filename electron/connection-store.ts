@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { ProviderError } from '../src/providers/provider-error.ts';

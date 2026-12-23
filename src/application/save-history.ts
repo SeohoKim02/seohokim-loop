@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { Loop } from '../domain/loop.ts';
 import { HistoryError, historySnapshot } from '../domain/loop-history.ts';
 import type { HistorySummary } from '../domain/loop-history.ts';

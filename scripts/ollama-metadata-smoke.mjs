@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 // Actual installed metadata only. Every generation endpoint is blocked before
 // transport. No approval to generate, no live smoke flag, no model downloads.
 import assert from 'node:assert/strict';

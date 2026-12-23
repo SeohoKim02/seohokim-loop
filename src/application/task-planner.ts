@@ -1,12 +1,8 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { AIProvider, ProviderExecutionOptions } from '../providers/ai-provider.ts';
 import { isCancellation, throwIfCancelled } from '../providers/cancellation.ts';
 import { ProviderError } from '../providers/provider-error.ts';
 import type { AutoRole } from '../domain/loop.ts';
 import { dependencyIssue } from '../domain/step-dependencies.ts';
-
 
 export interface TaskStep {
   readonly title: string;

@@ -1,17 +1,36 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { _electron } from 'playwright-core';
 
 export const background = process.argv.includes('--background');
+/** Resolves once the control can be used. A finished run is stored first, and that takes longer on a slow machine. */
+export async function enabled(locator, timeoutMs = 15_000) {
+  for (const end = Date.now() + timeoutMs; !(await locator.isEnabled());) {
+    if (Date.now() > end) throw new Error('The control stayed disabled.');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+/** Everything the preload script exposes to the page, and nothing else. */
+export const bridgeMethods = ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration',
+  'saveConfiguration', 'saveHistory', 'selectOllamaModel', 'selectTextFiles', 'testConnection',
+  'answerAgent', 'cancelAgentLogin', 'getAgentAccounts', 'getAgentState', 'loginAgent', 'resumeAgent', 'retryAgentSave', 'selectAgentProject', 'startAgent', 'stopAgent', 'updateAgent'].sort();
 
-export async function launchDesktop(options) {
-  // Existing regression locators use Korean. Make that test locale explicit,
-  // independent of the host language; callers can override it for localization tests.
-  if (!options.args.some(arg => arg.startsWith('--lang='))) options = { ...options, args: [...options.args, '--lang=ko-KR'] };
+// The app opens on the agent loop. The older checks drive the Loop page, so their first window is taken there.
+function onLoopPage(desktop, options) {
+  if (options.startPage === 'agent') return desktop;
+  const firstWindow = desktop.firstWindow.bind(desktop);
+  const openLoop = (page) => page.getByRole('button', { name: 'Loop', exact: true }).click();
+  desktop.firstWindow = async (...args) => {
+    const page = await firstWindow(...args); const reload = page.reload.bind(page);
+    page.reload = async (...options) => { const response = await reload(...options); await openLoop(page); return response; };
+    await openLoop(page); return page;
+  };
+  return desktop;
+}
+export async function launchDesktop({ startPage, ...options }) { return onLoopPage(await launch(options), { startPage }); }
+
+async function launch(options) {
   if (!background) return _electron.launch(options);
   const profileArg = options.args.find((arg) => arg.startsWith('--user-data-dir='));
   assert.ok(profileArg, 'Background smoke requires an isolated profile.');
@@ -48,22 +67,23 @@ export async function captureDesktop(desktop, page, options) {
     const window = BrowserWindow.getAllWindows()[0];
     if (window.isVisible()) throw new Error('Background smoke window became visible.');
     const contents = window.webContents;
-    const image = await new Promise((resolve, reject) => {
-      const painted = (_event, _rect, image) => {
-        // Initial offscreen startup can emit an empty surface before the first
-        // real frame. Keep the deadline and wait for pixels, never invent them.
-        if (image.isEmpty()) { setTimeout(() => { if (!contents.isDestroyed()) contents.invalidate(); }, 16); return; }
-        clearTimeout(timer); contents.removeListener('paint', painted); resolve(image);
-      };
+    const frame = () => new Promise((resolve, reject) => {
+      const painted = (_event, _rect, image) => { clearTimeout(timer); resolve(image); };
       const timer = setTimeout(() => { contents.removeListener('paint', painted); reject(new Error('Hidden render timed out.')); }, 5000);
-      contents.on('paint', painted);
+      contents.once('paint', painted);
       contents.invalidate();
     });
+    // A frame painted while the page is being replaced can be empty. Such a frame is asked for again.
+    let image; let dark = 0;
+    for (let attempt = 0; attempt < 5 && dark < 300; attempt++) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, 300));
+      image = await frame(); dark = 0;
+      if (image.isEmpty()) continue;
+      const pixels = image.toBitmap();
+      for (let i = 0; i < pixels.length; i += 4) if (pixels[i] < 120 && pixels[i + 1] < 120 && pixels[i + 2] < 120) dark++;
+    }
     if (image.isEmpty()) throw new Error('Hidden capture returned no pixels.');
-    const pixels = image.toBitmap();
-    let dark = 0;
-    for (let i = 0; i < pixels.length; i += 4) if (pixels[i] < 120 && pixels[i + 1] < 120 && pixels[i + 2] < 120) dark++;
-    if (dark < 300) throw new Error('Hidden capture contains no readable content.');
+    if (dark < 300) { const { width, height } = image.getSize(); throw new Error(`Hidden capture contains no readable content (${width}x${height}, ${dark} dark pixels).`); }
     if (window.isVisible()) throw new Error('Capture activated the window.');
     return image.toPNG().toString('base64');
   });

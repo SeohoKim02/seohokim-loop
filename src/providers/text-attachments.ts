@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import type { AIProvider, ProviderRequest } from './ai-provider.ts';
 
 export const ATTACHMENT_BYTES = 128 * 1024;

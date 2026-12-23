@@ -1,12 +1,9 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { SecretEncryption } from './connection-store.ts';
 import { HISTORY_BYTES, HISTORY_LIMIT, HistoryError, historySummary, isHistoryId, validateHistory } from '../src/domain/loop-history.ts';
-import type { LoopHistory } from '../src/domain/loop-history.ts';
+import type { HistoryRecord } from '../src/domain/loop-history.ts';
 import type { HistoryList } from '../src/application/history-ipc.ts';
 import { HISTORY_SEARCH_LENGTH } from '../src/application/history-ipc.ts';
 
@@ -68,7 +65,7 @@ export class LoopHistoryStore {
     if (!await this.directory()) return [];
     return (await this.#files.readdir(this.#directory)).filter((name) => name.endsWith('.loop'));
   }
-  private async read(id: string): Promise<LoopHistory> {
+  private async read(id: string): Promise<HistoryRecord> {
     const file = this.file(id);
     if (!await this.directory()) throw new HistoryError('missing');
     let handle;
@@ -103,7 +100,7 @@ export class LoopHistoryStore {
   }
   save(input: unknown) {
     // Take a bounded, sanitized copy synchronously, before another caller can mutate it.
-    let record: LoopHistory;
+    let record: HistoryRecord;
     try { record = validateHistory(input); } catch (cause) { return Promise.reject(cause instanceof HistoryError ? cause : new HistoryError('invalid')); }
     return this.serial(async () => {
       const file = this.file(record.id);
@@ -162,7 +159,7 @@ export class LoopHistoryStore {
         ...(query !== undefined ? { total: rows.length } : {}) };
     });
   }
-  get(id: unknown): Promise<LoopHistory> {
+  get(id: unknown): Promise<HistoryRecord> {
     if (!isHistoryId(id)) return Promise.reject(new HistoryError('invalid'));
     return this.serial(() => this.read(id));
   }

@@ -1,6 +1,3 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import electronPath from 'electron';
-import { launchDesktop } from './smoke-window.mjs';
+import { launchDesktop, bridgeMethods } from './smoke-window.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const artifacts = path.join(root, 'artifacts');
@@ -63,7 +60,7 @@ async function launch() {
     const prefs = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
     if (!prefs.contextIsolation || prefs.nodeIntegration || !prefs.sandbox) throw new Error('Isolation regression');
   });
-  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', 14]);
+  assert.deepEqual(await page.evaluate(() => [typeof window.require, typeof window.process, Object.keys(window.seohoKimLoop).length]), ['undefined', 'undefined', bridgeMethods.length]);
 }
 const nav = (name) => page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
 const settled = () => page.getByTestId('history').getByText('기록을 불러오는 중…', { exact: true }).waitFor({ state: 'hidden' });

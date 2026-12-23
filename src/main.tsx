@@ -1,14 +1,13 @@
-// Copyright 2026 SeohoKim
-// SPDX-License-Identifier: Apache-2.0
-
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
+import { language } from './ui/i18n.ts';
 import './styles.css';
-import { LanguageProvider } from './i18n/react.tsx';
+
+document.documentElement.lang = language;
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <LanguageProvider><App /></LanguageProvider>
+    <App />
   </StrictMode>,
 );
