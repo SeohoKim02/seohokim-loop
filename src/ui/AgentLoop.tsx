@@ -42,7 +42,7 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
   const accepted = !!warningKey && acceptedFor === warningKey;
   // Everything that must be settled before the request can be written.
   const todo = [
-    ...(accounts ? kindsUsed(director, settings).filter((kind) => accounts[kind] !== 'ready').map((kind) => t('{0} 로그인', directorNames[kind])) : [t('구독 계정 확인')]),
+    ...(accounts ? kindsUsed(director, settings).filter((kind) => accounts[kind] !== 'ready').map((kind) => t(accounts[kind] === 'login_required' ? '{0} 로그인' : '{0} 연결', directorNames[kind])) : [t('구독 계정 확인')]),
     ...(project ? [] : [t('프로젝트 폴더 선택')]), ...(warningKey && !accepted ? [t('프로젝트 경고 확인')] : []), ...(commandError(commands) ? [t('허용할 명령 고치기')] : []),
   ];
   const configured = !todo.length;

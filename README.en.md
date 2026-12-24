@@ -32,10 +32,14 @@ It uses the **sign-in of the plans you already pay for**, not API keys. The offi
 
 1. Download `SeohoKim-Loop-Setup-x.y.z.exe` from the **[latest release](https://github.com/SeohoKim02/seohokim-loop/releases/latest)** and run it. A **SeohoKim Loop** icon appears on the desktop. The installer is not code-signed, so if Windows warns you, choose **More info → Run anyway**.
    - This one file is all you need; no development tools. To make it yourself, see [Build it yourself](#build-it-yourself).
-2. Install the official CLI of each tool you want to use, in PowerShell. The app shows the same commands.
-   - Claude · Claude Code: `irm https://claude.ai/install.ps1 | iex`
-   - ChatGPT · Codex (0.179.0 or later): `npm install -g @openai/codex`
-3. Open the app and press **Sign in** in the account bar at the top.
+2. Open the app and press the button of each tool you want to use, in the account bar at the top. **Connected** means it is done.
+   - **Install and connect** / **Update**: installs or updates the official CLI, then opens your browser if a sign-in is needed. No Node.js and no terminal.
+   - **Sign in**: sign in to your plan in the browser. ChatGPT and Codex share one sign-in.
+
+If the button cannot install it, run this in PowerShell and press **Check again**.
+
+- Claude · Claude Code: `irm https://claude.ai/install.ps1 | iex`
+- ChatGPT · Codex (0.179.0 or later): `irm https://chatgpt.com/codex/install.ps1 | iex` or `npm install -g @openai/codex@latest`
 
 ## How to use it
 

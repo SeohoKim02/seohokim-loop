@@ -113,7 +113,8 @@ try {
     const page = await launch(pool, bases);
     for (const kind of pool.length === 2 ? ['normal', 'sequential', 'legacy', 'cancel', 'failure', 'recovery', 'maximum', 'normal'] : ['single']) {
       const current = prepare(kind, pool); const before = total;
-      await page.getByRole('button', { name: 'Start Loop', exact: true }).evaluate((button) => { button.click(); button.click(); });
+      // The button stays disabled while the previous run is being saved: a click before that is lost.
+      await page.getByRole('button', { name: 'Start Loop', exact: true, disabled: false }).evaluate((button) => { button.click(); button.click(); });
       await deadline(current.arrivals[0].promise);
       if (['normal', 'cancel', 'failure'].includes(kind)) {
         await deadline(current.arrivals[1].promise); assert.equal(current.active.size, 2); assert.ok(current.overlaps > 0);

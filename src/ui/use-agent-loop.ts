@@ -20,6 +20,7 @@ export function useAgentLoop() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const lock = useRef(false);
+  const cancelled = useRef(false);
   const refused = useRef<AgentReplyCode | undefined>(undefined);
   const watching = run?.status === 'running' || run?.status === 'waiting_limit' || run?.historySave === 'saving';
   // A wait for a usage limit can last days: look less often.
@@ -57,12 +58,14 @@ export function useAgentLoop() {
   return { accounts, loggingIn, run, project, busy, error,
     checkAccounts: () => call(() => bridge?.getAgentAccounts(), setAccounts),
     login: async (kind: DirectorKind) => {
-      setLoggingIn(kind);
-      await call(() => bridge?.loginAgent(kind), (state) => setAccounts((current) => ({ codex: 'failed', claude: 'failed', ...current, [kind]: state })));
+      setLoggingIn(kind); cancelled.current = false;
+      let result: AccountState | undefined;
+      await call(() => bridge?.loginAgent(kind), (state) => { result = state; setAccounts((current) => ({ codex: 'failed', claude: 'failed', ...current, [kind]: state })); });
+      if (!cancelled.current && (result === 'not_installed' || result === 'unsupported')) setError(t('자동 설치를 마치지 못했습니다. 인터넷 연결을 확인하고 다시 누르거나, 계정 줄의 안내대로 직접 설치해주세요.'));
       setLoggingIn(undefined);
     },
     // Deliberately outside the lock: the sign-in being cancelled is what holds it.
-    cancelLogin: () => { void bridge?.cancelAgentLogin(); },
+    cancelLogin: () => { cancelled.current = true; void bridge?.cancelAgentLogin(); },
     selectProject: () => call(() => bridge?.selectAgentProject(), (value) => { if (value) setProject(value); }),
     start: async (input: AgentStartInput) => {
       if (await call(() => bridge?.startAgent(input), setRun) || refused.current !== 'account') return;

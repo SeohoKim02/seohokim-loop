@@ -1,6 +1,6 @@
 {
   "name": "seohokim-loop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "구독 중인 AI를 연결해 작업을 자동으로 반복하는 Windows 데스크톱 앱",
   "type": "module",

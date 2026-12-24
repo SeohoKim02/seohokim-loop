@@ -31,10 +31,37 @@ export async function signedBy(file: string, signer: 'OpenAI OpCo, LLC' | 'Anthr
   return trusted;
 }
 
-// Deliberately narrow v0.1: official per-user npm package, native Windows x64 binary.
+// Deliberately narrow: the official per-user npm package or OpenAI's own Windows installer, native x64 binary.
 // Never execute PATH .cmd/.ps1 shims, a renderer path, or an arbitrary fallback executable.
 export async function findCodex(environment: NodeJS.ProcessEnv = process.env): Promise<CliCommand> {
-  if (process.platform !== 'win32' || process.arch !== 'x64' || !environment.APPDATA) throw new ProviderError('CLI_NOT_INSTALLED');
+  if (process.platform !== 'win32' || process.arch !== 'x64') throw new ProviderError('CLI_NOT_INSTALLED');
+  try { return await findNpmCodex(environment); }
+  catch (cause) {
+    // An npm copy that is missing or too old does not hide a usable one from the official installer.
+    const standalone = await findStandaloneCodex(environment);
+    if (standalone) return standalone;
+    throw cause;
+  }
+}
+
+/** The installer links %LOCALAPPDATA%\Programs\OpenAI\Codex\bin to a release under CODEX_HOME. The version is checked when it runs. */
+async function findStandaloneCodex(environment: NodeJS.ProcessEnv): Promise<CliCommand | undefined> {
+  const home = environment.CODEX_HOME || (environment.USERPROFILE && path.join(environment.USERPROFILE, '.codex'));
+  if (!environment.LOCALAPPDATA || !home) return undefined;
+  let file: string;
+  try {
+    file = await realpath(path.join(environment.LOCALAPPDATA, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe'));
+    if (!(await stat(file)).isFile()) return undefined;
+  } catch { return undefined; }
+  try {
+    const releases = await realpath(path.join(home, 'packages', 'standalone', 'releases'));
+    if (!file.toLowerCase().startsWith(`${releases.toLowerCase()}${path.sep}`) || !await signedBy(file, 'OpenAI OpCo, LLC', environment)) throw new Error();
+  } catch { throw new ProviderError('CLI_UNTRUSTED'); }
+  return { file, prefix: [] };
+}
+
+async function findNpmCodex(environment: NodeJS.ProcessEnv): Promise<CliCommand> {
+  if (!environment.APPDATA) throw new ProviderError('CLI_NOT_INSTALLED');
   const root = path.join(environment.APPDATA, 'npm', 'node_modules', '@openai', 'codex');
   let pkg;
   try { pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')); }

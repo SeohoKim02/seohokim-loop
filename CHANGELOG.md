@@ -2,6 +2,26 @@
 
 버전은 [유의적 버전](https://semver.org/lang/ko/)을 따릅니다. · Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-24
+
+### 추가
+
+- **버튼 하나로 연결**: Claude나 Codex의 공식 CLI가 없거나 오래됐으면 계정 줄의 버튼이 설치·업데이트하고, 필요하면 로그인 창까지 엽니다. 터미널과 Node.js가 필요 없습니다.
+- OpenAI 공식 설치 프로그램으로 설치한 Codex도 인식합니다.
+
+### 수정
+
+- 업데이트나 설치가 필요한데 "로그인이 필요합니다"라고 안내하던 문구를 바로잡았습니다.
+
+### Added
+
+- **Connect with one button**: when the official CLI of Claude or Codex is missing or outdated, the button in the account bar installs or updates it and opens the sign-in if needed. No terminal and no Node.js.
+- A Codex installed with OpenAI's own installer is recognised.
+
+### Fixed
+
+- The setup said a sign-in was needed when an update or an installation was.
+
 ## [0.1.0] - 2026-12-23
 
 첫 공개 버전입니다. · The first public release.
@@ -28,4 +48,5 @@
 - **History**: finished runs are kept in Windows' encrypted storage.
 - **Korean and English** screens, and a Windows installer.
 
+[0.1.1]: https://github.com/SeohoKim02/seohokim-loop/releases/tag/v0.1.1
 [0.1.0]: https://github.com/SeohoKim02/seohokim-loop/releases/tag/v0.1.0

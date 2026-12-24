@@ -15,6 +15,7 @@ import { registerAttachmentIpc } from './attachment-ipc.ts';
 import { CodexCliProvider } from './providers/codex-cli.ts';
 import { ClaudeCode } from './claude-code.ts';
 import { AgentService } from './agent-service.ts';
+import { installCli } from './cli-install.ts';
 import { registerAgentIpc } from './agent-ipc.ts';
 import type { AgentStatus, Language } from '../src/domain/agent-loop.ts';
 import { agentHistory } from '../src/domain/loop-history.ts';
@@ -87,7 +88,7 @@ async function createWindow(): Promise<void> {
     notice.on('click', () => { if (window.isDestroyed()) return; if (window.isMinimized()) window.restore(); window.show(); window.focus(); });
     notice.show();
   };
-  const agent = new AgentService({ claude: new ClaudeCode(), codex: agentCodex, onStatus,
+  const agent = new AgentService({ claude: new ClaudeCode(), codex: agentCodex, onStatus, install: (kind, signal) => installCli(kind, signal),
     selectFolder: async () => (await dialog.showOpenDialog(window, { title: '프로젝트 폴더 선택 · Select the project folder', properties: ['openDirectory'] })).filePaths[0],
     save: async (run) => { await history.save(agentHistory(run)); } });
   const removeAgentIpc = registerAgentIpc(ipcMain, window.webContents, rendererUrl, agent);

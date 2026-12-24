@@ -16,6 +16,7 @@ export type AccountState = 'ready' | 'login_required' | 'not_installed' | 'unsup
 export interface AgentBridge {
   /** Metadata checks only; never a model call. */
   getAgentAccounts(): Promise<AgentReply<Record<DirectorKind, AccountState>>>;
+  /** Connects an account: installs or updates the official CLI when needed, then opens its browser sign-in. */
   loginAgent(kind: DirectorKind): Promise<AgentReply<AccountState>>;
   cancelAgentLogin(): Promise<AgentReply<null>>;
   /** `project`: the folder chosen in this session, as last described. */
