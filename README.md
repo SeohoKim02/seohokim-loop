@@ -32,10 +32,14 @@ API 키가 아니라 **이미 구독 중인 요금제의 로그인**을 씁니�
 
 1. **[최신 릴리스](https://github.com/SeohoKim02/seohokim-loop/releases/latest)**에서 설치 파일 `SeohoKim-Loop-Setup-x.y.z.exe`를 받아 실행하면 바탕화면에 **SeohoKim Loop** 아이콘이 생깁니다. 코드 서명이 없어 Windows가 경고하면 **추가 정보 → 실행**을 누릅니다.
    - 개발 지식이 없어도 이 파일 하나로 설치됩니다. 직접 만들려면 아래 [직접 빌드](#직접-빌드)를 보세요.
-2. 사용할 곳의 공식 CLI를 PowerShell에서 설치합니다. 앱 화면에도 같은 명령이 표시됩니다.
-   - Claude · Claude Code: `irm https://claude.ai/install.ps1 | iex`
-   - ChatGPT · Codex (0.179.0 이상): `npm install -g @openai/codex`
-3. 앱을 열고 화면 위의 계정 줄에서 **로그인**을 누릅니다.
+2. 앱을 열고 화면 위의 계정 줄에서 쓸 곳의 버튼을 누릅니다. **연결됨**이 되면 끝입니다.
+   - **설치하고 연결** / **업데이트**: 공식 CLI를 설치하거나 업데이트하고, 로그인이 필요하면 브라우저를 엽니다. Node.js나 터미널은 필요 없습니다.
+   - **로그인**: 브라우저에서 구독 중인 계정으로 로그인합니다. ChatGPT와 Codex는 로그인 하나를 같이 씁니다.
+
+버튼으로 설치되지 않으면 PowerShell에서 직접 실행한 뒤 **다시 확인**을 누르세요.
+
+- Claude · Claude Code: `irm https://claude.ai/install.ps1 | iex`
+- ChatGPT · Codex (0.179.0 이상): `irm https://chatgpt.com/codex/install.ps1 | iex` 또는 `npm install -g @openai/codex@latest`
 
 ## 사용법
 

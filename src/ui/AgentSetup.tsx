@@ -24,7 +24,8 @@ export function AgentSetup({ value, disabled, accounts, onChange }: { value: Age
   const { director, settings, maxRounds } = value; const { workers } = settings;
   const set = (change: Partial<AgentSettings>) => onChange({ ...value, settings: { ...settings, ...change } });
   const setWorker = (index: number, change: Partial<Worker>) => set({ workers: workers.map((worker, position) => position === index ? { ...worker, ...change } : worker) });
-  const offline = (kind: AiKind) => accounts && accounts[kind] !== 'ready' && <p className="agent-role-warning" role="status">{t('{0} 로그인이 필요합니다.', directorNames[kind])}</p>;
+  const offline = (kind: AiKind) => accounts && accounts[kind] !== 'ready' && <p className="agent-role-warning" role="status">
+    {t(accounts[kind] === 'login_required' ? '{0} 로그인이 필요합니다.' : '{0} 연결이 필요합니다. 맨 위 계정 줄을 확인해주세요.', directorNames[kind])}</p>;
   return <div className="agent-setup">
     <div className="agent-roles">
       <div className="agent-role" data-testid="agent-director">

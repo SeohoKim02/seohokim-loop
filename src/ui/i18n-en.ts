@@ -6,6 +6,10 @@ export const en: Record<string, string> = {
   '하나의 요청, 차근차근 완성되는 결과.': 'One request, finished step by step.',
 
   // Agent loop
+  '설치하고 연결': 'Install and connect', '업데이트': 'Update', '버튼으로 설치되지 않을 때': 'If the button cannot install it',
+  '설치하고 있습니다. 몇 분 걸릴 수 있으며, 로그인이 필요하면 브라우저가 열립니다.': 'Installing. This can take a few minutes; your browser opens if a sign-in is needed.',
+  '{0} 연결': 'connect {0}', '{0} 연결이 필요합니다. 맨 위 계정 줄을 확인해주세요.': 'Connect {0} first: see the accounts at the top.',
+  '자동 설치를 마치지 못했습니다. 인터넷 연결을 확인하고 다시 누르거나, 계정 줄의 안내대로 직접 설치해주세요.': 'The installation did not finish. Check your internet connection and try again, or install it yourself as shown with the accounts.',
   '구독 계정': 'Subscription accounts', '브라우저에서 로그인을 마쳐주세요.': 'Finish signing in in your browser.', '확인 중…': 'Checking…',
   '로그인 취소': 'Cancel sign-in', '로그인': 'Sign in', '다시 확인': 'Check again',
   '{0}: PowerShell에서 실행한 뒤 다시 확인을 눌러주세요.': '{0}: run this in PowerShell, then press Check again.',

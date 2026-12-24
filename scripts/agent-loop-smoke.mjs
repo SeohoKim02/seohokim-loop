@@ -28,10 +28,15 @@ await writeFile(entry, `const Module=require('node:module'); const original=Modu
 const command=(kind)=>async()=>({file:${JSON.stringify(process.execPath)},prefix:[${JSON.stringify(path.join(root, 'tests/fixtures/agent-cli.mjs'))},kind,${JSON.stringify(state)}]});
 const {ClaudeCode}=require(${JSON.stringify(path.join(root, 'dist-electron/electron/claude-code.js'))});
 const codex=require(${JSON.stringify(path.join(root, 'dist-electron/electron/providers/codex-cli.js'))});
+// Codex starts as not installed; pressing the button runs this instead of the official installer.
+const {ProviderError}=require(${JSON.stringify(path.join(root, 'dist-electron/src/providers/provider-error.js'))});
+const fs=require('node:fs'); const installed=${JSON.stringify(path.join(profile, 'codex-installed'))};
+const findCodex=async()=>{if(!fs.existsSync(installed))throw new ProviderError('CLI_NOT_INSTALLED');return command('codex')();};
 dialog.showOpenDialog=async()=>({canceled:false,filePaths:[${JSON.stringify(project)}]});
 Module._load=function(name,...rest){
  if(name==='./claude-code.js')return {ClaudeCode:class extends ClaudeCode{constructor(){super({discover:command('claude')});}}};
- if(name==='./providers/codex-cli.js')return {...codex,CodexCliProvider:class extends codex.CodexCliProvider{constructor(enabled,options){super(enabled,{...options,discover:command('codex')});}}};
+ if(name==='./providers/codex-cli.js')return {...codex,CodexCliProvider:class extends codex.CodexCliProvider{constructor(enabled,options){super(enabled,{...options,discover:findCodex});}}};
+ if(name==='./cli-install.js')return {installCli:async(kind)=>{if(kind!=='codex')throw new Error(kind);await new Promise((done)=>setTimeout(done,1500));fs.writeFileSync(installed,'');}};
  return original.call(this,name,...rest);
 };
 require(${JSON.stringify(path.join(root, 'dist-electron/electron/main.cjs'))});
@@ -49,10 +54,14 @@ try {
   await page.getByTestId('agent-page').waitFor();
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0, 'Nothing is stored before the user chooses something.');
   const account = (kind, value) => page.locator(`[data-account="${kind}"][data-state="${value}"]`);
-  await account('claude', 'login_required').waitFor(); await account('codex', 'ready').waitFor();
+  await account('claude', 'login_required').waitFor(); await account('codex', 'not_installed').waitFor();
   const todo = page.getByTestId('agent-todo'); const goal = page.locator('#agent-goal'); const start = page.getByRole('button', { name: '시작', exact: true });
   assert.match(await todo.textContent(), /Claude 로그인 · 프로젝트 폴더 선택/); assert.equal(await goal.isDisabled(), true); assert.equal(await start.isDisabled(), true);
   await shot('agent-setup');
+  // One button installs a missing CLI. An existing ChatGPT sign-in is kept.
+  await account('codex', 'not_installed').getByRole('button', { name: '설치하고 연결', exact: true }).click();
+  await account('codex', 'not_installed').getByText('설치하고 있습니다.', { exact: false }).waitFor();
+  await account('codex', 'ready').waitFor(); assert.equal(await page.getByText('버튼으로 설치되지 않을 때').count(), 0);
   await account('claude', 'login_required').getByRole('button', { name: '로그인', exact: true }).click(); await account('claude', 'ready').waitFor();
   assert.equal(await todo.textContent(), '먼저 마쳐야 할 설정: 프로젝트 폴더 선택');
 

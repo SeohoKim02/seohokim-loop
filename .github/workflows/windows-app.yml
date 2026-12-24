@@ -40,18 +40,8 @@ jobs:
         with: { node-version: 24 }
       - run: npm ci --no-audit --no-fund
       - run: npm run installer
-      - name: Install the official CLIs the way the app tells the user to (not signed in)
-        run: |
-          # While a Codex release is being published its Windows package can be missing for some minutes: npm then installs a launcher without the program.
-          foreach ($try in 1..6) {
-            npm install -g --prefix "$env:APPDATA\npm" @openai/codex
-            & "$env:APPDATA\npm\codex.cmd" --version
-            if ($LASTEXITCODE -eq 0) { break }
-            if ($try -eq 6) { throw 'Codex CLI could not be installed' }
-            npm uninstall -g --prefix "$env:APPDATA\npm" @openai/codex; Start-Sleep 120
-          }
-          irm https://claude.ai/install.ps1 | iex
-          & "$env:USERPROFILE\.local\bin\claude.exe" --version
+      - name: Install the official CLIs with the app's own installer code (not signed in)
+        run: node scripts/cli-install-check.mjs
       - name: Install and start from the desktop icon
         run: |
           Start-Process -Wait (Get-Item artifacts\installer\*.exe).FullName -ArgumentList '/S'

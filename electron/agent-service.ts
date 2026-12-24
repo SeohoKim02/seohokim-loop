@@ -16,6 +16,8 @@ export interface AgentServiceOptions {
   claude: Pick<ClaudeCode, 'direct' | 'execute' | 'account' | 'login'>;
   codex: { decide(input: string, schema: object, choice: ModelChoice, signal: AbortSignal): Promise<{ output: string; usage?: AgentUsage }>;
     work: CodexCliProvider['work']; account(): Promise<void>; login(signal: AbortSignal): Promise<void> };
+  /** Runs the official installer. Whether it worked is decided by the account check, never by this. */
+  install?: (kind: DirectorKind, signal: AbortSignal) => Promise<void>;
   save: (run: AgentRun) => Promise<void>;
   onStatus?: (status: AgentStatus, language: Language) => void;
   timing?: Partial<AgentTiming>;
@@ -39,6 +41,7 @@ export class AgentService implements AgentBridge {
   #busy = false;
   #updating = false;
   #closed = false;
+  readonly #known: Partial<Record<DirectorKind, AccountState>> = {};
   #login?: { controller: AbortController; done: Promise<unknown> };
   readonly #closing = new AbortController();
   #exclusive?: Promise<unknown>;
@@ -49,7 +52,8 @@ export class AgentService implements AgentBridge {
   async getAgentState(): Promise<AgentReply<{ run?: AgentRun; project?: AgentProject }>> {
     return { ok: true, value: { ...(this.#loop ? { run: this.#loop.snapshot } : {}), ...(this.#described ? { project: this.#described } : {}) } };
   }
-  private async account(kind: DirectorKind): Promise<AccountState> {
+  private async account(kind: DirectorKind): Promise<AccountState> { return this.#known[kind] = await this.check(kind); }
+  private async check(kind: DirectorKind): Promise<AccountState> {
     try { await this.#options[kind].account(AbortSignal.any([AbortSignal.timeout(120_000), this.#closing.signal])); return 'ready'; }
     catch (cause) {
       const failure = agentFailure(cause, 'director');
@@ -71,12 +75,22 @@ export class AgentService implements AgentBridge {
     if (kind !== 'codex' && kind !== 'claude') return Promise.resolve(refuse('invalid'));
     return this.exclusive(async () => {
       const controller = new AbortController();
-      // The exit code is not trusted: the account check below decides.
-      const done = this.#options[kind].login(controller.signal).catch(() => {});
+      // One request does what is missing: install or update, then sign in. Exit codes are not trusted: the account check decides.
+      const done = this.connect(kind, controller.signal).catch(() => {});
       this.#login = { controller, done };
       try { await done; } finally { this.#login = undefined; }
       return { ok: true, value: await this.account(kind) };
     });
+  }
+  private async connect(kind: DirectorKind, signal: AbortSignal): Promise<void> {
+    const { install } = this.#options;
+    let state = this.#known[kind] ?? await this.account(kind);
+    if (install && (state === 'not_installed' || state === 'unsupported')) {
+      await install(kind, signal).catch(() => {});
+      if (signal.aborted) return;
+      state = await this.account(kind);
+    }
+    if (state === 'login_required' && !signal.aborted) await this.#options[kind].login(signal);
   }
   async cancelAgentLogin(): Promise<AgentReply<null>> { this.#login?.controller.abort(); await this.#login?.done; return { ok: true, value: null }; }
   private async exclusive<T>(work: () => Promise<AgentReply<T>>): Promise<AgentReply<T>> {
