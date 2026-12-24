@@ -53,7 +53,7 @@
     "electron-builder": "^26.18.0",
     "playwright-core": "^1.63.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.2"
+    "vite": "^8.4.5"
   },
   "author": "SeohoKim",
   "license": "MIT",
