@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AGENT_TEXT, agentActive, needsApproval, normalizeText, parseDecision, roundLimit } from '../src/domain/agent-loop.ts';
-import type { AgentDecision, AgentEndStatus, AgentFailure, AgentSettings, AgentRound, AgentRun, AgentStatus, AgentUsage, AskSource, DirectorKind, Language, Worker } from '../src/domain/agent-loop.ts';
+import type { AgentDecision, AgentEndStatus, AgentFailure, AgentSettings, AgentRound, AgentRun, AgentStatus, AgentUsage, AskSource, DirectorKind, Language, RemovalItem, Worker } from '../src/domain/agent-loop.ts';
 import { ProviderError } from '../src/providers/provider-error.ts';
 import { agentTexts, directorPrompt, executorPrompt } from './agent-prompts.ts';
 import { UsageLimitError } from './usage-limit.ts';
@@ -14,6 +14,12 @@ export interface AgentPorts {
   direct(run: Readonly<AgentRun>, prompt: string, signal: AbortSignal): Promise<{ answer: unknown; usage?: AgentUsage }>;
   /** Every call is a new session: nothing from an earlier round remains except what the prompt carries. */
   execute(run: Readonly<AgentRun>, worker: Worker, prompt: string, signal: AbortSignal): Promise<ExecutionResult>;
+  /** Whether this run may propose files to remove: only in a folder the user chose. */
+  removable(): boolean;
+  /** What the folder holds, collected by the app. Empty when there is nothing to tell. */
+  overview(signal: AbortSignal): Promise<string>;
+  /** Checks and measures what the director proposes to remove. Removes nothing. */
+  offer(paths: readonly string[], signal: AbortSignal): Promise<RemovalItem[]>;
   /** Independent observation of changed files, collected by the app rather than claimed by a worker. */
   evidence(signal: AbortSignal): Promise<string>;
   save(run: AgentRun): Promise<void>;
@@ -66,7 +72,7 @@ export class AgentLoop {
   #wake?: AbortController;
   constructor(input: AgentLoopInput, ports: AgentPorts, options: Partial<AgentTiming> = {}) {
     this.#ports = ports; this.#timing = { ...timing, ...options };
-    this.#run = { id: randomUUID(), goal: input.goal, criteria: input.criteria, director: input.director, settings: structuredClone(input.settings), language: input.language, usage: { input: 0, output: 0 }, retries: 0, projectName: input.projectName,
+    this.#run = { id: randomUUID(), goal: input.goal, criteria: input.criteria, director: input.director, settings: structuredClone(input.settings), language: input.language, usage: { input: 0, output: 0, cached: 0 }, retries: 0, projectName: input.projectName,
       maxRounds: input.maxRounds, allowedCommands: [...input.commands], rounds: [], questions: [],
       status: 'running', phase: 'directing', createdAt: now() };
     this.#work = this.loop();
@@ -77,7 +83,7 @@ export class AgentLoop {
     try { this.#ports.status?.(status, this.#run.language); } catch { /* a notification never stops a run */ }
   }
   private count(usage?: AgentUsage): void {
-    if (usage) { this.#run.usage.input += usage.input; this.#run.usage.output += usage.output; }
+    if (usage) { this.#run.usage.input += usage.input; this.#run.usage.output += usage.output; this.#run.usage.cached! += usage.cached ?? 0; }
   }
   /**
    * A usage limit is waited out and the same step tried again, as often as needed.
@@ -130,10 +136,12 @@ export class AgentLoop {
   /** Settles when the run pauses for the user or has ended and been saved. */
   settled(): Promise<void> { return this.#work; }
 
-  answer(text: string, commands: readonly string[]): boolean {
+  /** `folder`: the name of the folder the work moves to with this answer. */
+  answer(text: string, commands: readonly string[], folder?: string): boolean {
     const question = this.#run.questions.at(-1);
     if (this.#run.status !== 'waiting_user' || !question) return false;
-    question.answer = text;
+    question.answer = text; delete this.#run.removal;
+    if (folder) this.#run.projectName = folder;
     this.#run.allowedCommands = [...new Set([...this.#run.allowedCommands, ...commands])];
     this.#work = this.loop();
     this.status('running');
@@ -168,6 +176,7 @@ export class AgentLoop {
   private async finish(status: AgentEndStatus, failure?: AgentFailure): Promise<void> {
     this.#run.phase = 'idle'; this.#run.completedAt = now();
     if (failure) this.#run.failure = failure;
+    delete this.#run.removal;
     this.status(status);
     await this.save();
   }
@@ -191,14 +200,15 @@ export class AgentLoop {
       while (true) {
         side = 'director'; run.phase = 'directing';
         const evidence = run.rounds.length ? await this.#ports.evidence(signal) : '';
+        const overview = await this.#ports.overview(signal); const removable = this.#ports.removable();
         const decision = await this.attempt('director', async () => {
           const workers = run.settings.workers.length;
-          const { answer, usage } = await this.#ports.direct(run, directorPrompt(run, evidence), signal);
+          const { answer, usage } = await this.#ports.direct(run, directorPrompt(run, evidence, overview), signal);
           this.count(usage);
           signal.throwIfAborted();
-          const parsed = parseDecision(answer, workers);
-          // "done" before anything ran cannot have been reviewed.
-          if (!parsed || (parsed.decision === 'done' && !run.rounds.length)) throw new ProviderError('CLI_OUTPUT_INVALID');
+          const parsed = parseDecision(answer, workers, removable);
+          // "done" before anything ran cannot have been reviewed. Files the user had removed count as something.
+          if (!parsed || (parsed.decision === 'done' && !run.rounds.length && !run.questions.some((item) => item.source === 'removal' && item.answer))) throw new ProviderError('CLI_OUTPUT_INVALID');
           return parsed;
         });
         const last = run.rounds.at(-1);
@@ -206,6 +216,13 @@ export class AgentLoop {
         if (last) last.review = { decision: decision.decision, reason: decision.reason };
         if (decision.decision === 'done') return await this.finish('completed');
         if (decision.decision === 'ask_user') return this.ask('director', decision.reason);
+        if (decision.decision === 'remove') {
+          const items = await this.#ports.offer(decision.paths, signal);
+          signal.throwIfAborted();
+          if (!items.length) return this.ask('director', `${decision.reason}\n${text.nothingToRemove}`);
+          this.ask('removal', `${decision.reason}\n${items.map((item) => `- ${item.path}`).join('\n')}`);
+          run.removal = items; return;
+        }
         if (repeated) return await this.finish('failed', 'repeated_failure');
         if (run.rounds.length >= roundLimit(run.maxRounds)) return await this.finish('max_reached');
         if (needsApproval(decision.nextInstruction)) return this.ask('risky', `${text.risky}\n${decision.nextInstruction}`);

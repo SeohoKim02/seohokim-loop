@@ -218,6 +218,12 @@ summary { cursor: pointer; width: fit-content; }
 .agent-account .secondary-button, .agent-recheck { padding: 5px 12px; font-size: 13px; }
 .agent-recheck { margin-left: auto; }
 .agent-accounts code { user-select: all; padding: 2px 6px; border-radius: 6px; background: #f1f3f7; }
+.agent-removal ul { max-height: 320px; overflow: auto; margin: 0; padding: 6px 12px; list-style: none; border-radius: 8px; background: #fff; color: #24304d; }
+.agent-removal label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 0; }
+.agent-removal-path { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+.agent-removal strong { color: #9a3b10; font-size: 13px; }
+.agent-removal-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-top: 10px; }
+.agent-ask .agent-warning { background: #fff; }
 .agent-folder { margin-top: 14px; }
 .agent-project { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 14px; color: #58667f; }
 .agent-settings { margin-top: 16px; border: 1px solid #e2e7ef; border-radius: 10px; padding: 0 16px; }

@@ -5,6 +5,7 @@ import type { ProjectWarning } from '../application/agent-ipc.ts';
 import { AgentAccounts } from './AgentAccounts.tsx';
 import { loadPreferences, savePreferences } from './agent-preferences.ts';
 import { AgentProgress } from './AgentProgress.tsx';
+import { AgentRemoval } from './AgentRemoval.tsx';
 import { AgentSetup } from './AgentSetup.tsx';
 import type { AgentPlan } from './AgentSetup.tsx';
 import { language, locale, t } from './i18n.ts';
@@ -23,7 +24,7 @@ const commandError = (commands: string[]) => {
 const listsCommands = (plan: AgentPlan) => plan.settings.workers.some((worker) => worker.kind === 'claude' && worker.permission === 'commands');
 const Step = ({ number, children }: { number: number; children: string }) => <h2 className="agent-step"><span aria-hidden="true">{number}</span>{children}</h2>;
 
-export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cancelLogin, run, project, hasFolder, busy, error, selectProject, clearProject, openFolder, start, answer, update, resume, stop, retrySave }: ReturnType<typeof useAgentLoop>) {
+export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cancelLogin, run, project, hasFolder, runProjectId, busy, error, selectProject, clearProject, openFolder, start, answer, move, removeFiles, update, resume, stop, retrySave }: ReturnType<typeof useAgentLoop>) {
   const [preferences, setPreferences] = useState(loadPreferences);
   const { director, settings, maxRounds, commandText } = preferences;
   const change = (next: Partial<typeof preferences>) => { const merged = { ...preferences, ...next }; setPreferences(merged); savePreferences(merged); };
@@ -54,8 +55,15 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
     if (busy || active || !ready) return;
     void start({ projectId: project?.id ?? null, director, settings, language, goal, criteria, maxRounds, commands, acceptWarnings: accepted });
   }
+  // A folder chosen while the run waits: the answer then also moves the work there.
+  const nextFolder = run?.status === 'waiting_user' && project && project.id !== runProjectId ? project : undefined;
+  async function continueInFolder() {
+    if (busy || !nextFolder || (warningKey && !accepted)) return;
+    if (await move(nextFolder.id, reply.trim(), accepted)) { setReply(''); setExtraCommands(''); }
+  }
   async function submitAnswer(event: FormEvent) {
     event.preventDefault();
+    if (nextFolder) return void continueInFolder();
     if (busy || !reply.trim() || commandError(extra)) return;
     if (await answer(reply, extra)) { setReply(''); setExtraCommands(''); }
   }
@@ -65,6 +73,10 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
     setDraft({ runId: run.id, plan: livePlan, applied });
   }
 
+  const warning = project && warningKey && <div className="agent-warning" role="alert" data-testid="agent-warning">
+    {project.warnings.map((kind) => <p key={kind}>{warningText(kind, project.changedFiles)}</p>)}
+    <label><input type="checkbox" checked={accepted} disabled={busy} onChange={(event) => setAcceptedFor(event.target.checked ? warningKey : undefined)} /> {t('확인했으며 이대로 시작합니다.')}</label>
+  </div>;
   return <section aria-labelledby="agent-title" data-testid="agent-page">
     <div className="intro"><h1 id="agent-title">{t('한 번 맡기면, 끝날 때까지 이어갑니다.')}</h1>
       <p>{t('지시하는 곳이 지시문을 쓰고, 작업하는 곳이 실행해 보고합니다. 보고를 검토해 다음 지시를 내리는 일을 자동으로 반복합니다.')}</p></div>
@@ -82,10 +94,7 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
         <span data-testid="agent-project">{project ? project.name : t('고르지 않아도 됩니다. 파일이 필요하면 문서 폴더의 SeohoKim Loop 안에 새 폴더를 만들어 작업합니다.')}</span>
         {project && <button className="secondary-button" type="button" disabled={busy} onClick={() => void clearProject()}>{t('폴더 없이 하기')}</button>}</div>
       {project && <p className="agent-note">{t('작업하는 곳은 이 폴더 안에서만 실행합니다.')}</p>}
-      {project && warningKey && <div className="agent-warning" role="alert" data-testid="agent-warning">
-        {project.warnings.map((warning) => <p key={warning}>{warningText(warning, project.changedFiles)}</p>)}
-        <label><input type="checkbox" checked={accepted} disabled={busy} onChange={(event) => setAcceptedFor(event.target.checked ? warningKey : undefined)} /> {t('확인했으며 이대로 시작합니다.')}</label>
-      </div>}
+      {warning}
 
       <Step number={3}>{t('{0}에게 맡길 일을 적으세요', directorNames[director])}</Step>
       {!configured && <p className="agent-todo" role="status" data-testid="agent-todo">{t('먼저 마쳐야 할 설정')}: {todo.join(' · ')}</p>}
@@ -96,7 +105,7 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
           <textarea id="agent-criteria" rows={2} maxLength={AGENT_TEXT.criteria} placeholder={t('예: npm test가 통과하고 안내 문구가 바뀌어 있다')} value={criteria} onChange={(event) => setCriteria(event.target.value)} /></div>
       </fieldset>
       <div className="request-footer">
-        <p>{t('구독 사용량을 씁니다. 맡긴 일, 보고, 바뀐 파일 이름이 지시하는 곳에 전송됩니다.')}</p>
+        <p>{t('구독 사용량을 씁니다. 맡긴 일, 보고, 고른 폴더의 파일 이름과 크기가 지시하는 곳에 전송됩니다.')}</p>
         <button className="primary-button" type="submit" disabled={busy || !ready}>{t('시작')}</button>
       </div>
       {error && <p className="error-message" role="alert">{t(error)}</p>}
@@ -113,14 +122,18 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
         </div>}
             {run.status === 'waiting_user' && <form className="agent-ask" onSubmit={(event) => void submitAnswer(event)} data-testid="agent-answer">
               <p><strong>{t('확인이 필요합니다.')}</strong> {t('답변하면 이어서 진행합니다.')}</p>
-              {pending && <p className="step-output" data-testid="agent-pending">{pending.reason}</p>}
+              {pending && <p className="step-output" data-testid="agent-pending">{run.removal ? pending.reason.split('\n- ')[0] : pending.reason}</p>}
+              {run.removal && <AgentRemoval key={run.questions.length} items={run.removal} disabled={busy} onRemove={(paths) => void removeFiles(paths)} />}
+              <div><div className="agent-project"><button className="secondary-button" type="button" disabled={busy} onClick={() => void selectProject()}>{t(runProjectId ? '다른 폴더로 바꾸기' : '내 폴더 지정')}</button>
+                <span data-testid="agent-next-folder">{nextFolder ? nextFolder.name : runProjectId ? run.projectName : t('내 파일을 다루는 일이면 그 파일이 있는 폴더를 지정하세요. 지금은 새로 만든 빈 폴더만 볼 수 있습니다.')}</span></div>
+                {nextFolder && warning}</div>
           <div className="agent-field"><label htmlFor="agent-reply">{t('답변')}</label>
             <textarea id="agent-reply" rows={3} maxLength={AGENT_TEXT.answer} value={reply} disabled={busy} onChange={(event) => setReply(event.target.value)} />
-            <p className="agent-note">{t('삭제·배포·push·결제·외부 전송은 답변으로 허락해도 앱이 실행하지 않습니다. 직접 처리한 뒤 결과를 적어주세요.')}</p></div>
+            <p className="agent-note">{t('배포·push·결제·외부 전송은 답변으로 허락해도 앱이 실행하지 않습니다. 직접 처리한 뒤 결과를 적어주세요. 삭제는 목록에서 고른 것만 휴지통으로 옮깁니다.')}</p></div>
           {listsCommands({ director: run.director, settings: run.settings, maxRounds: run.maxRounds }) && <div className="agent-field"><label htmlFor="agent-extra">{t('추가로 허용할 명령 (선택, 한 줄에 하나)')}</label>
             <textarea id="agent-extra" className="agent-commands" rows={2} value={extraCommands} disabled={busy} onChange={(event) => setExtraCommands(event.target.value)} />
             {commandError(extra) && <p className="step-error" role="alert">{commandError(extra)}</p>}</div>}
-          <button className="primary-button" type="submit" disabled={busy || !reply.trim() || !!commandError(extra)}>{t('답변하고 계속')}</button>
+          <button className="primary-button" type="submit" disabled={busy || (nextFolder ? !!warningKey && !accepted : !reply.trim() || !!commandError(extra))}>{nextFolder ? t('이 폴더에서 계속') : t('답변하고 계속')}</button>
             </form>}
         <div className="execution-actions"><button className="stop-button" type="button" disabled={busy} onClick={() => void stop()}>{t('작업 중지')}</button></div>
         {livePlan && <details className="agent-settings" data-testid="agent-live-settings">

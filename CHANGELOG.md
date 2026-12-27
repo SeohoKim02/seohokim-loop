@@ -2,6 +2,30 @@
 
 버전은 [유의적 버전](https://semver.org/lang/ko/)을 따릅니다. · Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.3] - 2026-12-27
+
+### 추가
+
+- **실행 중 폴더 지정**: AI가 질문하며 기다릴 때 내 폴더를 지정하면 그 폴더에서 이어서 작업합니다.
+- **폴더 현황**: 고른 폴더의 크기, 마지막 변경일, git 상태를 앱이 직접 재서 지시하는 곳에 알려 줍니다. 명령을 허용할 필요가 없습니다.
+- **정리**: 지울 후보를 크기와 함께 목록으로 보여 주고, 사용자가 체크한 것만 앱이 휴지통으로 옮깁니다. 여기에만 있는 git 작업이 있을 수 있으면 표시합니다.
+
+### 수정
+
+- 사용 토큰에서 새 입력과 캐시에서 다시 읽은 양을 나눠 보여 줍니다.
+- 폴더 없이 시작한 일에 내 파일이 필요하면, 볼 수 없는 곳을 찾느라 토큰을 쓰지 않고 바로 폴더를 묻도록 지시합니다.
+
+### Added
+
+- **Choose a folder during a run**: while the AI waits for an answer, choose your folder and the work continues there.
+- **Folder overview**: the app itself measures size, last change and git state of the chosen folder and tells the director. No command has to be allowed.
+- **Clean-up**: candidates are listed with their size, and only what you tick is moved to the recycle bin, by the app. Items that may hold git work that exists only there are marked.
+
+### Fixed
+
+- Token use shows new input and input re-read from the cache separately.
+- When a run without a folder needs your files, the director is told to ask for the folder at once instead of spending tokens on looking where nothing can be seen.
+
 ## [0.1.2] - 2026-12-27
 
 ### 추가

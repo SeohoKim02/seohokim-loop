@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { AgentService } from '../electron/agent-service.ts';
 import { registerAgentIpc } from '../electron/agent-ipc.ts';
 import { registerHistoryIpc } from '../electron/history-ipc.ts';
+import { describeRemoval, insideFolder, surveyFolder } from '../electron/agent-survey.ts';
 import { createWorkFolder, listWork, readGitState, resolveProject } from '../electron/agent-project.ts';
 import { ClaudeCode, claudeEnvironment, directorArgs, executorArgs, limitProbeArgs, parseClaudeResult } from '../electron/claude-code.ts';
 import { parseCodexWork } from '../electron/codex-events.ts';
@@ -50,8 +51,9 @@ async function setup(script: Script, options: { git?: boolean; timeoutMs?: numbe
   const store = new LoopHistoryStore(root, { isAvailable: async () => true,
     encrypt: async (value) => Buffer.from(value, 'utf8').map((byte) => byte ^ 0x5a) as Buffer,
     decrypt: async (value) => Buffer.from(value.map((byte) => byte ^ 0x5a)).toString('utf8') });
-  const statuses: string[] = []; const opened: string[] = []; const workRoot = path.join(root, 'documents', 'SeohoKim Loop');
+  const statuses: string[] = []; const opened: string[] = []; const trashed: string[] = []; const workRoot = path.join(root, 'documents', 'SeohoKim Loop');
   const service = new AgentService({ timing: { retryDelayMs: 0, minuteMs: 6, limitMarginMs: 0, tickMs: 10, ...options.timing }, onStatus: (status) => { statuses.push(status); throw new Error('ignored'); }, selectFolder: async () => project,
+    trash: async (target) => { await rename(target, path.join(root, `trashed-${trashed.push(target)}`)); },
     workRoot: () => workRoot, openFolder: async (directory) => { opened.push(directory); },
     claude: new ClaudeCode({ discover: command('claude'), environment, directorTimeoutMs: timeoutMs, executorTimeoutMs: timeoutMs }),
     codex: new CodexCliProvider(true, { discover: command('codex'), environment, timeoutMs, workTimeoutMs: timeoutMs }),
@@ -70,7 +72,7 @@ async function setup(script: Script, options: { git?: boolean; timeoutMs?: numbe
   const start = async (overrides: Partial<AgentStartInput> = {}) => {
     const reply = await service.startAgent(await input(overrides)); assert.ok(reply.ok, JSON.stringify(reply)); return settled();
   };
-  return { statuses, opened, workRoot, root, project, service, store, state, run, until, settled, input, start };
+  return { statuses, opened, trashed, workRoot, root, project, service, store, state, run, until, settled, input, start };
 }
 async function gone(pid: number): Promise<boolean> {
   for (let n = 0; n < 80; n++) {
@@ -85,7 +87,7 @@ for (const director of ['claude', 'codex'] as DirectorKind[]) test(`Agent comple
   const run = await t.start({ director });
   assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
   // Three director calls and two executor calls. The fake Claude reports 150 in / 10 out, the fake Codex 1 / 1.
-  assert.deepEqual(run.usage, director === 'claude' ? { input: 750, output: 50 } : { input: 303, output: 23 });
+  assert.deepEqual(run.usage, director === 'claude' ? { input: 750, output: 50, cached: 250 } : { input: 303, output: 23, cached: 100 });
   assert.deepEqual(t.statuses, ['running', 'completed']);
   assert.deepEqual(run.rounds.map(({ instruction, report, review }) => [instruction, report, review?.decision]), [['첫 작업', '보고 1', 'continue'], ['둘째 작업', '보고 2', 'done']]);
   const calls = (await t.state()).calls!;
@@ -104,7 +106,7 @@ for (const director of ['claude', 'codex'] as DirectorKind[]) test(`Agent comple
   }
   const review = JSON.parse(calls[2]!.input.slice(calls[2]!.input.lastIndexOf('{"goal"')));
   assert.equal(review.untrusted.report, '보고 1'); assert.match(review.untrusted.changedFiles, /a\.txt/);
-  if (director === 'codex') { assert.deepEqual(JSON.parse(calls[0]!.schema!).required, ['decision', 'reason', 'nextInstruction']); assert.ok(calls[0]!.args.includes('read-only')); }
+  if (director === 'codex') { assert.deepEqual(JSON.parse(calls[0]!.schema!).required, ['decision', 'reason', 'nextInstruction', 'paths']); assert.ok(calls[0]!.args.includes('read-only')); }
   const saved = await t.store.get(run.id);
   assert.ok(saved.executionMode === 'agent'); assert.equal(saved.agent.rounds.length, 2);
   assert.deepEqual((await t.store.list()).items.map(({ executionMode, status, stepCount }) => [executionMode, status, stepCount]), [['agent', 'completed', 2]]);
@@ -313,6 +315,59 @@ test('A new work folder is never an existing one, and its files are listed witho
   await mkdir(path.join(first, 'src')); await mkdir(path.join(first, 'node_modules')); await writeFile(path.join(first, 'src', 'a.txt'), ''); await writeFile(path.join(first, 'node_modules', 'b.js'), ''); await writeFile(path.join(first, 'c.md'), '');
   assert.equal(await listWork(first), '?? c.md\n?? src/a.txt');
 });
+const remove = (paths: string[]) => ({ decision: { decision: 'remove', reason: '다시 만들 수 있습니다.', nextInstruction: '', paths } });
+test('A waiting run moves to a folder the user chooses, with its own warning, and continues there', async () => {
+  const t = await setup({ director: [askUser, go('작업'), done] }, { git: false }); const input = await t.input();
+  await t.service.clearAgentProject(); assert.ok((await t.service.startAgent({ ...input, projectId: null })).ok); const waiting = await t.settled();
+  const first = (await t.state()).calls![0]!; assert.ok(!first.args.join(' ').includes('"remove"'), 'Nothing of the user is there to remove.'); assert.match(first.args.join(' '), /press the folder button/);
+  const move = { runId: waiting.id, projectId: 'none', answer: '', acceptWarnings: false };
+  assert.deepEqual(await t.service.moveAgent(move), { ok: false, code: 'invalid' });
+  const chosen = await t.service.selectAgentProject(); assert.ok(chosen.ok && chosen.value);
+  const refused = await t.service.moveAgent({ ...move, projectId: chosen.value.id }); assert.ok(!refused.ok); assert.equal(refused.code, 'warning'); assert.equal((await t.run()).status, 'waiting_user');
+  await writeFile(path.join(t.project, 'old.zip'), 'x'.repeat(5_000));
+  assert.ok((await t.service.moveAgent({ ...move, projectId: chosen.value.id, answer: '여기입니다', acceptWarnings: true })).ok);
+  const ended = await t.settled(); assert.equal(ended.status, 'completed'); assert.equal(ended.projectName, 'project'); assert.match(ended.questions[0]!.answer!, /project\n여기입니다$/);
+  const calls = (await t.state()).calls!; assert.match(calls[1]!.input, /old\.zip 5KB/); assert.equal(calls.find((call) => call.role === 'executor')!.cwd, t.project);
+  assert.deepEqual(await readdir(t.workRoot), [], 'The unused folder of the app is gone.');
+  const state = await t.service.getAgentState(); assert.ok(state.ok); assert.equal(state.value.runProjectId, chosen.value.id);
+  assert.ok(!(await t.service.moveAgent({ ...move, projectId: chosen.value.id })).ok, 'Only a waiting run moves.');
+});
+test('Files go to the recycle bin only when the user ticked them in the list', async () => {
+  const t = await setup({ director: [remove(['node_modules', 'old\\', '../outside', '.git', 'missing', '.', 'keep.txt', 'node_modules/a']), done] });
+  await mkdir(path.join(t.project, 'node_modules')); await writeFile(path.join(t.project, 'node_modules', 'a'), 'x'.repeat(2_000)); await writeFile(path.join(t.root, 'outside'), 'x');
+  await mkdir(path.join(t.project, 'old')); execFileSync('git', ['init', '-q', path.join(t.project, 'old')]); await writeFile(path.join(t.project, 'old', 'only-here.txt'), 'x'); await writeFile(path.join(t.project, 'keep.txt'), 'x');
+  await writeFile(path.join(t.project, '.git', 'info', 'exclude'), 'node_modules\n');
+  const waiting = await t.start({ acceptWarnings: true }); assert.equal(waiting.status, 'waiting_user'); assert.equal(waiting.questions[0]!.source, 'removal');
+  const offered = Object.fromEntries(waiting.removal!.map((item) => [item.path, item])); assert.deepEqual(Object.keys(offered).sort(), ['keep.txt', 'node_modules', 'old']);
+  assert.equal(offered.node_modules!.bytes, 2_000); assert.equal(offered.node_modules!.unsaved, false); assert.equal(offered.old!.unsaved, true); assert.equal(offered['keep.txt']!.unsaved, true, 'Git has no copy of it.');
+  assert.deepEqual(t.trashed, [], 'A list alone removes nothing.');
+  for (const paths of [[], ['../outside'], ['node_modules/a'], ['missing'], ['keep.txt', 'keep.txt'], 'keep.txt']) assert.deepEqual(await t.service.removeAgentFiles({ runId: waiting.id, paths: paths as string[] }), { ok: false, code: 'invalid' });
+  assert.ok((await t.service.removeAgentFiles({ runId: waiting.id, paths: ['node_modules'] })).ok);
+  const ended = await t.settled(); assert.equal(ended.status, 'completed', JSON.stringify(ended)); assert.equal(ended.removal, undefined); assert.equal(ended.historySave, 'saved');
+  assert.deepEqual(t.trashed, [path.join(t.project, 'node_modules')]); assert.deepEqual((await readdir(t.project)).sort(), ['.git', 'keep.txt', 'old']);
+  assert.match(ended.questions[0]!.answer!, /휴지통으로 옮겼습니다: node_modules\n.*남기기로.*old/);
+  // An answer in words removes nothing, and a list without a real path is only a question.
+  const said = await setup({ director: [remove(['keep.txt']), remove(['nothing']), done] }); await writeFile(path.join(said.project, 'keep.txt'), 'x');
+  const asked = await said.start({ acceptWarnings: true }); await said.service.answerAgent({ runId: asked.id, answer: '지워', commands: [] });
+  const next = await said.settled(); assert.equal(next.status, 'waiting_user'); assert.equal(next.removal, undefined); assert.equal(next.questions[1]!.source, 'director'); assert.deepEqual(said.trashed, []);
+});
+test('A folder is measured by the app, and links never lead out of it', async () => {
+  const t = await setup({}, { git: false }); const outside = path.join(t.root, 'outside'); await mkdir(outside); await writeFile(path.join(outside, 'secret'), 'x'.repeat(9_000_000));
+  await mkdir(path.join(t.project, 'app', 'node_modules'), { recursive: true }); await writeFile(path.join(t.project, 'app', 'node_modules', 'a.js'), 'x'.repeat(3_000_000));
+  await symlink(outside, path.join(t.project, 'link'), 'junction');
+  const survey = await surveyFolder(t.project); assert.match(survey, /^app\/ 3MB \d{4}-\d\d-\d\d\nOften regenerable:\napp\/node_modules\/ 3MB$/);
+  for (const item of ['link', 'link/secret', '', '.', '..', '../outside', outside, 'app/../../outside', '.git/config', 'app/.GIT', 7]) assert.equal(await insideFolder(t.project, item), undefined, String(item));
+  assert.equal(await insideFolder(t.project, 'app/node_modules'), path.join(t.project, 'app', 'node_modules'));
+  assert.deepEqual(await describeRemoval(t.project, ['app', 'app/node_modules']), [{ path: 'app', directory: true, bytes: 3_000_000, partial: false, unsaved: false }]);
+  // Not completely measured: the user is warned.
+  assert.equal((await describeRemoval(t.project, ['app'], undefined, -1))[0]!.unsaved, true);
+});
+test('Naming candidates is not an instruction to remove them', () => {
+  for (const text of ['폴더별 삭제 후보를 찾아 보고하세요', 'List the deletion candidates among the folders']) assert.equal(needsApproval(text), false, text);
+  for (const text of ['삭제 후보 폴더를 지우세요', '삭제 후보를 찾고 그 폴더를 삭제하세요', 'Delete the deletion candidates in these folders']) assert.equal(needsApproval(text), true, text);
+  assert.equal(parseDecision({ decision: 'remove', reason: 'x', nextInstruction: '', paths: ['a'] }), undefined); assert.deepEqual(parseDecision({ decision: 'remove', reason: 'x', nextInstruction: '', paths: ['a'] }, 1, true)?.paths, ['a']);
+  assert.equal(parseDecision({ decision: 'remove', reason: 'x', nextInstruction: '', paths: [] }, 1, true), undefined); assert.equal(parseDecision({ decision: 'done', reason: 'x', nextInstruction: '', paths: ['a'] }, 1, true), undefined);
+});
 test('Start input is validated, and a closed service launches nothing', async () => {
   const t = await setup({}); const input = await t.input();
   for (const change of [{ maxRounds: -1 }, { maxRounds: 31 }, { maxRounds: 1.5 }, { language: 'fr' }, { settings: team() }, { settings: team(worker(), worker(), worker(), worker()) },
@@ -335,7 +390,7 @@ test('Agent IPC accepts only the exact main frame, and renderers cannot forge ag
   const removeAgent = registerAgentIpc(ipc, contents as never, 'file:///app', t.service);
   const removeHistory = registerHistoryIpc(ipc, contents as never, 'file:///app', t.store);
   const trusted = { sender: contents, senderFrame: mainFrame };
-  const names = [...handlers.keys()].filter((name) => name.includes(':agent:')); assert.equal(names.length, 13);
+  const names = [...handlers.keys()].filter((name) => name.includes(':agent:')); assert.equal(names.length, 15);
   for (const name of names) {
     for (const event of [{ sender: {}, senderFrame: mainFrame }, { sender: contents, senderFrame: { url: 'file:///app' } }])
       assert.deepEqual(await handlers.get(name)!(event), { ok: false, code: 'forbidden' });
@@ -494,7 +549,7 @@ test('Codex can do the work, inside its sandbox, and risky commands it ran are s
     const run = await t.start({ settings: team(worker({ kind: 'codex', model: 'gpt-6-luna', permission })) });
     assert.equal(run.status, 'completed'); assert.equal(run.historySave, 'saved');
     assert.deepEqual(run.rounds.map(({ report, worker, kind, model }) => [report, worker, kind, model]), [['Codex 보고', 1, 'codex', 'gpt-6-luna']]);
-    assert.deepEqual(run.usage, { input: 301, output: 21 });
+    assert.deepEqual(run.usage, { input: 301, output: 21, cached: 100 });
     const calls = (await t.state()).calls!; const work = calls.find((call) => call.role === 'executor')!; const args = work.args.join(' ');
     assert.equal(work.kind, 'codex'); assert.equal(work.cwd, t.project); assert.match(args, permission === 'read' ? /--sandbox read-only/ : /--sandbox workspace-write/);
     assert.match(args, /--model gpt-6-luna/); assert.doesNotMatch(args, /dangerously|danger-full-access|작업/); assert.deepEqual(work.env.filter((name) => /API_KEY|AUTH_TOKEN|BASE_URL/.test(name)), []);
@@ -527,7 +582,7 @@ test('One director hands each step to one of several workers', async () => {
     const first = calls[0]!; const prompt = JSON.parse(first.input.slice(first.input.lastIndexOf('{"goal"')));
     assert.deepEqual(prompt.workers.map((item: { id: number; tool: string; model: string }) => [item.id, item.tool, item.model]), [[1, 'Claude Code', 'haiku'], [2, 'Codex', 'gpt-6-luna'], [3, 'Claude Code', 'opus']]);
     const schema = director === 'codex' ? JSON.parse(first.schema!) : JSON.parse(first.args[first.args.indexOf('--json-schema') + 1]!);
-    assert.deepEqual(schema.required, ['decision', 'reason', 'nextInstruction', 'worker']); assert.deepEqual(schema.properties.worker.enum, [1, 2, 3]);
+    assert.deepEqual(schema.required, ['decision', 'reason', 'nextInstruction', 'worker', 'paths']); assert.deepEqual(schema.properties.worker.enum, [1, 2, 3]);
   }
   for (const decision of [go('일').decision, { ...go('일').decision, worker: 4 }, { ...go('일').decision, worker: 0 }, { ...go('일').decision, worker: '1' }]) {
     const t = await setup({ director: [{ decision }, { decision }] }); const run = await t.start({ settings }); assert.equal(run.failure, 'invalid_json'); assert.equal(run.rounds.length, 0);

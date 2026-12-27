@@ -107,7 +107,7 @@ export function claudeUsage(result: Record<string, unknown>): AgentUsage | undef
   const { input_tokens, cache_creation_input_tokens = 0, cache_read_input_tokens = 0, output_tokens } = result.usage;
   const counts = [input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens];
   if (!counts.every((count) => Number.isSafeInteger(count) && (count as number) >= 0)) return undefined;
-  return { input: (input_tokens as number) + (cache_creation_input_tokens as number) + (cache_read_input_tokens as number), output: output_tokens as number };
+  return { input: (input_tokens as number) + (cache_creation_input_tokens as number) + (cache_read_input_tokens as number), output: output_tokens as number, cached: cache_read_input_tokens as number };
 }
 
 export function denialLabels(value: unknown): string[] {

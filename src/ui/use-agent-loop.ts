@@ -19,6 +19,7 @@ export function useAgentLoop() {
   const [loggingIn, setLoggingIn] = useState<DirectorKind>();
   const [project, setProject] = useState<AgentProject>();
   const [hasFolder, setHasFolder] = useState(false);
+  const [runProjectId, setRunProjectId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const lock = useRef(false);
@@ -31,7 +32,7 @@ export function useAgentLoop() {
   const refresh = useCallback(async () => {
     const reply = await window.seohoKimLoop?.getAgentState?.().catch(() => undefined);
     if (!reply?.ok) return;
-    setRun(reply.value.run); setHasFolder(!!reply.value.hasFolder);
+    setRun(reply.value.run); setHasFolder(!!reply.value.hasFolder); setRunProjectId(reply.value.runProjectId);
     // After a reload (a language change) the folder chosen earlier is still selected in main.
     setProject((current) => current ?? reply.value.project);
   }, []);
@@ -57,7 +58,7 @@ export function useAgentLoop() {
     return false;
   }
   const bridge = window.seohoKimLoop;
-  return { accounts, loggingIn, run, project, hasFolder, busy, error,
+  return { accounts, loggingIn, run, project, hasFolder, runProjectId, busy, error,
     checkAccounts: () => call(() => bridge?.getAgentAccounts(), setAccounts),
     login: async (kind: DirectorKind) => {
       setLoggingIn(kind); cancelled.current = false;
@@ -78,6 +79,8 @@ export function useAgentLoop() {
       setError(messages.account);
     },
     answer: (answer: string, commands: string[]) => call(() => bridge?.answerAgent({ runId: run!.id, answer, commands }), setRun),
+    move: (projectId: string, answer: string, acceptWarnings: boolean) => call(() => bridge?.moveAgent({ runId: run!.id, projectId, answer, acceptWarnings }), setRun),
+    removeFiles: (paths: string[]) => call(() => bridge?.removeAgentFiles({ runId: run!.id, paths }), setRun),
     update: (plan: AgentPlan) => call(() => bridge?.updateAgent({ runId: run!.id, ...plan }), setRun),
     resume: () => call(() => bridge?.resumeAgent(run!.id)),
     stop: () => call(() => bridge?.stopAgent(run!.id)),
