@@ -69,7 +69,9 @@ export const en: Record<string, string> = {
   '설치된 CLI 버전이 필요한 옵션을 지원하지 않습니다.': 'The installed CLI version does not support the required options.',
   '실행 중인 CLI의 종료를 확인하지 못했습니다. 앱을 종료한 뒤 확인해주세요.': 'The running CLI could not be confirmed as stopped. Quit the app and check.',
   '앱을 종료하는 중입니다.': 'The app is closing.',
-  '입력 또는 선택한 폴더를 확인해주세요. 드라이브 루트와 사용자 홈 폴더는 선택할 수 없습니다.': 'Check your input and the chosen folder. A drive root or your home folder cannot be chosen.',
+  '입력한 내용을 확인해주세요.': 'Check what you entered.',
+  '드라이브 전체(C:)와 사용자 폴더 전체는 고를 수 없습니다. 바탕화면처럼 그 안의 폴더를 고르거나, 폴더 없이 시작해주세요.':
+    'A whole drive (C:) or your whole user folder cannot be chosen. Choose a folder inside it, such as the desktop, or start without a folder.',
   '이미 진행 중인 작업이 있거나 이전 CLI의 종료를 확인하지 못했습니다.': 'Something is already running, or an earlier CLI could not be confirmed as stopped.',
   '구독 계정 연결을 확인해주세요. 위의 구독 계정에서 로그인할 수 있습니다.': 'Check your subscription accounts. You can sign in at the top of this page.',
   '허용되지 않은 화면에서 보낸 요청입니다.': 'The request came from a screen that is not allowed.',
@@ -243,14 +245,15 @@ export const en: Record<string, string> = {
   // Agent loop: who directs, who works, permissions, limits
   '로그인은 공식 CLI가 브라우저에서 처리하며, 이 앱은 비밀번호나 토큰을 읽거나 저장하지 않습니다. 쓰려는 곳의 계정만 로그인하면 됩니다.':
     'The official CLI signs you in through your browser. This app never reads or stores a password or token. Sign in only to the accounts you want to use.',
-  '{0} 로그인': 'sign in to {0}', '구독 계정 확인': 'checking the accounts', '프로젝트 폴더 선택': 'choose the project folder', '프로젝트 경고 확인': 'confirm the project warning',
+  '{0} 로그인': 'sign in to {0}', '구독 계정 확인': 'checking the accounts', '폴더 경고에 체크': 'tick the folder warning',
   '허용할 명령 고치기': 'fix the allowed commands',
   '한 번 맡기면, 끝날 때까지 이어갑니다.': 'Hand it over once. It keeps going until it is done.',
   '지시하는 곳이 지시문을 쓰고, 작업하는 곳이 실행해 보고합니다. 보고를 검토해 다음 지시를 내리는 일을 자동으로 반복합니다.':
     'The director writes an instruction, a worker carries it out and reports. Reviewing the report and writing the next instruction repeats automatically.',
   '누가 지시하고, 누가 작업할까요?': 'Who directs, and who works?', 'Claude Code에 허용할 명령 (한 줄에 하나)': 'Commands Claude Code may run (one per line)',
   '적은 명령만 글자 그대로 실행합니다. 허용한 명령은 에이전트가 고친 스크립트도 실행할 수 있습니다.': 'Only the listed commands run, exactly as written. An allowed command can also run scripts the agent has edited.',
-  '어느 폴더에서 작업할까요?': 'Which folder is the work in?', '작업하는 곳은 이 폴더 안에서만 실행합니다.': 'Workers act only inside this folder.',
+  '작업할 폴더가 있나요? (선택)': 'Is there a folder to work in? (optional)', '폴더 없이 하기': 'Work without a folder', '작업 폴더 열기': 'Open the work folder', '작업 폴더': 'Work folder',
+  '고르지 않아도 됩니다. 파일이 필요하면 문서 폴더의 SeohoKim Loop 안에 새 폴더를 만들어 작업합니다.': 'You can skip this. If files are needed, the work is done in a new folder inside SeohoKim Loop in your Documents.', '작업하는 곳은 이 폴더 안에서만 실행합니다.': 'Workers act only inside this folder.',
   '{0}에게 맡길 일을 적으세요': 'Tell {0} what you want', '먼저 마쳐야 할 설정': 'Finish the setup first', '맡길 일': 'What you want done', '이렇게 되면 완성': 'It is done when',
   '구독 사용량을 씁니다. 맡긴 일, 보고, 바뀐 파일 이름이 지시하는 곳에 전송됩니다.': 'This uses your subscriptions. Your request, the reports and the names of changed files are sent to the director.',
   '확인이 필요합니다.': 'Your answer is needed.', '답변하면 이어서 진행합니다.': 'The run continues once you answer.',

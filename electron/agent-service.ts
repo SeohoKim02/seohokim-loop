@@ -7,12 +7,15 @@ import type { CodexCliProvider } from './providers/codex-cli.ts';
 import { agentTexts, directorRules, workerCommands } from './agent-prompts.ts';
 import { agentFailure, AgentLoop } from './agent-loop.ts';
 import type { AgentTiming } from './agent-loop.ts';
-import { readGitState, resolveProject } from './agent-project.ts';
+import { createWorkFolder, isFolder, listWork, readGitState, removeIfEmpty, resolveProject } from './agent-project.ts';
 import type { GitState } from './agent-project.ts';
 import type { ClaudeCode } from './claude-code.ts';
 
 export interface AgentServiceOptions {
   selectFolder: () => Promise<string | undefined>;
+  /** Where the folders of runs without a chosen folder are made. */
+  workRoot: () => string;
+  openFolder: (directory: string) => Promise<void>;
   claude: Pick<ClaudeCode, 'direct' | 'execute' | 'account' | 'login'>;
   codex: { decide(input: string, schema: object, choice: ModelChoice, signal: AbortSignal): Promise<{ output: string; usage?: AgentUsage }>;
     work: CodexCliProvider['work']; account(): Promise<void>; login(signal: AbortSignal): Promise<void> };
@@ -38,6 +41,8 @@ export class AgentService implements AgentBridge {
   #project?: { id: string; directory: string };
   #described?: AgentProject;
   #loop?: AgentLoop;
+  /** The folder of `#loop`. */
+  #folder?: string;
   #busy = false;
   #updating = false;
   #closed = false;
@@ -49,8 +54,10 @@ export class AgentService implements AgentBridge {
   constructor(options: AgentServiceOptions) { this.#options = options; this.#gitState = options.gitState ?? readGitState; }
   get pending(): boolean { return this.#busy || this.#updating || !!this.#login || !!this.#loop && (this.#loop.active || this.#loop.snapshot.historySave === 'saving'); }
 
-  async getAgentState(): Promise<AgentReply<{ run?: AgentRun; project?: AgentProject }>> {
-    return { ok: true, value: { ...(this.#loop ? { run: this.#loop.snapshot } : {}), ...(this.#described ? { project: this.#described } : {}) } };
+  async getAgentState(): Promise<AgentReply<{ run?: AgentRun; project?: AgentProject; hasFolder?: boolean }>> {
+    // The run is read before the folder: an ended run never comes with an outdated answer about its folder.
+    const run = this.#loop?.snapshot;
+    return { ok: true, value: { ...(run ? { run, hasFolder: !!this.#folder && await isFolder(this.#folder) } : {}), ...(this.#described ? { project: this.#described } : {}) } };
   }
   private async account(kind: DirectorKind): Promise<AccountState> { return this.#known[kind] = await this.check(kind); }
   private async check(kind: DirectorKind): Promise<AccountState> {
@@ -110,35 +117,48 @@ export class AgentService implements AgentBridge {
       const selected = await this.#options.selectFolder();
       if (!selected) return { ok: true, value: null };
       const directory = await resolveProject(selected);
-      if (!directory) return refuse('invalid');
+      if (!directory) return refuse('folder');
       const project = { id: randomUUID(), directory };
       const described = await this.describe(project);
       this.#project = project; this.#described = described;
       return { ok: true, value: described };
     });
   }
+  clearAgentProject(): Promise<AgentReply<null>> {
+    return this.exclusive(async () => { this.#project = undefined; this.#described = undefined; return { ok: true, value: null }; });
+  }
+  async openAgentFolder(runId: string): Promise<AgentReply<null>> {
+    if (!this.#loop || !this.#folder || this.#loop.snapshot.id !== runId || !await isFolder(this.#folder)) return refuse('invalid');
+    await this.#options.openFolder(this.#folder);
+    return { ok: true, value: null };
+  }
   startAgent(input: AgentStartInput): Promise<AgentReply<AgentRun>> {
     return this.exclusive(async () => {
       if (!fields(input, ['projectId', 'director', 'settings', 'language', 'goal', 'criteria', 'maxRounds', 'commands', 'acceptWarnings'])
         || (input.director !== 'codex' && input.director !== 'claude') || !parseSettings(input.director, input.settings) || (input.language !== 'ko' && input.language !== 'en') || !text(input.goal, AGENT_TEXT.goal) || !text(input.criteria, AGENT_TEXT.criteria)
         || !validRounds(input.maxRounds) || !commandList(input.commands) || typeof input.acceptWarnings !== 'boolean'
-        || !this.#project || input.projectId !== this.#project.id) return refuse('invalid');
-      const { directory } = this.#project; const { director, language } = input; const settings = parseSettings(director, input.settings)!;
+        || (input.projectId !== null && input.projectId !== this.#project?.id)) return refuse('invalid');
+      const chosen = input.projectId === null ? undefined : this.#project; const { director, language } = input; const settings = parseSettings(director, input.settings)!;
       const request = { director, settings, language, goal: input.goal, criteria: input.criteria, maxRounds: input.maxRounds, commands: [...input.commands] };
       const accepted = input.acceptWarnings;
       // Re-read at start: the folder may have changed since it was selected.
-      const project = this.#described = await this.describe(this.#project);
-      if (project.warnings.length && !accepted) return { ok: false, code: 'warning', project };
+      if (chosen) {
+        const project = this.#described = await this.describe(chosen);
+        if (project.warnings.length && !accepted) return { ok: false, code: 'warning', project };
+      }
       // Every sign-in the run needs is verified before anything is spent.
       const states = await Promise.all(kindsUsed(director, settings).map((kind) => this.account(kind)));
       if (states.some((state) => state !== 'ready')) return refuse('account');
       if (this.#closed) return refuse('closed');
       const { claude, codex, save, onStatus, timing } = this.#options;
+      // Made last, so a refused start leaves nothing behind.
+      const directory = chosen?.directory ?? await createWorkFolder(this.#options.workRoot());
+      this.#folder = directory;
       const noReport = agentTexts[language].noReport;
-      this.#loop = new AgentLoop({ ...request, projectName: project.name }, {
+      this.#loop = new AgentLoop({ ...request, projectName: path.basename(directory).toWellFormed() }, {
         // The director, the workers and their models are read from the run each time: they can be changed while it runs.
         direct: async (run, prompt, signal) => {
-          const workers = run.settings.workers.length; const rules = directorRules(language, workers); const schema = decisionSchema(workers);
+          const workers = run.settings.workers.length; const rules = directorRules(language, workers, !chosen); const schema = decisionSchema(workers);
           const choice = { model: run.settings.directorModel, effort: run.settings.directorEffort };
           return run.director === 'claude' ? claude.direct(prompt, rules, schema, choice, signal)
             : codex.decide(`${rules}\n\n${prompt}`, schema, choice, signal).then(({ output, usage }) => ({ answer: output, usage }));
@@ -148,8 +168,9 @@ export class AgentService implements AgentBridge {
           return worker.kind === 'claude' ? claude.execute(directory, prompt, noReport, choice, workerCommands(run, worker), signal)
             : codex.work(directory, prompt, noReport, choice, signal);
         },
-        evidence: async (signal) => (await this.#gitState(directory, signal)).status || agentTexts[language].noEvidence,
-        save, status: onStatus,
+        evidence: async (signal) => (chosen ? (await this.#gitState(directory, signal)).status : await listWork(directory, signal)) || agentTexts[language].noEvidence,
+        // A task that needed no file leaves no empty folder behind.
+        save: async (run) => { if (!chosen) await removeIfEmpty(directory); await save(run); }, status: onStatus,
       }, timing);
       return { ok: true, value: this.#loop.snapshot };
     });

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, safeStorage } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, safeStorage, shell } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ProviderRuntime } from './provider-runtime.ts';
@@ -90,6 +90,9 @@ async function createWindow(): Promise<void> {
   };
   const agent = new AgentService({ claude: new ClaudeCode(), codex: agentCodex, onStatus, install: (kind, signal) => installCli(kind, signal),
     selectFolder: async () => (await dialog.showOpenDialog(window, { title: '프로젝트 폴더 선택 · Select the project folder', properties: ['openDirectory'] })).filePaths[0],
+    // Where a run without a chosen folder works: Documents, so the user finds the result.
+    workRoot: () => path.join(app.getPath('documents'), 'SeohoKim Loop'),
+    openFolder: async (directory) => { if (await shell.openPath(directory)) throw new Error('The folder could not be opened.'); },
     save: async (run) => { await history.save(agentHistory(run)); } });
   const removeAgentIpc = registerAgentIpc(ipcMain, window.webContents, rendererUrl, agent);
   // Quitting waits once for running CLIs to stop and for records to be written. After that nothing may hold the app open.

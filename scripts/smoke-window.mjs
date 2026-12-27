@@ -14,7 +14,7 @@ export async function enabled(locator, timeoutMs = 15_000) {
 /** Everything the preload script exposes to the page, and nothing else. */
 export const bridgeMethods = ['cancelExecution', 'deleteHistory', 'executeProvider', 'exportMarkdown', 'getConfiguration', 'getHistory', 'listHistory', 'listProviders', 'removeConfiguration',
   'saveConfiguration', 'saveHistory', 'selectOllamaModel', 'selectTextFiles', 'testConnection',
-  'answerAgent', 'cancelAgentLogin', 'getAgentAccounts', 'getAgentState', 'loginAgent', 'resumeAgent', 'retryAgentSave', 'selectAgentProject', 'startAgent', 'stopAgent', 'updateAgent'].sort();
+  'answerAgent', 'cancelAgentLogin', 'clearAgentProject', 'getAgentAccounts', 'getAgentState', 'loginAgent', 'openAgentFolder', 'resumeAgent', 'retryAgentSave', 'selectAgentProject', 'startAgent', 'stopAgent', 'updateAgent'].sort();
 
 // The app opens on the agent loop. The older checks drive the Loop page, so their first window is taken there.
 function onLoopPage(desktop, options) {

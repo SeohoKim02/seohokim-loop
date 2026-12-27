@@ -22,7 +22,7 @@ you ─ request ─▶ director ─ instruction ─▶ worker ─ work report �
 | Role | Choices | What it does |
 | --- | --- | --- |
 | Director | **Claude** or **ChatGPT** | Writes the instructions and reviews the reports. It cannot read or change files. |
-| Worker | **Claude Code** or **Codex** (1 to 3) | Does the actual work inside the folder you choose, and reports. |
+| Worker | **Claude Code** or **Codex** (1 to 3) | Does the actual work inside the folder you choose (or a new one), and reports. |
 
 Any combination works. For example: ChatGPT directs and Claude Code works, or Claude directs while Claude Code and Codex share the work.
 
@@ -44,14 +44,14 @@ If the button cannot install it, run this in PowerShell and press **Check again*
 ## How to use it
 
 1. **Who directs, and who works?** Choose the director, the workers, their models and permissions, and when to stop.
-2. **Which folder is the work in?** Choose the project folder. Workers act only inside it.
+2. **Is there a folder to work in? (optional)** Choose one only to work on existing files. Workers act only inside it. Without one, the work is done in a new folder inside `SeohoKim Loop` in your Documents, which is removed if no file was made. A whole drive or your whole user folder cannot be chosen.
 3. **Tell the director what you want.** Describe the task and what "done" means, then press **Start**.
 
-Step 3 stays locked until steps 1 and 2 are complete. Once started, every round shows its instruction, report and verdict.
+Step 3 stays locked until the accounts it needs are connected and any folder warning is confirmed. Once started, every round shows its instruction, report and verdict.
 
 ## Screens
 
-Decide **① who directs and who works, ② in which folder, ③ what you want done**, and you can start.
+Decide **① who directs and who works, ② a folder to work in (optional), ③ what you want done**, and you can start.
 
 <img src="docs/images/setup-en.png" alt="Setup: director and workers, models, permissions, when to stop, the folder and the request" width="760">
 
