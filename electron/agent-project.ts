@@ -44,12 +44,17 @@ async function findGit(env: NodeJS.ProcessEnv): Promise<string | undefined> {
   }
   return undefined;
 }
-export async function readGitState(project: string, signal?: AbortSignal): Promise<GitState> {
+/** Runs git in a folder. Undefined without git. Nothing it does here changes a file. */
+export async function gitIn(project: string, signal?: AbortSignal) {
   const env = { ...claudeEnvironment(process.env), GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' };
   const file = await findGit(env);
-  if (!file) return { changedFiles: 0, warnings: ['git_unavailable'], status: '' };
-  const git = (...args: string[]) => runCliProcess({ file, prefix: [] }, ['-C', project, '-c', 'core.fsmonitor=false', '-c', 'core.quotepath=false', ...args],
+  if (!file) return undefined;
+  return (...args: string[]) => runCliProcess({ file, prefix: [] }, ['-C', project, '-c', 'core.fsmonitor=false', '-c', 'core.quotepath=false', ...args],
     { cwd: tmpdir(), env, signal, timeoutMs: 20_000, stdoutLimit: 8 * 1_048_576 });
+}
+export async function readGitState(project: string, signal?: AbortSignal): Promise<GitState> {
+  const git = await gitIn(project, signal);
+  if (!git) return { changedFiles: 0, warnings: ['git_unavailable'], status: '' };
   const inside = await git('rev-parse', '--is-inside-work-tree');
   if (inside.code !== 0 || inside.stdout.trim() !== 'true') return { changedFiles: 0, warnings: ['not_git'], status: '' };
   const status = await git('status', '--porcelain', '--untracked-files=all', '--', '.');

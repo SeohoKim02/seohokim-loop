@@ -92,6 +92,8 @@ async function createWindow(): Promise<void> {
     selectFolder: async () => (await dialog.showOpenDialog(window, { title: '프로젝트 폴더 선택 · Select the project folder', properties: ['openDirectory'] })).filePaths[0],
     // Where a run without a chosen folder works: Documents, so the user finds the result.
     workRoot: () => path.join(app.getPath('documents'), 'SeohoKim Loop'),
+    // Recoverable: a removal is never permanent deletion.
+    trash: (target) => shell.trashItem(target),
     openFolder: async (directory) => { if (await shell.openPath(directory)) throw new Error('The folder could not be opened.'); },
     save: async (run) => { await history.save(agentHistory(run)); } });
   const removeAgentIpc = registerAgentIpc(ipcMain, window.webContents, rendererUrl, agent);

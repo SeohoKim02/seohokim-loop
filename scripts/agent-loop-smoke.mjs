@@ -1,7 +1,7 @@
 // Drives the real Electron UI with fake CLIs. No model calls.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,11 +21,14 @@ const resetsAt = Math.floor(Date.now() / 1000) + 2 * 3600;
 const windows = { status: 'rejected', resetsAt, rateLimitType: 'five_hour', unifiedWindows: { five_hour: { utilization: 1, resetsAt, status: 'rejected' }, seven_day: { utilization: 0.4, resetsAt: resetsAt + 86_400, status: 'allowed' } } };
 await writeFile(state, JSON.stringify({ auth: { loggedIn: false }, windows,
   director: [pick('README에 사용법을 추가하세요.', '사용법이 없습니다.', 1), pick('테스트로 확인하세요.', '확인 결과가 없습니다.', 2),
-    { decision: { decision: 'done', reason: '기준을 충족했습니다.', nextInstruction: '', worker: 1 } }, pick('문장을 다듬으세요.', '더 다듬을 수 있습니다.', 1), pick('답을 쓰세요.', '답이 없습니다.', 1)],
+    { decision: { decision: 'done', reason: '기준을 충족했습니다.', nextInstruction: '', worker: 1 } }, pick('문장을 다듬으세요.', '더 다듬을 수 있습니다.', 1),
+    { decision: { decision: 'ask_user', reason: '정리할 폴더를 지정해 주세요.', nextInstruction: '', worker: 1 } },
+    { decision: { decision: 'remove', reason: '다시 만들 수 있는 폴더입니다.', nextInstruction: '', worker: 1, paths: ['node_modules', 'draft.txt'] } },
+    { decision: { decision: 'done', reason: '고른 항목을 정리했습니다.', nextInstruction: '', worker: 1 } }, pick('답을 쓰세요.', '답이 없습니다.', 1)],
   executor: [{ report: 'README를 수정했습니다. <b>태그</b>', denied: ['npm test'] }, { report: '테스트가 통과했습니다.', ran: ['bash -lc "npm test"'] }, limit, { hang: true }, { hang: true }] }));
 // Test-only injection before loading main. The product accepts no fake CLI path.
 await writeFile(entry, `const Module=require('node:module'); const original=Module._load; const {app,dialog,shell}=require('electron');
-app.setPath('documents',${JSON.stringify(path.join(profile, 'documents'))}); shell.openPath=async(directory)=>{require('node:fs').writeFileSync(${JSON.stringify(path.join(profile, 'opened'))},directory);return '';};
+app.setPath('documents',${JSON.stringify(path.join(profile, 'documents'))}); shell.trashItem=async(target)=>{require('node:fs').renameSync(target,${JSON.stringify(path.join(profile, 'trashed'))});}; shell.openPath=async(directory)=>{require('node:fs').writeFileSync(${JSON.stringify(path.join(profile, 'opened'))},directory);return '';};
 const command=(kind)=>async()=>({file:${JSON.stringify(process.execPath)},prefix:[${JSON.stringify(path.join(root, 'tests/fixtures/agent-cli.mjs'))},kind,${JSON.stringify(state)}]});
 const {ClaudeCode}=require(${JSON.stringify(path.join(root, 'dist-electron/electron/claude-code.js'))});
 const codex=require(${JSON.stringify(path.join(root, 'dist-electron/electron/providers/codex-cli.js'))});
@@ -117,7 +120,7 @@ try {
   await page.locator('[data-testid="agent-run"][data-status="completed"]').waitFor();
   assert.equal(await page.getByTestId('agent-round').count(), 2);
   // Three reviews and one task by the fake Claude (150 in / 10 out each), one task by the fake Codex (1 / 1).
-  assert.equal(await page.getByTestId('agent-usage').textContent(), '사용 토큰: 입력 601 · 출력 41');
+  assert.equal(await page.getByTestId('agent-usage').textContent(), '사용 토큰: 새 입력 401 · 캐시에서 다시 읽음 200 · 출력 41');
   assert.match(await page.locator('[data-round="1"] summary').textContent(), /1회차 · Claude Code opus · 보고 받음/);
   assert.match(await page.locator('[data-round="2"][data-worker="2"] summary').textContent(), /2회차 · Codex  · 보고 받음 · 판정: 완료/);
   assert.equal(await page.locator('[data-round="1"] [data-testid="agent-report"]').textContent(), 'README를 수정했습니다. <b>태그</b>');
@@ -150,6 +153,19 @@ try {
   await page.getByRole('button', { name: '작업 중지', exact: true }).click();
   await page.locator('[data-testid="agent-run"][data-status="cancelled"]').waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
+
+  // The user's own files: the folder is chosen while the run waits, and only what is ticked goes to the recycle bin.
+  await page.getByRole('button', { name: '폴더 없이 하기' }).click(); await page.getByText('고르지 않아도 됩니다.', { exact: false }).waitFor();
+  await mkdir(path.join(project, 'node_modules')); await writeFile(path.join(project, 'node_modules', 'a.js'), 'x'.repeat(2_000_000));
+  await start.click(); await page.getByTestId('agent-pending').getByText('정리할 폴더를 지정해 주세요.').waitFor();
+  await page.getByTestId('agent-answer').getByRole('button', { name: '내 폴더 지정' }).click(); await page.getByTestId('agent-next-folder').getByText('sample-project').waitFor();
+  const go = page.getByRole('button', { name: '이 폴더에서 계속' }); assert.equal(await go.isDisabled(), true, 'The warning of the folder comes first.');
+  await page.getByTestId('agent-answer').getByTestId('agent-warning').getByRole('checkbox').check(); await shot('agent-move'); await go.click();
+  const removal = page.getByTestId('agent-removal'); await removal.waitFor(); assert.equal(await removal.locator('input:checked').count(), 0, 'Nothing is ticked at first.');
+  assert.equal(await removal.locator('.primary-button').isDisabled(), true); await removal.locator('li').filter({ hasText: 'node_modules/' }).getByRole('checkbox').check(); await shot('agent-removal');
+  await removal.getByRole('button', { name: '고른 1개를 휴지통으로 (2 MB)' }).click();
+  await page.locator('[data-testid="agent-run"][data-status="completed"]').waitFor(); await page.getByText('휴지통으로 옮겼습니다: node_modules', { exact: false }).waitFor();
+  assert.deepEqual((await readdir(project)).sort(), ['.git', 'draft.txt']); assert.equal((await readdir(path.join(profile, 'trashed'))).length, 1);
 
   // The same without a folder: a new one is made in Documents and can be opened from the run.
   await page.getByRole('button', { name: '폴더 없이 하기' }).click(); await page.getByText('고르지 않아도 됩니다.', { exact: false }).waitFor();
@@ -184,11 +200,11 @@ try {
   await page.getByRole('button', { name: '한국어', exact: true }).click(); await page.getByRole('heading', { name: '누가 지시하고, 누가 작업할까요?' }).waitFor();
   if (process.platform === 'win32') {
     await page.getByRole('button', { name: '기록', exact: true }).click();
-    const card = page.getByTestId('history').locator('article').filter({ hasText: '완료 · 에이전트 반복' });
+    const card = page.getByTestId('history').locator('article').filter({ hasText: '완료 · 에이전트 반복' }).last();
     await card.getByRole('button', { name: '기록 열기' }).click();
     await page.getByTestId('history-detail').getByText('기준을 충족했습니다.').waitFor();
   }
   assert.deepEqual(errors, []);
-  console.log('PASS: setup before request, no folder needed, four tools, several workers, permissions, stop conditions, denial, answer, completion, usage-limit wait, change while running, stop, Korean and English, history state. No model calls.');
+  console.log('PASS: setup before request, no folder needed, folder chosen while waiting, removal by choice, four tools, several workers, permissions, stop conditions, denial, answer, completion, usage-limit wait, change while running, stop, Korean and English, history state. No model calls.');
 } catch (error) { console.error(error); process.exitCode = 1; }
 finally { await desktop?.close(); await rm(profile, { recursive: true, force: true, maxRetries: 5 }); }

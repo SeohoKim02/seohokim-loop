@@ -44,7 +44,7 @@ If the button cannot install it, run this in PowerShell and press **Check again*
 ## How to use it
 
 1. **Who directs, and who works?** Choose the director, the workers, their models and permissions, and when to stop.
-2. **Is there a folder to work in? (optional)** Choose one only to work on existing files. Workers act only inside it. Without one, the work is done in a new folder inside `SeohoKim Loop` in your Documents, which is removed if no file was made. A whole drive or your whole user folder cannot be chosen.
+2. **Is there a folder to work in? (optional)** Choose one only to work on existing files. Workers act only inside it. Without one, the work is done in a new folder inside `SeohoKim Loop` in your Documents, which is removed if no file was made. A whole drive or your whole user folder cannot be chosen. You can also choose or change the folder when a run asks you something.
 3. **Tell the director what you want.** Describe the task and what "done" means, then press **Start**.
 
 Step 3 stays locked until the accounts it needs are connected and any folder warning is confirmed. Once started, every round shows its instruction, report and verdict.
@@ -120,10 +120,11 @@ The same task (fix a bug → write a README → record the change, 3 rounds) on 
 
 - No permission-bypass options (`--dangerously-skip-permissions` and the like). Anything not on the list is refused.
 - Instructions that look like deleting, deploying, pushing, paying or sending data out, and any denied permission, are not carried out: the app **asks you first**.
+- For a clean-up the director only proposes candidates. The app checks that they are inside the chosen folder, lists them, and moves **only what you tick to the recycle bin**.
 - A work report is treated as reference material only. Requests inside it are not followed as instructions.
 - `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are never passed to the child processes, and API-key sign-ins are refused.
 - You are warned before starting if the project is not a git repository or has uncommitted changes.
-- The director receives your request, the reports and the names of changed files. The app does not send file contents itself, but a report may quote code.
+- The director receives your request, the reports, the names of changed files and an overview of the chosen folder (names, sizes, dates, git state). The app does not send file contents itself, but a report may quote code.
 - The run stops when the same failure repeats. A temporary error such as a dropped connection is retried once.
 
 ### Limits to know

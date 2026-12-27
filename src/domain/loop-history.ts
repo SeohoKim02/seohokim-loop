@@ -70,7 +70,7 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T {
   if (!allowed.includes(value as T)) throw new HistoryError('invalid');
   return value as T;
 }
-const verdicts = ['continue', 'done', 'ask_user'] as const;
+const verdicts = ['continue', 'done', 'ask_user', 'remove'] as const;
 
 function validateAgent(value: unknown): AgentHistory {
   const data = object(value, ['schemaVersion', 'id', 'title', 'userRequest', 'executionMode', 'createdAt', 'startedAt', 'completedAt', 'status', 'agent']);
@@ -79,7 +79,7 @@ function validateAgent(value: unknown): AgentHistory {
   const director = oneOf(agent.director, ['codex', 'claude'] as const);
   const settings = parseSettings(director, agent.settings);
   if (!settings) throw new HistoryError('invalid');
-  const usage = object(agent.usage, ['input', 'output']);
+  const usage = object(agent.usage, ['input', 'output'], ['cached']);
   const maxRounds = integer(agent.maxRounds, 0, AGENT_ROUNDS_MAX);
   // The limit can be lowered while a run is in progress, so it does not bound the rounds already made.
   const rounds = list(agent.rounds, AGENT_ROUNDS_MAX).map((value, index): AgentRound => {
@@ -94,7 +94,7 @@ function validateAgent(value: unknown): AgentHistory {
   });
   const questions = list(agent.questions, 100).map((value): AgentQuestion => {
     const question = object(value, ['afterRound', 'source', 'reason'], ['answer']);
-    return { afterRound: integer(question.afterRound, 0, rounds.length), source: oneOf(question.source, ['director', 'denied', 'risky'] as const),
+    return { afterRound: integer(question.afterRound, 0, rounds.length), source: oneOf(question.source, ['director', 'denied', 'risky', 'removal'] as const),
       reason: text(question.reason, AGENT_TEXT.instruction), ...(question.answer !== undefined ? { answer: text(question.answer, AGENT_TEXT.answer) } : {}) };
   });
   const allowedCommands = list(agent.allowedCommands, AGENT_COMMANDS_MAX);
@@ -103,7 +103,7 @@ function validateAgent(value: unknown): AgentHistory {
   if ((status === 'failed') !== (agent.failure !== undefined)) throw new HistoryError('invalid');
   const result: AgentHistory = { schemaVersion: 2, id: id(data.id), title: text(data.title, 120), userRequest: text(data.userRequest, AGENT_TEXT.goal),
     executionMode: 'agent', createdAt: date(data.createdAt), startedAt: date(data.startedAt), completedAt: date(data.completedAt), status,
-    agent: { director, settings, language: oneOf(agent.language, ['ko', 'en'] as const), usage: { input: integer(usage.input, 0, Number.MAX_SAFE_INTEGER), output: integer(usage.output, 0, Number.MAX_SAFE_INTEGER) }, retries: integer(agent.retries, 0, 100), projectName: text(agent.projectName, 255), criteria: text(agent.criteria, AGENT_TEXT.criteria),
+    agent: { director, settings, language: oneOf(agent.language, ['ko', 'en'] as const), usage: { input: integer(usage.input, 0, Number.MAX_SAFE_INTEGER), output: integer(usage.output, 0, Number.MAX_SAFE_INTEGER), ...(usage.cached !== undefined ? { cached: integer(usage.cached, 0, Number.MAX_SAFE_INTEGER) } : {}) }, retries: integer(agent.retries, 0, 100), projectName: text(agent.projectName, 255), criteria: text(agent.criteria, AGENT_TEXT.criteria),
       maxRounds, allowedCommands, rounds, questions,
       ...(agent.failure !== undefined ? { failure: oneOf(agent.failure, Object.keys(failureMessages) as (keyof typeof failureMessages)[]) } : {}) } };
   if (result.createdAt > result.startedAt || result.startedAt > result.completedAt) throw new HistoryError('invalid');
@@ -111,7 +111,7 @@ function validateAgent(value: unknown): AgentHistory {
   return result;
 }
 export function agentHistory(run: AgentRun): HistoryRecord {
-  const { id, goal, createdAt, completedAt, status, phase: _phase, historySave: _save, resumeAt: _resume, resetAt: _reset, limitWindow: _window, ...agent } = run;
+  const { id, goal, createdAt, completedAt, status, phase: _phase, historySave: _save, resumeAt: _resume, resetAt: _reset, limitWindow: _window, removal: _removal, ...agent } = run;
   return validateHistory({ schemaVersion: 2, id, title: titleOf(goal), userRequest: goal, executionMode: 'agent',
     createdAt, startedAt: createdAt, completedAt, status, agent });
 }

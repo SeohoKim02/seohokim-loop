@@ -18,6 +18,8 @@ const bridge: ProviderBridge & ResultExportBridge & HistoryBridge & AttachmentBr
   openAgentFolder: (runId) => ipcRenderer.invoke('seohokim-loop:agent:open-folder', runId),
   startAgent: (input) => ipcRenderer.invoke('seohokim-loop:agent:start', input),
   answerAgent: (input) => ipcRenderer.invoke('seohokim-loop:agent:answer', input),
+  moveAgent: (input) => ipcRenderer.invoke('seohokim-loop:agent:move', input),
+  removeAgentFiles: (input) => ipcRenderer.invoke('seohokim-loop:agent:remove-files', input),
   updateAgent: (input) => ipcRenderer.invoke('seohokim-loop:agent:update', input),
   resumeAgent: (runId) => ipcRenderer.invoke('seohokim-loop:agent:resume', runId),
   stopAgent: (runId) => ipcRenderer.invoke('seohokim-loop:agent:stop', runId),

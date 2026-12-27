@@ -1,5 +1,6 @@
 import { ProviderError } from '../src/providers/provider-error.ts';
 import type { ProviderErrorCode } from '../src/providers/provider-error.ts';
+import type { AgentUsage } from '../src/domain/agent-loop.ts';
 import { resetTime, UsageLimitError } from './usage-limit.ts';
 
 // Classification consumes bounded private diagnostics; only fixed codes leave main.
@@ -19,12 +20,12 @@ export function cliError(text: string): ProviderError {
 }
 
 /** Token counts of an already validated event stream. Missing or malformed counts are left out. */
-export function codexUsage(stdout: string): { input: number; output: number } | undefined {
+export function codexUsage(stdout: string): AgentUsage | undefined {
   for (const line of stdout.split(/\r?\n/).filter(Boolean).reverse()) {
     const event = JSON.parse(line);
     if (event?.type !== 'turn.completed') continue;
-    const input = event.usage?.input_tokens; const output = event.usage?.output_tokens;
-    return Number.isSafeInteger(input) && input >= 0 && Number.isSafeInteger(output) && output >= 0 ? { input, output } : undefined;
+    const input = event.usage?.input_tokens; const output = event.usage?.output_tokens; const cached = event.usage?.cached_input_tokens;
+    return Number.isSafeInteger(input) && input >= 0 && Number.isSafeInteger(output) && output >= 0 ? { input, output, ...(Number.isSafeInteger(cached) && cached >= 0 && cached <= input ? { cached } : {}) } : undefined;
   }
   return undefined;
 }

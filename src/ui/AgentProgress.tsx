@@ -35,7 +35,8 @@ export function AgentProgress({ goal, status, record, phase, children }: { goal:
     <p className="request-preview">{goal}</p>
     <div className="agent-stats">
       <span><strong>{record.rounds.length}</strong> {record.maxRounds ? t('/ {0}회', record.maxRounds) : t('회 · 완성될 때까지')}</span>
-      <span data-testid="agent-usage">{t('사용 토큰: 입력 {0} · 출력 {1}', count(record.usage.input), count(record.usage.output))}</span>
+      <span data-testid="agent-usage">{record.usage.cached === undefined ? t('사용 토큰: 입력 {0} · 출력 {1}', count(record.usage.input), count(record.usage.output))
+        : t('사용 토큰: 새 입력 {0} · 캐시에서 다시 읽음 {1} · 출력 {2}', count(record.usage.input - record.usage.cached), count(record.usage.cached), count(record.usage.output))}</span>
       {record.retries > 0 && <span>{t('자동 재시도 {0}회', record.retries)}</span>}
     </div>
     <progress aria-label={t('반복 횟수')} max={limit} value={record.rounds.length} />
