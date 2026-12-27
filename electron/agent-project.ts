@@ -1,4 +1,4 @@
-import { realpath, stat } from 'node:fs/promises';
+import { mkdir, readdir, realpath, rmdir, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ProjectWarning } from '../src/application/agent-ipc.ts';
@@ -6,6 +6,35 @@ import { claudeEnvironment } from './claude-code.ts';
 import { runCliProcess } from './codex-process.ts';
 
 export interface GitState { changedFiles: number; warnings: ProjectWarning[]; status: string }
+
+const pad = (value: number) => String(value).padStart(2, '0');
+/** A new, empty folder for one run, named after the time so the user can find it. */
+export async function createWorkFolder(root: string, time = new Date()): Promise<string> {
+  await mkdir(root, { recursive: true });
+  const name = `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())} ${pad(time.getHours())}-${pad(time.getMinutes())}-${pad(time.getSeconds())}`;
+  for (let n = 1; ; n++) {
+    const directory = path.join(root, n === 1 ? name : `${name} (${n})`);
+    // Never an existing folder: it could hold someone's files.
+    try { await mkdir(directory); return await realpath(directory); }
+    catch (cause) { if ((cause as NodeJS.ErrnoException).code !== 'EEXIST' || n >= 50) throw cause; }
+  }
+}
+/** Removes the folder only when it is empty; rmdir refuses anything else. */
+export const removeIfEmpty = (directory: string): Promise<void> => rmdir(directory).catch(() => {});
+export const isFolder = (directory: string): Promise<boolean> => stat(directory).then((found) => found.isDirectory(), () => false);
+/** The files of a folder that started empty: all of them are the run's own work. */
+export async function listWork(directory: string, signal?: AbortSignal): Promise<string> {
+  const files: string[] = []; const folders = [''];
+  for (let folder = folders.shift(); folder !== undefined && files.length < 60; folder = folders.shift()) {
+    signal?.throwIfAborted();
+    for (const entry of await readdir(path.join(directory, folder), { withFileTypes: true })) {
+      const name = folder ? `${folder}/${entry.name}` : entry.name;
+      if (!entry.isDirectory()) files.push(`?? ${name.toWellFormed()}`);
+      else if (entry.name !== 'node_modules' && entry.name !== '.git') folders.push(name);
+    }
+  }
+  return files.slice(0, 60).join('\n').slice(0, 3_000);
+}
 
 // Resolve git ourselves: Windows would otherwise search the working directory first.
 async function findGit(env: NodeJS.ProcessEnv): Promise<string | undefined> {

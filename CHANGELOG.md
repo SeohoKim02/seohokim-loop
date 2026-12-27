@@ -2,6 +2,26 @@
 
 버전은 [유의적 버전](https://semver.org/lang/ko/)을 따릅니다. · Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-12-27
+
+### 추가
+
+- **폴더 없이 시작**: 작업할 폴더를 고르지 않아도 됩니다. 문서 폴더의 `SeohoKim Loop` 안에 새 폴더를 만들어 작업하고, 만든 파일이 없으면 그 폴더를 지웁니다.
+- 진행 화면의 **작업 폴더 열기** 버튼으로 결과 파일을 바로 볼 수 있습니다.
+
+### 수정
+
+- 드라이브 전체나 사용자 폴더 전체를 고르면, 왜 안 되고 무엇을 고르면 되는지 안내합니다.
+
+### Added
+
+- **Start without a folder**: choosing a folder is optional. The work is done in a new folder inside `SeohoKim Loop` in your Documents, and that folder is removed if no file was made.
+- **Open the work folder** in the progress view shows the resulting files.
+
+### Fixed
+
+- Choosing a whole drive or your whole user folder now explains why it is refused and what to choose instead.
+
 ## [0.1.1] - 2026-12-24
 
 ### 추가

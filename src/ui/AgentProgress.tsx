@@ -47,7 +47,7 @@ export function AgentProgress({ goal, status, record, phase, children }: { goal:
     {children}
     <details className="agent-config" data-testid="agent-config"><summary>{t('실행 조건 보기')}</summary>
       <p>{t('이렇게 되면 완성')}: {record.criteria}</p>
-      <p>{t('프로젝트')}: {record.projectName}</p>
+      <p>{t('작업 폴더')}: {record.projectName}</p>
       <p>{t('지시하는 곳')}: {directorNames[record.director]}, {choice(settings.directorModel, settings.directorEffort)}</p>
       {settings.workers.map((worker, index) => <p key={index}>{settings.workers.length > 1 ? t('작업하는 곳 {0}', index + 1) : t('작업하는 곳')}: {workerNames[worker.kind]}, {choice(worker.model, worker.effort)} · {t(permissionLabels[worker.kind][worker.permission] ?? '')}</p>)}
       <p>{t('끝내는 조건')}: {record.maxRounds ? t('{0}회 반복하면 멈춤', record.maxRounds) : t('완성되면 끝')} · {settings.minutes ? t('한 번 작업 {0}분', settings.minutes) : t('한 번 작업 시간 제한 없음')}</p>

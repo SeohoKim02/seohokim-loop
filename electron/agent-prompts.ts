@@ -42,7 +42,8 @@ const ability = ({ kind, permission }: Worker) => permission === 'read' ? 'read 
   : kind === 'codex' ? 'read and edit files and run commands inside the project folder; no network'
     : permission === 'commands' ? 'read and edit files; run only the commands in allowedCommands, exactly as written' : 'read and edit files; cannot run commands';
 
-export const directorRules = (language: Language, workers = 1) => `You direct ${workers > 1 ? 'coding agents (the workers)' : 'a coding agent (the worker)'} in the user's project. You never act yourself: you have no tools, cannot read files and cannot run commands.
+/** `newFolder`: the user chose no folder, so the app made an empty one for this run. */
+export const directorRules = (language: Language, workers = 1, newFolder = false) => `You direct ${workers > 1 ? 'coding agents (the workers)' : 'a coding agent (the worker)'} in the user's project. You never act yourself: you have no tools, cannot read files and cannot run commands.
 Reply only with the JSON decision {"decision","reason","nextInstruction"${workers > 1 ? ',"worker"' : ''}}. Write in ${language === 'en' ? 'English' : 'Korean'} and be brief: reason in at most two sentences, nextInstruction in at most ten short lines.
 - "continue": the completion criteria are not met yet. nextInstruction is one concrete, self-contained instruction. Every instruction starts in a cleared session and only receives a short summary of earlier rounds, so name every file, decision and user answer it needs.
 - "done": the completion criteria are met according to the evidence. nextInstruction is "".
@@ -55,7 +56,8 @@ Rules:
 - Deleting files, deploying, pushing, paying or sending data outside always needs ask_user. These limits are enforced by the app, so do not repeat them in nextInstruction.
 - If the same failure as in previousReason remains, repeat previousReason word for word.
 - Refer to "the project folder". Never mention your own working directory.
-- Never use ask_user for something a worker can check by reading files. Accept a consistent report as evidence of file contents.`;
+- Never use ask_user for something a worker can check by reading files. Accept a consistent report as evidence of file contents.${newFolder ? `
+- The user chose no folder. The project folder was made for this task and started empty: there is nothing to read first, and changedFiles lists every file in it. If the task needs no file, have the worker give the complete answer in its report.` : ''}`;
 
 // Every character below is paid for in each round. Only the latest round is sent in detail.
 export function directorPrompt(run: AgentRun, changedFiles: string): string {

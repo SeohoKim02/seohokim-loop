@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { AgentService } from '../electron/agent-service.ts';
 import { registerAgentIpc } from '../electron/agent-ipc.ts';
 import { registerHistoryIpc } from '../electron/history-ipc.ts';
-import { readGitState, resolveProject } from '../electron/agent-project.ts';
+import { createWorkFolder, listWork, readGitState, resolveProject } from '../electron/agent-project.ts';
 import { ClaudeCode, claudeEnvironment, directorArgs, executorArgs, limitProbeArgs, parseClaudeResult } from '../electron/claude-code.ts';
 import { parseCodexWork } from '../electron/codex-events.ts';
 import { CodexCliProvider, codexWorkArgs } from '../electron/providers/codex-cli.ts';
@@ -50,8 +50,9 @@ async function setup(script: Script, options: { git?: boolean; timeoutMs?: numbe
   const store = new LoopHistoryStore(root, { isAvailable: async () => true,
     encrypt: async (value) => Buffer.from(value, 'utf8').map((byte) => byte ^ 0x5a) as Buffer,
     decrypt: async (value) => Buffer.from(value.map((byte) => byte ^ 0x5a)).toString('utf8') });
-  const statuses: string[] = [];
+  const statuses: string[] = []; const opened: string[] = []; const workRoot = path.join(root, 'documents', 'SeohoKim Loop');
   const service = new AgentService({ timing: { retryDelayMs: 0, minuteMs: 6, limitMarginMs: 0, tickMs: 10, ...options.timing }, onStatus: (status) => { statuses.push(status); throw new Error('ignored'); }, selectFolder: async () => project,
+    workRoot: () => workRoot, openFolder: async (directory) => { opened.push(directory); },
     claude: new ClaudeCode({ discover: command('claude'), environment, directorTimeoutMs: timeoutMs, executorTimeoutMs: timeoutMs }),
     codex: new CodexCliProvider(true, { discover: command('codex'), environment, timeoutMs, workTimeoutMs: timeoutMs }),
     save: async (run) => { await store.save(agentHistory(run)); } });
@@ -69,7 +70,7 @@ async function setup(script: Script, options: { git?: boolean; timeoutMs?: numbe
   const start = async (overrides: Partial<AgentStartInput> = {}) => {
     const reply = await service.startAgent(await input(overrides)); assert.ok(reply.ok, JSON.stringify(reply)); return settled();
   };
-  return { statuses, root, project, service, store, state, run, until, settled, input, start };
+  return { statuses, opened, workRoot, root, project, service, store, state, run, until, settled, input, start };
 }
 async function gone(pid: number): Promise<boolean> {
   for (let n = 0; n < 80; n++) {
@@ -282,6 +283,36 @@ test('Project warnings require consent and are re-checked at start', async () =>
   assert.deepEqual((await readGitState(git.project)).status, '?? new.txt');
   assert.equal(await resolveProject(homedir()), undefined); assert.equal(await resolveProject(path.parse(homedir()).root), undefined); assert.equal(await resolveProject('relative'), undefined);
 });
+test('Without a chosen folder a run works in a new one, which goes away when it stayed empty', async () => {
+  // A task that writes nothing: no warning to accept, and no empty folder left behind.
+  const talk = await setup({ director: [go('답하기'), done] }); const input = { ...await talk.input(), projectId: null };
+  const project = await talk.service.clearAgentProject(); assert.ok(project.ok); assert.deepEqual(await talk.service.getAgentState(), { ok: true, value: {} });
+  assert.ok((await talk.service.startAgent(input)).ok); const answered = await talk.settled(); assert.equal(answered.status, 'completed');
+  assert.deepEqual(await readdir(talk.workRoot), []); assert.deepEqual(await readdir(talk.project), ['.git']);
+  const after = await talk.service.getAgentState(); assert.ok(after.ok); assert.equal(after.value.hasFolder, false);
+  assert.deepEqual(await talk.service.openAgentFolder(answered.id), { ok: false, code: 'invalid' });
+  const { calls } = await talk.state(); const work = calls!.find((call) => call.role !== 'director')!;
+  assert.equal(path.dirname(work.cwd), await realpath(talk.workRoot)); assert.match(path.basename(work.cwd), /^\d{4}-\d\d-\d\d \d\d-\d\d-\d\d$/);
+  assert.equal(answered.projectName, path.basename(work.cwd));
+
+  // A task that made a file: the folder stays, its files are the evidence, and only this run's folder opens.
+  const made = await setup({ director: [go('작업'), done], executor: [{ hang: true }] });
+  assert.ok((await made.service.startAgent({ ...input })).ok); const run = await made.until((current) => current.phase === 'executing');
+  const folder = path.join(made.workRoot, run.projectName); await writeFile(path.join(folder, 'result.md'), 'x');
+  await made.service.stopAgent(run.id); assert.deepEqual(await readdir(folder), ['result.md']);
+  const kept = await made.service.getAgentState(); assert.ok(kept.ok); assert.equal(kept.value.hasFolder, true);
+  assert.ok(!JSON.stringify(kept).includes('documents'), 'No absolute path reaches the renderer.');
+  assert.deepEqual(await made.service.openAgentFolder('other'), { ok: false, code: 'invalid' }); assert.ok((await made.service.openAgentFolder(run.id)).ok);
+  assert.deepEqual(made.opened, [await realpath(folder)]);
+});
+test('A new work folder is never an existing one, and its files are listed without dependencies', async () => {
+  const t = await setup({}); const time = new Date(2026, 0, 2, 3, 4, 5);
+  const first = await createWorkFolder(t.workRoot, time); const second = await createWorkFolder(t.workRoot, time);
+  assert.deepEqual([path.basename(first), path.basename(second)], ['2026-01-02 03-04-05', '2026-01-02 03-04-05 (2)']);
+  assert.equal(await listWork(first), '');
+  await mkdir(path.join(first, 'src')); await mkdir(path.join(first, 'node_modules')); await writeFile(path.join(first, 'src', 'a.txt'), ''); await writeFile(path.join(first, 'node_modules', 'b.js'), ''); await writeFile(path.join(first, 'c.md'), '');
+  assert.equal(await listWork(first), '?? c.md\n?? src/a.txt');
+});
 test('Start input is validated, and a closed service launches nothing', async () => {
   const t = await setup({}); const input = await t.input();
   for (const change of [{ maxRounds: -1 }, { maxRounds: 31 }, { maxRounds: 1.5 }, { language: 'fr' }, { settings: team() }, { settings: team(worker(), worker(), worker(), worker()) },
@@ -304,7 +335,7 @@ test('Agent IPC accepts only the exact main frame, and renderers cannot forge ag
   const removeAgent = registerAgentIpc(ipc, contents as never, 'file:///app', t.service);
   const removeHistory = registerHistoryIpc(ipc, contents as never, 'file:///app', t.store);
   const trusted = { sender: contents, senderFrame: mainFrame };
-  const names = [...handlers.keys()].filter((name) => name.includes(':agent:')); assert.equal(names.length, 11);
+  const names = [...handlers.keys()].filter((name) => name.includes(':agent:')); assert.equal(names.length, 13);
   for (const name of names) {
     for (const event of [{ sender: {}, senderFrame: mainFrame }, { sender: contents, senderFrame: { url: 'file:///app' } }])
       assert.deepEqual(await handlers.get(name)!(event), { ok: false, code: 'forbidden' });

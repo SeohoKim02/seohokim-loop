@@ -23,7 +23,7 @@ const commandError = (commands: string[]) => {
 const listsCommands = (plan: AgentPlan) => plan.settings.workers.some((worker) => worker.kind === 'claude' && worker.permission === 'commands');
 const Step = ({ number, children }: { number: number; children: string }) => <h2 className="agent-step"><span aria-hidden="true">{number}</span>{children}</h2>;
 
-export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cancelLogin, run, project, busy, error, selectProject, start, answer, update, resume, stop, retrySave }: ReturnType<typeof useAgentLoop>) {
+export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cancelLogin, run, project, hasFolder, busy, error, selectProject, clearProject, openFolder, start, answer, update, resume, stop, retrySave }: ReturnType<typeof useAgentLoop>) {
   const [preferences, setPreferences] = useState(loadPreferences);
   const { director, settings, maxRounds, commandText } = preferences;
   const change = (next: Partial<typeof preferences>) => { const merged = { ...preferences, ...next }; setPreferences(merged); savePreferences(merged); };
@@ -43,7 +43,7 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
   // Everything that must be settled before the request can be written.
   const todo = [
     ...(accounts ? kindsUsed(director, settings).filter((kind) => accounts[kind] !== 'ready').map((kind) => t(accounts[kind] === 'login_required' ? '{0} 로그인' : '{0} 연결', directorNames[kind])) : [t('구독 계정 확인')]),
-    ...(project ? [] : [t('프로젝트 폴더 선택')]), ...(warningKey && !accepted ? [t('프로젝트 경고 확인')] : []), ...(commandError(commands) ? [t('허용할 명령 고치기')] : []),
+    ...(warningKey && !accepted ? [t('폴더 경고에 체크')] : []), ...(commandError(commands) ? [t('허용할 명령 고치기')] : []),
   ];
   const configured = !todo.length;
   const ready = configured && !!goal.trim() && !!criteria.trim();
@@ -51,8 +51,8 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || active || !ready || !project) return;
-    void start({ projectId: project.id, director, settings, language, goal, criteria, maxRounds, commands, acceptWarnings: accepted });
+    if (busy || active || !ready) return;
+    void start({ projectId: project?.id ?? null, director, settings, language, goal, criteria, maxRounds, commands, acceptWarnings: accepted });
   }
   async function submitAnswer(event: FormEvent) {
     event.preventDefault();
@@ -77,9 +77,11 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
         <p className="agent-note">{t('적은 명령만 글자 그대로 실행합니다. 허용한 명령은 에이전트가 고친 스크립트도 실행할 수 있습니다.')}</p>
         {commandError(commands) && <p className="step-error" role="alert">{commandError(commands)}</p>}</div>}
 
-      <Step number={2}>{t('어느 폴더에서 작업할까요?')}</Step>
+      <Step number={2}>{t('작업할 폴더가 있나요? (선택)')}</Step>
       <div className="agent-project"><button className="secondary-button" type="button" disabled={busy} onClick={() => void selectProject()}>{t('폴더 선택')}</button>
-        <span data-testid="agent-project">{project ? project.name : t('작업하는 곳은 이 폴더 안에서만 실행합니다.')}</span></div>
+        <span data-testid="agent-project">{project ? project.name : t('고르지 않아도 됩니다. 파일이 필요하면 문서 폴더의 SeohoKim Loop 안에 새 폴더를 만들어 작업합니다.')}</span>
+        {project && <button className="secondary-button" type="button" disabled={busy} onClick={() => void clearProject()}>{t('폴더 없이 하기')}</button>}</div>
+      {project && <p className="agent-note">{t('작업하는 곳은 이 폴더 안에서만 실행합니다.')}</p>}
       {project && warningKey && <div className="agent-warning" role="alert" data-testid="agent-warning">
         {project.warnings.map((warning) => <p key={warning}>{warningText(warning, project.changedFiles)}</p>)}
         <label><input type="checkbox" checked={accepted} disabled={busy} onChange={(event) => setAcceptedFor(event.target.checked ? warningKey : undefined)} /> {t('확인했으며 이대로 시작합니다.')}</label>
@@ -129,6 +131,7 @@ export function AgentLoopPage({ accounts, loggingIn, checkAccounts, login, cance
         </details>}
         {error && <p className="error-message" role="alert">{t(error)}</p>}
       </div>}
+      {hasFolder && <div className="agent-project agent-folder"><button className="secondary-button" type="button" disabled={busy} onClick={() => void openFolder()}>{t('작업 폴더 열기')}</button><span>{run.projectName}</span></div>}
     </AgentProgress>}
     {run?.historySave && <div className="history-save" data-testid="agent-history" data-phase={run.historySave}>
       <p className={run.historySave === 'failed' ? 'error-message' : 'history-save-notice'} role="status">

@@ -6,7 +6,8 @@ import { t } from './i18n.ts';
 
 const messages: Record<AgentReplyCode, string> = {
   closed: t('앱을 종료하는 중입니다.'),
-  invalid: t('입력 또는 선택한 폴더를 확인해주세요. 드라이브 루트와 사용자 홈 폴더는 선택할 수 없습니다.'),
+  invalid: t('입력한 내용을 확인해주세요.'),
+  folder: t('드라이브 전체(C:)와 사용자 폴더 전체는 고를 수 없습니다. 바탕화면처럼 그 안의 폴더를 고르거나, 폴더 없이 시작해주세요.'),
   busy: t('이미 진행 중인 작업이 있거나 이전 CLI의 종료를 확인하지 못했습니다.'),
   account: t('구독 계정 연결을 확인해주세요. 위의 구독 계정에서 로그인할 수 있습니다.'),
   forbidden: t('허용되지 않은 화면에서 보낸 요청입니다.'), warning: t('프로젝트 경고를 확인해주세요.'), unavailable: t('요청을 처리하지 못했습니다. 다시 시도해주세요.'),
@@ -17,6 +18,7 @@ export function useAgentLoop() {
   const [accounts, setAccounts] = useState<Record<DirectorKind, AccountState>>();
   const [loggingIn, setLoggingIn] = useState<DirectorKind>();
   const [project, setProject] = useState<AgentProject>();
+  const [hasFolder, setHasFolder] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const lock = useRef(false);
@@ -29,7 +31,7 @@ export function useAgentLoop() {
   const refresh = useCallback(async () => {
     const reply = await window.seohoKimLoop?.getAgentState?.().catch(() => undefined);
     if (!reply?.ok) return;
-    setRun(reply.value.run);
+    setRun(reply.value.run); setHasFolder(!!reply.value.hasFolder);
     // After a reload (a language change) the folder chosen earlier is still selected in main.
     setProject((current) => current ?? reply.value.project);
   }, []);
@@ -55,7 +57,7 @@ export function useAgentLoop() {
     return false;
   }
   const bridge = window.seohoKimLoop;
-  return { accounts, loggingIn, run, project, busy, error,
+  return { accounts, loggingIn, run, project, hasFolder, busy, error,
     checkAccounts: () => call(() => bridge?.getAgentAccounts(), setAccounts),
     login: async (kind: DirectorKind) => {
       setLoggingIn(kind); cancelled.current = false;
@@ -67,6 +69,8 @@ export function useAgentLoop() {
     // Deliberately outside the lock: the sign-in being cancelled is what holds it.
     cancelLogin: () => { cancelled.current = true; void bridge?.cancelAgentLogin(); },
     selectProject: () => call(() => bridge?.selectAgentProject(), (value) => { if (value) setProject(value); }),
+    clearProject: () => call(() => bridge?.clearAgentProject(), () => setProject(undefined)),
+    openFolder: () => call(() => bridge?.openAgentFolder(run!.id)),
     start: async (input: AgentStartInput) => {
       if (await call(() => bridge?.startAgent(input), setRun) || refused.current !== 'account') return;
       // Show which account is not connected.

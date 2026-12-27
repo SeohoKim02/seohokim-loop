@@ -14,6 +14,8 @@ const bridge: ProviderBridge & ResultExportBridge & HistoryBridge & AttachmentBr
   loginAgent: (kind) => ipcRenderer.invoke('seohokim-loop:agent:login', kind),
   cancelAgentLogin: () => ipcRenderer.invoke('seohokim-loop:agent:cancel-login'),
   selectAgentProject: () => ipcRenderer.invoke('seohokim-loop:agent:select-project'),
+  clearAgentProject: () => ipcRenderer.invoke('seohokim-loop:agent:clear-project'),
+  openAgentFolder: (runId) => ipcRenderer.invoke('seohokim-loop:agent:open-folder', runId),
   startAgent: (input) => ipcRenderer.invoke('seohokim-loop:agent:start', input),
   answerAgent: (input) => ipcRenderer.invoke('seohokim-loop:agent:answer', input),
   updateAgent: (input) => ipcRenderer.invoke('seohokim-loop:agent:update', input),
